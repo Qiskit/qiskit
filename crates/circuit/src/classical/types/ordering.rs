@@ -202,19 +202,19 @@ impl PyOrdering {
         self.__str__()
     }
 
-    fn __iter__(slf: PyRef<'_, Self>) -> PyResult<Py<PyOrderingIter>> {
-        let ords: Vec<Py<PyOrdering>> = ALL_ORDERINGS
-            .iter()
-            .map(|&ord| PyOrdering::get_singleton(slf.py(), ord))
-            .collect();
+    // fn __iter__(slf: PyRef<'_, Self>) -> PyResult<Py<PyOrderingIter>> {
+    //     let ords: Vec<Py<PyOrdering>> = ALL_ORDERINGS
+    //         .iter()
+    //         .map(|&ord| PyOrdering::get_singleton(slf.py(), ord))
+    //         .collect();
 
-        Py::new(
-            slf.py(),
-            PyOrderingIter {
-                items: ords.into_iter(),
-            },
-        )
-    }
+    //     Py::new(
+    //         slf.py(),
+    //         PyOrderingIter {
+    //             items: ords.into_iter(),
+    //         },
+    //     )
+    // }
 }
 
 impl PyOrdering {
@@ -334,16 +334,17 @@ fn _py_ord_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, P
     let cls_ty: &Bound<'_, PyType> = cls.downcast()?; // the 'Ordering' class
     let obj_ty: Bound<'_, PyType> = obj.get_type();   // type(obj)
 
-    if obj_ty.is_subclass(cls_ty.as_ref())? {
-        return Ok(true);
-    }
-
     let base_ty = <PyOrdering as pyo3::PyTypeInfo>::type_object(py);
     if obj_ty.is(&base_ty) && cls_ty.is_subclass(&base_ty)? {
         return Ok(true);
     }
 
     Ok(false)
+}
+
+#[pyfunction]
+fn _py_ord_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
+    _py_ord_instancecheck(py, cls, obj)
 }
 
 /// Get the ordering relationship between the two types as an enumeration value.
@@ -598,19 +599,19 @@ impl PyCastKind {
         self.__str__()
     }
 
-    fn __iter__(slf: PyRef<'_, Self>) -> PyResult<Py<PyCastKindIter>> {
-        let cks: Vec<Py<PyCastKind>> = ALL_CAST_KINDS
-            .iter()
-            .map(|&kind| PyCastKind::get_singleton(slf.py(), kind))
-            .collect();
+    // fn __iter__(slf: PyRef<'_, Self>) -> PyResult<Py<PyCastKindIter>> {
+    //     let cks: Vec<Py<PyCastKind>> = ALL_CAST_KINDS
+    //         .iter()
+    //         .map(|&kind| PyCastKind::get_singleton(slf.py(), kind))
+    //         .collect();
 
-        Py::new(
-            slf.py(),
-            PyCastKindIter {
-                items: cks.into_iter(),
-            },
-        )
-    }
+    //     Py::new(
+    //         slf.py(),
+    //         PyCastKindIter {
+    //             items: cks.into_iter(),
+    //         },
+    //     )
+    // }
 }
 
 impl PyCastKind {
@@ -740,16 +741,17 @@ fn _py_ck_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, Py
     let cls_ty: &Bound<'_, PyType> = cls.downcast()?; // the 'CastKind' class
     let obj_ty: Bound<'_, PyType> = obj.get_type();   // type(obj)
 
-    if obj_ty.is_subclass(cls_ty.as_ref())? {
-        return Ok(true);
-    }
-
     let base_ty = <PyCastKind as pyo3::PyTypeInfo>::type_object(py); //cls.py());
     if obj_ty.is(&base_ty) && cls_ty.is_subclass(&base_ty)? {
         return Ok(true);
     }
 
     Ok(false)
+}
+
+#[pyfunction]
+fn _py_ck_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
+    _py_ck_instancecheck(py, cls, obj)
 }
 
 /// Determine the sort of cast that is required to move from the left type to the right type.
@@ -799,12 +801,13 @@ pub(crate) fn register_python(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_py_ord_len, m)?)?;
     m.add_function(wrap_pyfunction!(_py_ord_contains, m)?)?;
     m.add_function(wrap_pyfunction!(_py_ord_instancecheck, m)?)?;
+    m.add_function(wrap_pyfunction!(_py_ord_subclasscheck, m)?)?;
 
     // create a metaclass: subclass of `type`
     // !! the whitespace in meta_src is critical and cannot be      !!
     // !! modified or Python gets angry about incorrect indentation !!
     let ord_meta_src = r#"
-def _ord_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
+def _ord_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl, subclasscheck_impl):
   class OrderingMeta(type):
     def __iter__(cls):
       return iter_impl()
@@ -814,6 +817,8 @@ def _ord_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
       return contains_impl(x)
     def __instancecheck__(cls, inst):
       return instancecheck_impl(cls, inst)
+    def __subclasscheck__(cls, subcls):
+      return subclasscheck_impl(cls, subcls)
   return OrderingMeta
 "#;
     let ord_filename = CString::new("ordering_meta.py").unwrap();
@@ -829,6 +834,7 @@ def _ord_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
         m.getattr("_py_ord_len")?,
         m.getattr("_py_ord_contains")?,
         m.getattr("_py_ord_instancecheck")?,
+        m.getattr("_py_ord_subclasscheck")?,
     ))?;
 
     // Build `Ordering` as a subclass of PyOrdering, with that metaclass
@@ -874,12 +880,13 @@ def _ord_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
     m.add_function(pyo3::wrap_pyfunction!(_py_ck_len, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(_py_ck_contains, m)?)?;
     m.add_function(pyo3::wrap_pyfunction!(_py_ck_instancecheck, m)?)?;
+    m.add_function(pyo3::wrap_pyfunction!(_py_ck_subclasscheck, m)?)?;
 
     // create a metaclass: subclass of `type`
     // !! the whitespace in meta_src is critical and cannot be      !!
     // !! modified or Python gets angry about incorrect indentation !!
     let ck_meta_src = r#"
-def _ck_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
+def _ck_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl, subclasscheck_impl):
   class CastKindMeta(type):
     def __iter__(cls):
       return iter_impl()
@@ -889,6 +896,8 @@ def _ck_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
       return contains_impl(x)
     def __instancecheck__(cls, inst):
       return instancecheck_impl(cls, inst)
+    def __subclasscheck__(cls, subcls):
+      return subclasscheck_impl(cls, subcls)
   return CastKindMeta
 "#;
     let ck_filename = CString::new("castkind_meta.py").unwrap();
@@ -904,6 +913,7 @@ def _ck_make_meta(iter_impl, len_impl, contains_impl, instancecheck_impl):
         m.getattr("_py_ck_len")?,
         m.getattr("_py_ck_contains")?,
         m.getattr("_py_ck_instancecheck")?,
+        m.getattr("_py_ck_subclasscheck")?,
     ))?;
 
     // Build `CastKind` as a subclass of PyCastKind, with that metaclass
