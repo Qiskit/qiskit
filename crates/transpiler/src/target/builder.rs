@@ -175,7 +175,7 @@ impl TargetBuilder {
         let num_qubits = match (self.num_qubits, self.qubit_properties.as_ref()) {
             (Some(num_qubits), Some(props)) if num_qubits > 0 => {
                 if num_qubits as usize != props.len() {
-                    return Err(TargetError::NumQubitsMismatch(num_qubits, props.len()));
+                    return Err(TargetError::NumQubitsMismatch{num_qubits, num_props: props.len()});
                 }
                 Some(num_qubits)
             }

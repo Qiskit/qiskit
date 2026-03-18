@@ -10,7 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyAttributeError, PyKeyError, PyValueError};
 use thiserror::Error;
 
 /// A collection of the Errors possible in the [Target].
@@ -53,23 +53,25 @@ pub enum TargetError {
     InvalidBounds { low: f64, high: f64 },
     /// An attempt to set the number of qubits or qubit properties
     /// without them matching.
-    #[error["The value of num_qubits specified: {0} does not match the length of the input qubit_properties list: {1}"]]
-    NumQubitsMismatch(u32, usize),
+    #[error["The value of num_qubits: {num_qubits} does not match the length of the input qubit_properties list {num_props}"]]
+    NumQubitsMismatch { num_qubits: u32, num_props: usize },
+    /// The specified instruction does not have defined bounds
+    #[error["The specified gate {name} does not have angle bounds defined or is not in the Target"]]
+    GateNoBounds { name: String },
 }
 
 impl From<TargetError> for ::pyo3::PyErr {
     fn from(val: TargetError) -> Self {
         match val {
-            err @ TargetError::NumQubitsMismatch(_, __) => PyValueError::new_err(err.to_string()),
+            err @ TargetError::NumQubitsMismatch { .. } => PyValueError::new_err(err.to_string()),
             err @ (TargetError::InvalidKey(..)
-            | TargetError::AlreadyExists(..)
-            | TargetError::QargsMismatch { .. }
-            | TargetError::ParamsMismatch { .. }
             | TargetError::InvalidQargsKey { .. }
-            | TargetError::QargsWithoutInstruction(..)
-            | TargetError::InvalidBounds { .. }) => {
-                crate::TranspilerError::new_err(err.to_string())
-            }
+            | TargetError::QargsWithoutInstruction(..)) => PyKeyError::new_err(err.to_string()),
+            err @ TargetError::AlreadyExists(..) => PyAttributeError::new_err(err.to_string()),
+            err @ (TargetError::QargsMismatch { .. }
+            | TargetError::ParamsMismatch { .. }
+            | TargetError::InvalidBounds { .. }
+            | TargetError::GateNoBounds { .. }) => crate::TranspilerError::new_err(err.to_string()),
         }
     }
 }
