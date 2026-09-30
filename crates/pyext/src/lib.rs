@@ -21,7 +21,7 @@ mod _accelerate {
     use crate::{capi::capi_mod, passmanager::passmanager_mod};
     #[pymodule_export]
     use ::qiskit_accelerate::{
-        circuit_duration::compute_duration, isometry::isometry,
+        circuit_duration::compute_duration, 
         optimize_1q_gates::optimize_1q_gates, pauli_exp_val::pauli_expval, results::results,
         sampled_exp_val::sampled_exp_val, twirling::twirling,
     };
@@ -49,10 +49,10 @@ mod _accelerate {
     };
     #[pymodule_export]
     use ::qiskit_synthesis::{
-        euler_one_qubit_decomposer::euler_one_qubit_decomposer,
+        euler_one_qubit_decomposer::euler_one_qubit_decomposer, isometry::isometry,
         linalg::cos_sin_decomp::cos_sin_decomp, matrix::sim::unitary_sim,
         pauli_products::pauli_products_mod, qsd::qsd_mod, ross_selinger::ross_selinger_mod,
-        synthesis, two_qubit_decompose::two_qubit_decompose,
+        synthesis, two_qubit_decompose::two_qubit_decompose, 
     };
     #[pymodule_export]
     use ::qiskit_transpiler::{
