@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 qiskit-util.workspace = true
 hashbrown.workspace = true
-qiskit-circuit = { workspace = true, features = [ "py" ] }
+qiskit-circuit.workspace = true
 qiskit-quantum-info.workspace = true
 num-bigint.workspace = true
 num-complex.workspace = true
@@ -34,11 +34,14 @@ features = ["union"]
 
 [dependencies.pyo3]
 workspace = true
+optional = true
 features = ["py-clone"]
 
 [dependencies.numpy]
 workspace = true
+optional = true
 features = ["nalgebra"]
 
 [features]
-cache_pygates = ["qiskit-circuit/cache_pygates"]
+cache_pygates = ["qiskit-circuit/cache_pygates", "py"]
+py = ["dep:pyo3", "dep:numpy", "qiskit-circuit/py"]

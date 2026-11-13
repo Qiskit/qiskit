@@ -22,7 +22,10 @@ qiskit-circuit  = { workspace = true, features = ["passmanager"] }
 qiskit-circuit-library.workspace = true
 qiskit-passmanager.workspace = true
 qiskit-transpiler.workspace = true
-qiskit-qpy.workspace = true
+# Enable the py feature because feature unification with transpiler means we build every
+# qiskit dependency of transpiler with their py feature. Once transpiler has a py free
+# default we should remove this feature.
+qiskit-qpy = { workspace = true, features = ["py"] }
 pyo3 = { workspace = true, optional = true }
 qiskit-util.workspace = true
 smallvec.workspace = true

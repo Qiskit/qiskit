@@ -14,9 +14,11 @@ use crate::bytes::Bytes;
 use crate::error::{QpyError, to_binrw_error};
 use crate::expr::{read_expression, write_expression};
 use crate::params::ParameterType;
+#[cfg(feature = "py")]
+use crate::value::ModifierType;
 use crate::value::{
-    BitType, CircuitInstructionType, ExpressionType, ExpressionVarDeclaration, ModifierType,
-    ProgramType, QPYReadData, QPYWriteData, RegisterType, SymbolicEncoding, ValueType,
+    BitType, CircuitInstructionType, ExpressionType, ExpressionVarDeclaration, ProgramType,
+    QPYReadData, QPYWriteData, RegisterType, SymbolicEncoding, ValueType,
 };
 use binrw::{BinRead, BinResult, BinWrite, Endian, binread, binrw, binwrite};
 use qiskit_circuit::classical::expr::Expr;
@@ -575,6 +577,7 @@ pub struct GenericDataSequencePack {
 
 // the specific data required for a pauli evolution gate
 //
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
@@ -604,6 +607,7 @@ pub struct PauliEvolutionDefPack {
 // This variant covers V17 *and later*: the only difference from V18 onwards is the width of the
 // bit terms inside `SparsePauliObservableElemPack`, which that struct handles itself given
 // `version`.
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
@@ -616,6 +620,7 @@ pub enum PauliDataPackV17 {
 }
 
 // The V16 version of the Pauli data pack only allows SparsePauliOp and doesn't use a distinguishing first byte
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
@@ -623,6 +628,7 @@ pub enum PauliDataPackV16 {
     SparsePauliOp(SparsePauliOpListElemPack),
 }
 
+#[cfg(feature = "py")]
 #[binrw]
 #[derive(Debug)]
 #[brw(import(version: u8))]
@@ -635,6 +641,7 @@ pub enum PauliDataPack {
 }
 
 // SparsePauliOpList is a serialized python numpy array
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
@@ -651,6 +658,7 @@ pub struct SparsePauliOpListElemPack {
 /// bit term as a `u16`, wasting a byte per term; QPY 18 narrowed it to `u8`.  The in-memory
 /// representation is always `u8` and this parser absorbs the difference, so nothing downstream has
 /// to care which version produced the payload.
+#[cfg(feature = "py")]
 #[binrw::parser(reader, endian)]
 fn read_bitterms(version: u8, byte_count: u64) -> BinResult<Vec<u8>> {
     let count = (byte_count / bitterm_size(version) as u64) as usize;
@@ -672,6 +680,7 @@ fn read_bitterms(version: u8, byte_count: u64) -> BinResult<Vec<u8>> {
 
 /// Write the bit terms of a `SPARSE_OBSERVABLE` payload, widening back to `u16` for QPY < 18.
 /// Mirror of [`read_bitterms`].
+#[cfg(feature = "py")]
 #[binrw::writer(writer, endian)]
 fn write_bitterms(bitterms: &Vec<u8>, version: u8) -> BinResult<()> {
     if version >= 18 {
@@ -682,6 +691,7 @@ fn write_bitterms(bitterms: &Vec<u8>, version: u8) -> BinResult<()> {
     }
 }
 
+#[cfg(feature = "py")]
 const fn bitterm_size(version: u8) -> usize {
     if version <= 17 {
         std::mem::size_of::<u16>()
@@ -694,6 +704,7 @@ const fn bitterm_size(version: u8) -> usize {
 // a rust SparseObservable struct
 //
 // Note that the `*_size` fields are element *counts*, not byte lengths.
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
@@ -1159,6 +1170,7 @@ pub struct RangePack {
 }
 
 // A struct for storing modifiers
+#[cfg(feature = "py")]
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]

@@ -15,6 +15,7 @@
 // done here rather than in `Cargo.toml` so we don't override the workspace inheritance of lints.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 mod annotations;
@@ -27,6 +28,7 @@ mod expr;
 mod formats;
 mod interface;
 mod params;
+#[cfg(feature = "py")]
 mod py_methods;
 mod value;
 
@@ -46,6 +48,7 @@ const NATIVE_QPY_RECURSION_DEPTH: usize = 100;
 
 /// Internal module supplying the QPY capabilities.  The entries in it should largely
 /// be re-exposed directly to public Python space.
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod qpy {
     #[pymodule_export]
