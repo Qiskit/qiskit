@@ -16,7 +16,7 @@ from collections import namedtuple
 
 import numpy as np
 
-from qiskit.quantum_program import DataTree
+from qiskit.quantum_program import DataTree, DType, TensorType, bit, bounded, f32, f64
 from test import QiskitTestCase  # pylint: disable=wrong-import-order
 
 
@@ -256,3 +256,58 @@ class TestDataTree(QiskitTestCase):
         """Test that a leaf and a branch both render to a string."""
         self.assertIsInstance(repr(DataTree(5)), str)
         self.assertIsInstance(repr(DataTree({"counts": [3, 4], "shots": 100})), str)
+
+
+class TestTensorTypes(QiskitTestCase):
+    """Tests for dtypes and the tensor types they build."""
+
+    def test_lowercase_alias_is_the_dtype(self):
+        """Test that a lower-case alias is the dtype it spells."""
+        self.assertEqual(f64, DType.F64)
+        self.assertEqual(bit, DType.Bit)
+
+    def test_dtype_repr_names_the_member(self):
+        """Test that a dtype renders as the class attribute it is read from."""
+        self.assertEqual(repr(DType.F64), "DType.F64")
+        self.assertEqual(repr(bit), "DType.Bit")
+
+    def test_dtypes_are_hashable_and_distinct(self):
+        """Test that equal dtypes hash alike and different ones differ."""
+        self.assertEqual({DType.F64, f64, DType.F32}, {f64, f32})
+        self.assertNotEqual(f64, f32)
+
+    def test_indexing_a_dtype_builds_a_type(self):
+        """Test that indexing a dtype with a shape gives that type."""
+        self.assertEqual(f64[3], TensorType(DType.F64, (3,)))
+        self.assertEqual(f64[3, 4].shape, (3, 4))
+        self.assertEqual(f64[()].shape, ())
+
+    def test_type_carries_dtype_and_shape(self):
+        """Test that a type reports what it was built from."""
+        self.assertEqual(f64[3, 4].dtype, DType.F64)
+        self.assertEqual(TensorType(DType.Bit, [2]).shape, (2,))
+
+    def test_bounded_axis(self):
+        """Test that a bounded axis has its maximum and renders as one."""
+        self.assertEqual(bit[1024, bounded(64)].shape, (1024, bounded(64)))
+        self.assertEqual(str(bit[1024, bounded(64)]), "Bit[1024, <=64]")
+        self.assertEqual(bounded(64).max, 64)
+        self.assertEqual(repr(bounded(64)), "bounded(64)")
+
+    def test_equal_types_are_one_key(self):
+        """Test that types of equal dtype and shape are equal and hash alike."""
+        self.assertEqual({f64[3], TensorType(DType.F64, [3])}, {f64[3]})
+        self.assertNotEqual(f64[3], f32[3])
+        self.assertNotEqual(f64[3], f64[3, 1])
+
+    def test_type_renders_dtype_and_shape(self):
+        """Test that a type renders as its dtype over its shape."""
+        self.assertEqual(repr(f64[3]), "TensorType(F64[3])")
+        self.assertEqual(str(f64[3]), "F64[3]")
+
+    def test_unusable_axis_refused(self):
+        """Test that an axis sized by anything but an integer or a bound raises."""
+        with self.assertRaisesRegex(TypeError, "not by float"):
+            _ = f64[1.5]
+        with self.assertRaisesRegex(ValueError, "cannot have size -1"):
+            _ = f64[-1]
