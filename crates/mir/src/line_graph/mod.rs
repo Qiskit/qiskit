@@ -448,6 +448,7 @@ impl<T> ops::IndexMut<Index> for LineGraph<T> {
 /// Serializes as the main sequence content only, in order as a list.
 /// It discards internal bookkeeping, since these are implementation details.
 /// KNOWN ISSUE: orphan sequences are silently dropped.
+#[cfg(feature = "serde")]
 impl<T: serde::Serialize> serde::Serialize for LineGraph<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
@@ -459,6 +460,7 @@ impl<T: serde::Serialize> serde::Serialize for LineGraph<T> {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for LineGraph<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let items: Vec<T> = Vec::deserialize(deserializer)?;
@@ -1355,7 +1357,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "serde"))]
 mod serde_tests {
     use super::*;
 
