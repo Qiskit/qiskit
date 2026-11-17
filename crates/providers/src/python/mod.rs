@@ -13,6 +13,7 @@
 //! Bindings for the `qiskit.quantum_program` Python package.
 
 mod data_tree;
+mod ops;
 mod tensor;
 
 use pyo3::exceptions::PyValueError;
@@ -20,6 +21,11 @@ use pyo3::prelude::*;
 
 use crate::tensor::TensorType;
 pub use data_tree::PyDataTree;
+use ops::{
+    PyAdd, PyBitwiseAnd, PyBitwiseNot, PyBitwiseOr, PyBitwiseXor, PyBroadcastTo, PyCast,
+    PyConstant, PyDivide, PyMean, PyMultiply, PyParity, PyPower, PyProgramOp, PyRemainder, PyStd,
+    PySubtract, PyVariance,
+};
 pub use tensor::{PyBounded, PyDType};
 
 /// Return `error` and everything that caused it, as one message.
@@ -46,4 +52,11 @@ fn value_error(error: &dyn std::error::Error) -> PyErr {
 pub mod quantum_program {
     #[pymodule_export]
     use super::{PyBounded, PyDType, PyDataTree, TensorType};
+    // The op catalogue.
+    #[pymodule_export]
+    use super::{
+        PyAdd, PyBitwiseAnd, PyBitwiseNot, PyBitwiseOr, PyBitwiseXor, PyBroadcastTo, PyCast,
+        PyConstant, PyDivide, PyMean, PyMultiply, PyParity, PyPower, PyProgramOp, PyRemainder,
+        PyStd, PySubtract, PyVariance,
+    };
 }

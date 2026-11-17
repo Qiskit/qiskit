@@ -48,6 +48,11 @@ Classes
    DType
    TensorType
    bounded
+
+Submodules
+==========
+
+:mod:`qiskit.quantum_program.ops` has a class for each operation an instruction can perform.
 """
 
 from qiskit._accelerate.quantum_program import (
@@ -56,6 +61,8 @@ from qiskit._accelerate.quantum_program import (
     TensorType,
     bounded,
 )
+
+from . import ops
 
 bit = DType.Bit
 u8 = DType.U8
@@ -85,6 +92,7 @@ __all__ = [
     "i16",
     "i32",
     "i64",
+    "ops",
     "u8",
     "u16",
     "u32",

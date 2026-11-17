@@ -16,7 +16,7 @@ from collections import namedtuple
 
 import numpy as np
 
-from qiskit.quantum_program import DataTree, DType, TensorType, bit, bounded, f32, f64
+from qiskit.quantum_program import DataTree, DType, TensorType, bit, bounded, f32, f64, i64, ops
 from test import QiskitTestCase  # pylint: disable=wrong-import-order
 
 
@@ -311,3 +311,70 @@ class TestTensorTypes(QiskitTestCase):
             _ = f64[1.5]
         with self.assertRaisesRegex(ValueError, "cannot have size -1"):
             _ = f64[-1]
+
+
+class TestOps(QiskitTestCase):
+    """Tests for the classes of the op catalogue, one per operation."""
+
+    def test_every_operation_has_a_class(self):
+        """Test that each class builds its own operation and reports its name."""
+        for op, name in (
+            (ops.Add(), "add"),
+            (ops.Subtract(), "subtract"),
+            (ops.Multiply(), "multiply"),
+            (ops.Divide(), "divide"),
+            (ops.Remainder(), "remainder"),
+            (ops.Power(), "power"),
+            (ops.BitwiseAnd(), "bitwise_and"),
+            (ops.BitwiseOr(), "bitwise_or"),
+            (ops.BitwiseXor(), "bitwise_xor"),
+            (ops.BitwiseNot(), "bitwise_not"),
+            (ops.Parity(0), "parity"),
+            (ops.Mean(0), "mean"),
+            (ops.Variance(0), "variance"),
+            (ops.Std(0), "std"),
+            (ops.Cast(i64), "cast"),
+            (ops.BroadcastTo([2, 2]), "broadcast_to"),
+            (ops.Constant([1.0]), "constant"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(op.full_name, f"qiskit.{name}")
+                self.assertIsInstance(op, ops.ProgramOp)
+
+    def test_the_base_class_cannot_be_built(self):
+        """Test that the base class is a base rather than an operation."""
+        with self.assertRaises(TypeError):
+            ops.ProgramOp()
+
+    def test_output_types_reports_one_type_per_result(self):
+        """Test that an operation reports the type of every value it produces."""
+        self.assertEqual(ops.Mean(0).output_types([f64[4, 2]]), [f64[2]])
+
+    def test_output_types_needs_one_type_per_operand(self):
+        """Test that giving the wrong number of operand types says how many are wanted."""
+        with self.assertRaisesRegex(ValueError, "qiskit.mean takes 1 operands, got 2"):
+            ops.Mean(0).output_types([f64[2], f64[2]])
+
+    def test_output_types_reports_a_refusal(self):
+        """Test that types an operation does not accept raise with the operation named."""
+        with self.assertRaisesRegex(ValueError, "qiskit.bitwise_and"):
+            ops.BitwiseAnd().output_types([f64[2], f64[2]])
+
+    def test_constant_keeps_the_dtype_it_is_given(self):
+        """Test that a constant holds the dtype and shape numpy reads its value as."""
+        for value, type_ in (
+            ([True, False], bit[2]),
+            (np.array([[1, 2]], dtype=np.int64), i64[1, 2]),
+            ([1.0], f64[1]),
+            (np.float32(2.0), f32[()]),
+            ([1j], DType.C128[1]),
+            (np.array([3], dtype=np.uint16), DType.U16[1]),
+        ):
+            with self.subTest(type_=str(type_)):
+                self.assertEqual(ops.Constant(value).output_types([]), [type_])
+
+    def test_constant_refuses_a_dtype_no_tensor_holds(self):
+        """Test that a value numpy reads as a dtype outside the tensor domain raises."""
+        for value in (["a"], np.array([1.0], dtype=np.float16), None):
+            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "cannot hold"):
+                ops.Constant(value)
