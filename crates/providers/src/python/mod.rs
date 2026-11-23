@@ -14,6 +14,7 @@
 
 mod data_tree;
 mod ops;
+mod program;
 mod tensor;
 
 use pyo3::exceptions::PyValueError;
@@ -26,6 +27,7 @@ use ops::{
     PyConstant, PyDivide, PyMean, PyMultiply, PyParity, PyPower, PyProgramOp, PyRemainder, PyStd,
     PySubtract, PyVariance,
 };
+use program::{PyFunctionBuilder, PyQuantumProgram, PyValue};
 pub use tensor::{PyBounded, PyDType};
 
 /// Return `error` and everything that caused it, as one message.
@@ -51,7 +53,9 @@ fn value_error(error: &dyn std::error::Error) -> PyErr {
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod quantum_program {
     #[pymodule_export]
-    use super::{PyBounded, PyDType, PyDataTree, TensorType};
+    use super::{
+        PyBounded, PyDType, PyDataTree, PyFunctionBuilder, PyQuantumProgram, PyValue, TensorType,
+    };
     // The op catalogue.
     #[pymodule_export]
     use super::{
