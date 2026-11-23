@@ -1644,6 +1644,16 @@ impl CircuitData {
         &self.vars_stretches
     }
 
+    /// Retrieve a variable given its unique [Var] key within the circuit.
+    pub fn get_var(&self, var: Var) -> Option<&expr::Var> {
+        self.vars_stretches.vars().get(var)
+    }
+
+    /// Retrieve a stretch given its unique [Stretch] key within the circuit.
+    pub fn get_stretch(&self, stretch: Stretch) -> Option<&expr::Stretch> {
+        self.vars_stretches.stretches().get(stretch)
+    }
+
     /// Remove the label for an instruction in the circuit
     ///
     /// This modifies the circuit in place and sets the label

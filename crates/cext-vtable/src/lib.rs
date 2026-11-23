@@ -181,6 +181,14 @@ mod circuit {
             export_fn!(qk_circuit_while_loop_expr),
             export_fn!(qk_circuit_add_var),
             export_fn!(qk_circuit_add_stretch),
+            export_fn!(qk_circuit_num_vars),
+            export_fn!(qk_circuit_num_stretches),
+            export_fn!(qk_circuit_get_var),
+            export_fn!(qk_circuit_get_stretch),
+            export_fn!(qk_circuit_var_scope),
+            export_fn!(qk_circuit_stretch_scope),
+            export_fn!(qk_circuit_var_index),
+            export_fn!(qk_circuit_stretch_index),
         ]
     });
 }
