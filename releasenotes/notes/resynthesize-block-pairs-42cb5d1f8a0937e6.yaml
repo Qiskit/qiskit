@@ -1,0 +1,6 @@
+---
+features_transpiler:
+  - |
+    Optimization levels 2 and 3 now resynthesize pairs of two-qubit blocks across gates on
+    other qubit pairs in the top-level circuit when the two-qubit basis is ``cx``, ``cz`` or
+    ``ecr``. This can reduce two-qubit gate counts and increases transpile time.

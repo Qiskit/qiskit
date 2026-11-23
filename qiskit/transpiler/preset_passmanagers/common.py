@@ -18,10 +18,17 @@ from __future__ import annotations
 import collections
 import typing
 
+from qiskit.circuit import Parameter
 from qiskit.circuit.equivalence_library import SessionEquivalenceLibrary as sel
 from qiskit.circuit.controlflow import CONTROL_FLOW_OP_NAMES
+from qiskit.circuit.library.standard_gates import get_standard_gate_name_mapping
 
 from qiskit.passmanager.flow_controllers import ConditionalController
+from qiskit.synthesis.one_qubit.one_qubit_decompose import ONE_QUBIT_EULER_BASIS_GATES
+from qiskit.transpiler.preset_passmanagers._block_pairs import (
+    _CX_EQUIVALENT,
+    _ResynthesizeBlockPairs,
+)
 from qiskit.transpiler.passmanager import PassManager
 from qiskit.transpiler.passes import Error
 from qiskit.transpiler.passes import BasisTranslator
@@ -64,6 +71,62 @@ if typing.TYPE_CHECKING:
     from qiskit.transpiler.coupling import CouplingMap
 
 _ControlFlowState = collections.namedtuple("_ControlFlowState", ("working", "not_working"))
+
+
+def _generate_block_pair_post_optimization(pass_manager_config):
+    """Paired resynthesis after stock optimization, synthesized for the target."""
+    target = pass_manager_config.target
+    if (
+        (pass_manager_config.optimization_method or "default") != "default"
+        or pass_manager_config.unitary_synthesis_method != "default"
+        or (pass_manager_config.translation_method or "default")
+        not in {"default", "translator", "synthesis"}
+        # Costs use exact synthesis; changed blocks use this degree (None is error-aware).
+        or pass_manager_config.approximation_degree not in (None, 1.0)
+    ):
+        return None
+    if target is None:
+        names = pass_manager_config.basis_gates
+        standard = get_standard_gate_name_mapping()
+        if not names or any(name not in standard for name in names):
+            return None
+        operations = {name: standard[name] for name in names}
+    else:
+        operations = {name: target.operation_from_name(name) for name in target.operation_names}
+    two_qubit = {name for name, op in operations.items() if getattr(op, "num_qubits", None) == 2}
+    if not two_qubit or not two_qubit <= _CX_EQUIVALENT:
+        return None
+    # An Euler basis needs freely parameterized rotations, not fixed-angle names or restricted
+    # angle ranges. Check each physical qubit rather than the target's aggregate operation names.
+    one_qubit = {
+        name
+        for name, operation in operations.items()
+        if getattr(operation, "num_qubits", None) == 1
+        and all(isinstance(parameter, Parameter) for parameter in operation.params)
+        and (target is None or not target.gate_has_angle_bounds(name))
+    }
+    local_bases = (
+        (
+            {name for name in one_qubit if target.instruction_supported(name, (qubit,))}
+            for qubit in range(target.num_qubits)
+        )
+        if target is not None and target.num_qubits is not None
+        else (one_qubit,)
+    )
+    if not all(
+        any(set(gates) <= basis for gates in ONE_QUBIT_EULER_BASIS_GATES.values())
+        for basis in local_bases
+    ):
+        return None
+    return PassManager(
+        _ResynthesizeBlockPairs(
+            target,
+            basis_gates=pass_manager_config.basis_gates,
+            coupling_map=pass_manager_config.coupling_map,
+            approximation_degree=pass_manager_config.approximation_degree,
+        )
+    )
+
 
 # Any method neither known good nor known bad (i.e. not a Terra-internal pass) is passed through
 # without error, since it is being supplied by a plugin and we don't have any knowledge of these.
