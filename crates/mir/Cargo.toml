@@ -19,6 +19,7 @@ passmanager = ["dep:qiskit-passmanager"]
 serde = ["dep:serde", "dep:petgraph", "petgraph/serde-1"]
 
 [dependencies]
+bitfield-struct.workspace = true
 bytemuck.workspace = true
 hashbrown.workspace = true
 mem_dbg = { workspace = true, optional = true }
