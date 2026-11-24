@@ -15,6 +15,7 @@
 pub mod annotations;
 pub mod distributions;
 pub mod partition;
+pub mod synths;
 pub mod virtual_type;
 
 pub use distributions::{Distribution, DistributionKind};
