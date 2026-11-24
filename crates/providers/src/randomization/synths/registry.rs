@@ -81,6 +81,14 @@ impl SynthRegistry {
     pub fn get(&self, name: &SynthName) -> Option<&dyn Synth> {
         self.synths.get(name).map(Arc::as_ref)
     }
+
+    /// Return the registry's own handle on the synth under `name`, or `None` if there is none.
+    ///
+    /// For a caller that has to own one. A synth is stateless so every holder shares the one
+    /// handle.
+    pub fn get_shared(&self, name: &SynthName) -> Option<Arc<dyn Synth>> {
+        self.synths.get(name).cloned()
+    }
 }
 
 impl Default for SynthRegistry {
