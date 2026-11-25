@@ -216,18 +216,32 @@ impl PartialEq for ComparableParam {
 }
 
 fn format_default_label(operator: &SparseObservable) -> String {
-    let mut label = "exp(-it (".to_string();
+    let mut label = "exp(-it ".to_string();
 
-    for (i, term) in operator.iter().enumerate() {
+    if operator.num_terms() == 1 {
+        let term = operator.term(0);
+        push_term(&mut label, &term);
+    } else {
+        let terms = operator.iter();
+        push_term_iter(&mut label, terms);
+    }
+
+    label.push(')');
+    label
+}
+
+fn push_term_iter<'a>(label: &mut String, terms: impl Iterator<Item = SparseTermView<'a>>) {
+    label.push('(');
+
+    for (i, term) in terms.enumerate() {
         if i != 0 {
             label.push_str(" + ");
         }
 
-        push_term(&mut label, &term);
+        push_term(label, &term);
     }
 
-    label.push_str("))");
-    label
+    label.push(')');
 }
 
 fn push_term(label: &mut String, term: &SparseTermView<'_>) {
@@ -286,7 +300,7 @@ mod tests {
     fn test_label_xy() {
         let obs = xy();
         let evolution = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        assert_eq!(evolution.label(), "exp(-it (XY))");
+        assert_eq!(evolution.label(), "exp(-it XY)");
     }
 
     #[test]
