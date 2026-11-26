@@ -18,9 +18,10 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use enumflags2::BitFlags;
+
 use crate::program::ProgramFunction;
 
-use super::flags::BitFlag;
 use super::partition::Partition;
 use super::virtual_type::VirtualType;
 
@@ -34,7 +35,7 @@ pub enum SynthesizerError {
 /// A synthesizer.
 pub trait Synthesizer: Any + Debug + Send + Sync {
     /// The virtual types this synthesizer can express.
-    fn accepts(&self) -> &[VirtualType];
+    fn accepts(&self) -> BitFlags<VirtualType>;
 
     /// How the synthesis factorizes over the qubits.
     fn factorization(&self) -> &Partition<u32>;
@@ -85,8 +86,8 @@ impl RzSx {
 }
 
 impl Synthesizer for RzSx {
-    fn accepts(&self) -> &[VirtualType] {
-        VirtualType::FLAGS
+    fn accepts(&self) -> BitFlags<VirtualType> {
+        BitFlags::all()
     }
 
     fn factorization(&self) -> &Partition<u32> {
@@ -117,8 +118,8 @@ impl RzRx {
 }
 
 impl Synthesizer for RzRx {
-    fn accepts(&self) -> &[VirtualType] {
-        VirtualType::FLAGS
+    fn accepts(&self) -> BitFlags<VirtualType> {
+        BitFlags::all()
     }
 
     fn factorization(&self) -> &Partition<u32> {
@@ -183,7 +184,7 @@ mod tests {
     #[test]
     fn test_a_synthesizer_accepts_what_it_can_express() {
         let synthesizer = SynthesizerKind::RzSx.resolve(1);
-        assert_eq!(synthesizer.accepts(), VirtualType::FLAGS);
+        assert_eq!(synthesizer.accepts(), BitFlags::all());
     }
 
     #[test]
