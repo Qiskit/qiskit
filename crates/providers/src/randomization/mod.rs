@@ -16,12 +16,10 @@ pub mod annotations;
 pub mod distributions;
 pub mod emissions;
 pub mod partition;
-pub mod synthesizer;
 pub mod synths;
 pub mod virtual_type;
 
 pub use distributions::{Distribution, DistributionKind};
-pub use synthesizer::{Synthesizer, SynthesizerError, SynthesizerKind};
 
 /// Which way virtual state flows temporally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

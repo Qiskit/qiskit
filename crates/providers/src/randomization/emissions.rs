@@ -22,7 +22,8 @@ use qiskit_circuit::packed_instruction::PackedInstruction;
 
 use super::Direction;
 use super::distributions::Distribution;
-use super::synthesizer::Synthesizer;
+use super::partition::Partition;
+use super::synths::Synth;
 
 /// The name of the emit operation.
 pub const EMIT_NAME: &str = "emit";
@@ -218,6 +219,10 @@ impl CustomOperation for Emit {
 /// Why an instruction could not be collected.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CollectError {
+    #[error("a collect's factors must all be one size, and these are not")]
+    RaggedFactorization,
+    #[error("the {synth} synth has no template on {num_qubits} qubits")]
+    UnsupportedFactor { synth: String, num_qubits: usize },
     #[error("an instruction on {expected} qubits was given {given}")]
     WrongWidth { expected: u32, given: usize },
     #[error("qubit {0} is not one of the collect's")]
@@ -230,7 +235,9 @@ pub enum CollectError {
 #[derive(Debug, Clone)]
 pub struct Collect {
     /// How gathered gates are synthesized.
-    pub synthesizer: Arc<dyn Synthesizer>,
+    pub synth: Arc<dyn Synth>,
+    /// How the span is grouped into factors, one virtual gate each.
+    factorization: Partition<u32>,
     /// The gathered instructions in multiplication order.
     instructions: Vec<PackedInstruction>,
     /// Where each instruction's row of `qubit_idxs` ends, after a leading zero.
@@ -246,14 +253,42 @@ impl PartialEq for Collect {
 }
 
 impl Collect {
-    /// A collect with nothing gathered yet, spanning whatever its synthesizer does.
-    pub fn new(synthesizer: Arc<dyn Synthesizer>) -> Self {
-        Collect {
-            synthesizer,
+    /// A collect with nothing gathered yet, spanning `factorization`.
+    ///
+    /// Every factor gets its own copy of the synth's template and one program function serves them
+    /// all, so the factors have to be one size and `synth` has to have a template on it.
+    pub fn new(synth: Arc<dyn Synth>, factorization: Partition<u32>) -> Result<Self, CollectError> {
+        let num_qubits = factorization
+            .uniform_size()
+            .ok_or(CollectError::RaggedFactorization)?;
+        if synth.num_params(num_qubits).is_none() {
+            return Err(CollectError::UnsupportedFactor {
+                synth: synth.name().to_string(),
+                num_qubits,
+            });
+        }
+        Ok(Collect {
+            synth,
+            factorization,
             instructions: Vec::new(),
             offsets: vec![0],
             qubit_idxs: Vec::new(),
-        }
+        })
+    }
+
+    /// How the span is grouped into factors.
+    pub fn factorization(&self) -> &Partition<u32> {
+        &self.factorization
+    }
+
+    /// How many factors the span is grouped into.
+    pub fn num_factors(&self) -> usize {
+        self.factorization.num_parts()
+    }
+
+    /// The qubits `factor` is synthesized on, or `None` if there is no such factor.
+    pub fn factor_qubits(&self, factor: u32) -> Option<&[u32]> {
+        self.factorization.part(factor as usize)
     }
 
     /// Gather `instruction` acting on the collect's `qubit_idxs`.
@@ -317,9 +352,9 @@ impl Operation for Collect {
         COLLECT_NAME
     }
 
-    /// As wide as its synthesizer spans, whatever it has gathered.
+    /// As wide as its factorization spans, whatever it has gathered.
     fn num_qubits(&self) -> u32 {
-        self.synthesizer.num_qubits()
+        self.factorization.num_elements() as u32
     }
 
     fn num_clbits(&self) -> u32 {
@@ -345,9 +380,10 @@ impl CustomOperation for Collect {
 mod tests {
     use qiskit_circuit::operations::StandardGate;
 
+    use super::super::DistributionKind;
     use super::super::distributions::Noise;
     use super::super::partition::Partition;
-    use super::super::{DistributionKind, SynthesizerKind};
+    use super::super::synths::RzRx;
     use super::*;
 
     fn gate(gate: StandardGate) -> PackedInstruction {
@@ -374,8 +410,9 @@ mod tests {
         Emit::new(Direction::Forward, distribution, factors, false).expect("a valid emit")
     }
 
-    fn collect(kind: SynthesizerKind, num_qubits: u32) -> Collect {
-        Collect::new(kind.resolve(num_qubits))
+    fn collect(num_qubits: u32) -> Collect {
+        Collect::new(Arc::new(RzRx), singletons(num_qubits))
+            .expect("rzrx has a template on one qubit")
     }
 
     #[test]
@@ -577,7 +614,7 @@ mod tests {
 
     #[test]
     fn test_a_collect_starts_empty_and_as_wide_as_it_spans() {
-        let collect = collect(SynthesizerKind::RzSx, 3);
+        let collect = collect(3);
         assert!(collect.is_empty());
         assert_eq!(collect.len(), 0);
         assert_eq!(collect.num_qubits(), 3);
@@ -588,7 +625,7 @@ mod tests {
 
     #[test]
     fn test_a_collect_gathers_instructions_with_the_qubits_they_act_on() {
-        let mut collect = collect(SynthesizerKind::RzSx, 3);
+        let mut collect = collect(3);
         collect.push([0], gate(StandardGate::H)).unwrap();
         collect.push([2, 1], gate(StandardGate::CX)).unwrap();
         assert_eq!(collect.len(), 2);
@@ -608,7 +645,7 @@ mod tests {
 
     #[test]
     fn test_a_collect_refuses_what_it_cannot_place_and_keeps_nothing() {
-        let mut collect = collect(SynthesizerKind::RzSx, 2);
+        let mut collect = collect(2);
         assert_eq!(
             collect.push([0, 1], gate(StandardGate::H)),
             Err(CollectError::WrongWidth {
@@ -631,6 +668,28 @@ mod tests {
     #[test]
     fn test_neither_operation_is_unitary() {
         assert!(!emit(noise(1), [0]).is_unitary());
-        assert!(!collect(SynthesizerKind::RzRx, 1).is_unitary());
+        assert!(!collect(1).is_unitary());
+    }
+
+    #[test]
+    fn test_a_collect_refuses_a_ragged_factorization() {
+        let ragged = Partition::new([vec![0, 1], vec![2]]).expect("a partition the test means");
+        assert_eq!(
+            Collect::new(Arc::new(RzRx), ragged).unwrap_err(),
+            CollectError::RaggedFactorization,
+            "one program function serves every factor so they are all one size"
+        );
+    }
+
+    #[test]
+    fn test_a_collect_refuses_a_factor_its_synth_has_no_template_for() {
+        let paired = Partition::new([vec![0, 1]]).expect("a partition the test means");
+        assert_eq!(
+            Collect::new(Arc::new(RzRx), paired).unwrap_err(),
+            CollectError::UnsupportedFactor {
+                synth: "rzrx".to_string(),
+                num_qubits: 2
+            }
+        );
     }
 }
