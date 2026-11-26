@@ -18,9 +18,10 @@ use thiserror::Error;
 
 use qiskit_circuit::annotation::Annotation;
 
+use super::DistributionKind;
 use super::distributions::{Distribution, Noise};
 use super::partition::Partition;
-use super::{DistributionKind, SynthesizerKind};
+use super::synths::SynthName;
 
 /// The namespace for randomization annotations.
 pub(crate) const NAMESPACE: &str = "randomization";
@@ -39,7 +40,7 @@ pub enum InvalidAnnotationError {
 
 /// Which side of a box its easy gates get composed into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DressingSide {
+pub enum Dressing {
     Left,
     Right,
 }
@@ -77,8 +78,8 @@ pub enum RandomizationAnnotation<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Twirl {
     pub distribution: DistributionKind,
-    pub dressing: DressingSide,
-    pub decomposition: SynthesizerKind,
+    pub dressing: Dressing,
+    pub decomposition: SynthName,
 }
 
 impl Annotation for Twirl {
@@ -163,8 +164,8 @@ mod tests {
     fn twirl(distribution: DistributionKind) -> Arc<dyn Annotation> {
         erased(Twirl {
             distribution,
-            dressing: DressingSide::Left,
-            decomposition: SynthesizerKind::RzSx,
+            dressing: Dressing::Left,
+            decomposition: SynthName::new("rzrx"),
         })
     }
 
@@ -221,8 +222,8 @@ mod tests {
         let resolved = RandomizationAnnotations::new(&annotations).unwrap();
         let twirl = resolved.twirl.expect("the twirl resolves");
         assert_eq!(twirl.distribution, DistributionKind::UniformPauli);
-        assert_eq!(twirl.dressing, DressingSide::Left);
-        assert_eq!(twirl.decomposition, SynthesizerKind::RzSx);
+        assert_eq!(twirl.dressing, Dressing::Left);
+        assert_eq!(twirl.decomposition, SynthName::new("rzrx"));
         assert!(resolved.inject_noise.is_none());
     }
 
