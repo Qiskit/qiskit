@@ -13,6 +13,7 @@
 """Tests of block-pair resynthesis."""
 
 import copy
+import io
 from itertools import product
 from pathlib import Path
 from unittest.mock import patch
@@ -20,14 +21,14 @@ from unittest.mock import patch
 import numpy as np
 from ddt import data, ddt, unpack
 
-from qiskit import QuantumCircuit
+from qiskit import QuantumCircuit, qpy
 from qiskit.circuit import Gate, Parameter
 from qiskit.circuit import library as lib
 from qiskit.circuit.library import CXGate, CZGate, UGate, UnitaryGate
 from qiskit.circuit.random import random_circuit
 from qiskit.converters import circuit_to_dag
 from qiskit.providers.fake_provider import GenericBackendV2
-from qiskit.quantum_info import Operator, random_unitary
+from qiskit.quantum_info import Operator
 from qiskit.transpiler import CouplingMap, PassManager, Target
 from qiskit.transpiler import generate_preset_pass_manager as preset
 from qiskit.transpiler.passes import CheckGateDirection, ConsolidateBlocks, UnitarySynthesis
@@ -46,6 +47,13 @@ def build(gates, qubits=4, phase=0.37):
         else:
             getattr(qc, gate)(*params, *wires)
     return qc
+
+
+def qpy_v16_roundtrip(qc):
+    buffer = io.BytesIO()
+    qpy.dump(qc, buffer, version=16)
+    buffer.seek(0)
+    return qpy.load(buffer)[0]
 
 
 def cx_count(qc):
@@ -92,7 +100,7 @@ GAPS = {
     "degenerate": (("h", (0,)), ("iswap", (0, 1)), ("ry", (1,), 0.3), C02, C01),
     "weak_entangler": (SWAP, RZ, ("rzz", (0, 2), 1e-3), RZ_INV, C01),
 }
-UNMODIFIED = {"noncontrolled", "incompatible", "measure", "barrier", "identity_run"}
+UNMODIFIED = {"noncontrolled", "incompatible", "measure", "barrier"}
 GAPS = {name: build(gates, 5 if name == "touched_merged" else 4) for name, gates in GAPS.items()}
 
 
@@ -156,19 +164,16 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             self.assertLess(after, before)
             self.assertNotIn("unitary", out.count_ops())
         if name in ("identity_run", "several_runs"):
-            blocks, _ = bp._collect_units(circuit_to_dag(translated))
-            self.assertEqual(
-                sum(b.wires == (0, 1) for b in blocks), 3 if name == "several_runs" else 0
-            )
+            blocks, _, _ = bp._collect(circuit_to_dag(translated))
+            self.assertEqual(sum(block.wires == (0, 1) for block in blocks), 3)
 
     def test_captured_matrices(self):
         outputs = []
         # Issue 17443 captures, equal up to -iYY: num_basis_gates gives 2 and 0, both need 2 CX.
         for name in ("unperturbed", "perturbed"):
             matrix = np.load(Path(__file__).parent / "data/block_pairs" / f"{name}.npy")
-            key = matrix.tobytes()
-            self.assertEqual((self.pass_._cost(key, matrix), bp._bound(matrix)), (2, 2))
-            self.assertTrue(self.pass_._certified(key, matrix))
+            self.assertEqual(self.pass_._cost(matrix), 2)
+            self.assertTrue(self.pass_._verified(matrix))
             prefix = (("y", (0,)), ("y", (1,))) if name == "perturbed" else ()
             qc = build((*prefix, (UnitaryGate(matrix), (0, 1)), C02, C01), 3)
             qc.global_phase += np.pi / 2 if prefix else 0
@@ -194,77 +199,77 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             if kind == "current":
                 self.assertEqual(self.pass_(qc), qc)
             else:
-                block, partner = (bp._Unit((0, 1), m, []) for m in (first, second))
-                block.cost, partner.cost = 3, 1
-                z, x = np.eye(3)[2], np.eye(3)[0]
-                left, right = ([(z, z)], 1), ([(x, x)], 2)
-                self.assertIsNone(self.pass_._cheapest_rewrite(block, partner, left, right))
+                # The cheapest helper gate is CX: the candidates are CX; SWAP and the identity.
+                block, partner = (bp._Block((0, 1), m, []) for m in (first, second))
+                self.assertFalse(self.pass_._improve(block, partner, ([], [])))
+                self.assertFalse(block.changed or partner.changed)
+                self.assertIs(block.matrix, first)
         self.assertIn(rejected, [call.args[0].tobytes() for call in mock.call_args_list])
-        if kind == "candidate":
-            self.assertEqual(mock.call_count, 2)
 
     @data(
-        *(("weak", (0, 0, angle), 1) for angle in (0.2, 1e-3, 1e-5, 1e-7)),
-        ("local", (0, 0, 0), 3),
-        ("noncontrolled", (0.4, 0.5, 0.6), 0),
-        ("two_near_axes", (0.4 * bp._COMMUTE_ATOL,) * 2, 0),
+        *(("weak", (0, 0, angle)) for angle in (0.2, 1e-3, 1e-5, 1e-7)),
+        ("local", (0, 0, 0)),
+        ("noncontrolled", (0.4, 0.5, 0.6)),
     )
     @unpack
-    def test_kept_axes(self, kind, angles, count):
-        weak = kind == "weak"
-        matrix = entangler(angles, weak)
-        block = bp._Unit((0, 1), matrix, [])
+    def test_push(self, kind, angles):
+        matrix = entangler(angles, kind == "weak")
         for slot, rotation in enumerate((0.371, -0.419)):
-            carried = self.pass_._gap_axes([block], slot)
-            self.assertEqual(0 if carried is None else len(carried[0]), count)
-            if not count:
-                continue
-            before, after = np.array(carried[0]).transpose(1, 0, 2)
-            for axes in (before, after):
-                np.testing.assert_allclose(axes @ axes.T, np.eye(count), atol=1e-14, rtol=0)
-                if weak:
-                    expected = np.array([np.sin(rotation), 0, np.cos(rotation)])
-                    self.assertAlmostEqual(abs(axes[0] @ expected), 1, places=12)
-            probes = bp._PROBES[slot].reshape(3, 16)
-            source, projected = ((axes @ probes).reshape(count, 4, 4) for axes in (before, after))
-            residual = matrix @ source @ matrix.conj().T - projected
-            self.assertLessEqual(np.linalg.norm(residual), bp._COMMUTE_ATOL)
+            # A weak entangler keeps one axis per qubit, which is not a Pauli.
+            axis = np.sin(rotation) * bp._PAULIS[0] + np.cos(rotation) * bp._PAULIS[2]
+            ops = np.array([*bp._PAULIS, axis])
+            kept, outs = bp._push(ops, matrix, slot)
+            self.assertEqual(kept.tolist(), [kind == "local"] * 3 + [kind != "noncontrolled"])
+            for op, out in zip(ops[kept], outs[kept]):
+                residual = matrix @ bp._on(op, slot) @ matrix.conj().T - bp._on(out, slot)
+                self.assertLessEqual(np.abs(residual).max(), bp._COMMUTE_ATOL)
+            if kind == "weak":
+                np.testing.assert_allclose(outs[3], axis, rtol=0, atol=bp._COMMUTE_ATOL)
+            # One call for several blocks gives each block's own result.
+            table = bp._push(ops, np.array([bp._SWAP, matrix])[:, None], slot)
+            self.assertEqual(table[0].tolist(), [[False] * 4, kept.tolist()])
+            np.testing.assert_array_equal(table[1][1], outs)
 
-    @data(
-        (0, 0, 0, 0),
-        (np.pi / 4, 0, 0, 1),
-        (0.3, 0.2, 0, 2),
-        (np.pi / 4, np.pi / 4, 0, 2),
-        (0.3, 0.2, 1e-9, 2),
-        (0.3, 0.2, 0.1, 3),
-        (np.pi / 4, 0.2, 0.1, 3),
-        (np.pi / 4, np.pi / 4, np.pi / 4, 3),
-    )
-    def test_invariant_bound(self, case):
-        matrix = entangler(tuple(-2 * angle for angle in case[:3]))
-        self.assertEqual(bp._bound(matrix), case[3])
-        if self.pass_._certified(matrix.tobytes(), matrix):
-            self.assertLessEqual(case[3], self.pass_._cost(matrix.tobytes(), matrix))
+    @data("unreadable", "spreads")
+    def test_carry_stops(self, kind):
+        blocker = (
+            None if kind == "unreadable" else bp._Block((0, 1), entangler((0.4, 0.5, 0.6)), [])
+        )
+        gap = [blocker, bp._Block((0, 2), CXGate().to_matrix(), [])]
+        with patch.object(bp, "_push", wraps=bp._push) as push:
+            starts, ends = self.pass_._carry(gap, 0)
+        self.assertEqual((len(starts), len(ends)), (0, 0))
+        self.assertEqual(push.call_count, int(kind == "spreads"))
 
-    def test_bound_skips_synthesis(self):
-        qc = QuantumCircuit(3)
-        qc.unitary(random_unitary(4, seed=1), [0, 1])
-        qc.rzz(0.4, 1, 2)
-        qc.unitary(random_unitary(4, seed=2), [0, 1])
-        with patch.object(bp, "_DECOMPOSER", side_effect=AssertionError("Unnecessary synthesis")):
-            self.assertEqual(self.pass_(qc), qc)
+    def test_consolidated(self):
+        def consolidated(qc):
+            dag = circuit_to_dag(qc)
+            wire_of = {qubit: wire for wire, qubit in enumerate(dag.qubits)}
+            runs = {}
+            for run in dag.collect_2q_runs():
+                first = next(node for node in run if node.num_qubits == 2)
+                runs.setdefault(tuple(sorted(wire_of[q] for q in first.qargs)), []).append(run)
+            return dag, runs, bp._consolidated(dag, runs, wire_of)
 
-    @data("opaque", "rank_zero", "lazy_zero")
-    def test_rank_stops_carry(self, kind):
-        local = bp._Unit((0,), UGate(0.2, 0.3, 0.4).to_matrix(), [])
-        matrix = None if kind == "opaque" else entangler((0.4, 0.5, 0.6))
-        blocker = bp._Unit((0, 1), matrix, [])
-        if kind == "rank_zero":
-            self.pass_._classify([blocker])
-        with patch.object(bp, "_kept_axes", wraps=bp._kept_axes) as classify:
-            self.assertIsNone(self.pass_._gap_axes([local, blocker], 0))
-        self.assertEqual(self.pass_._rotation_of, {})
-        self.assertEqual(classify.call_count, int(kind == "lazy_zero"))
+        # The run CX; CX on (0, 1) is the identity and leaves the copy, so that pair is read by
+        # _product.  The matrices of the other pairs come from the copy and agree with _product.
+        dag, runs, matrices_of = consolidated(GAPS["identity_run"])
+        self.assertEqual(sorted(matrices_of), [(0, 2), (0, 3)])
+        for wires, matrices in matrices_of.items():
+            slot_of = {dag.qubits[wire]: slot for slot, wire in enumerate(wires)}
+            self.assertEqual(len(matrices), len(runs[wires]))
+            for run, matrix in zip(runs[wires], matrices):
+                np.testing.assert_allclose(matrix, bp._product(run, slot_of), rtol=0, atol=1e-14)
+        blocks, _, _ = bp._collect(dag)
+        self.assertEqual([block.wires for block in blocks].count((0, 1)), 3)
+        np.testing.assert_array_equal(blocks[0].matrix, np.eye(4))
+        # A gate of the circuit named like the copy's blocks keeps its pair of wires out.  Here
+        # it is in no run, and with the identity run gone the copy has one such name per run.
+        opaque = Gate("unitary", 2, [Parameter("angle")])
+        qc = build((C01, C01, (opaque, (0, 1)), C02, C01), 3)
+        _, runs, matrices_of = consolidated(qc)
+        self.assertEqual((len(runs[0, 1]), sorted(matrices_of)), (2, [(0, 2)]))
+        self.assertEqual(self.pass_(qc), qc)
 
     @data(*product((1, 2), (False, True)))
     @unpack
@@ -282,11 +287,57 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         if defined:
             self.assertEqual(Operator(out), Operator(qc))
 
+    def test_custom_gate_with_matrix(self):
+        # A gate that is neither standard nor a UnitaryGate is not read, even with a matrix:
+        # as a CZ it would cancel against the later one.
+        class Custom(Gate):
+            def __init__(self):
+                super().__init__("custom", 2, [])
+
+            def __array__(self, dtype=None, copy=None):
+                return CZGate().to_matrix()
+
+        qc = build(((Custom(), (0, 1)), C02, ("cz", (0, 1))), 3)
+        self.assertEqual(self.pass_(qc), qc)
+
+    def test_custom_run_does_not_hide_later_pair(self):
+        custom = QuantumCircuit(2, name="custom")
+        custom.h(0)
+        qc = build((C01, (custom.to_gate(), (0, 1)), C02, *PAIR), 3)
+        out = BlockPairs(basis_gates=["u", "cx"])(qc)
+        self.assertEqual(Operator(out), Operator(qc))
+        self.assertEqual(out.count_ops().get("custom"), 1)
+        self.assertNotIn("swap", out.count_ops())
+        self.assertLess(cx_count(out), cx_count(qc))
+
+    @data(None, ["u", "cx"])
+    def test_bound_integer_in_run(self, basis):
+        # QPY v16 stores this bound angle as an integer. The RZ node can then lack a matrix
+        # even though collect_2q_runs includes it. The later SWAP/CX pair still improves.
+        angle = Parameter("angle")
+        qc = build((C01, ("rz", (1,), angle.bind({angle: 1})), C02, *PAIR), 3)
+        out = BlockPairs(basis_gates=basis)(qpy_v16_roundtrip(qc))
+        self.assertEqual(Operator(out), Operator(qc))
+        self.assertLess(cx_count(out), cx_count(qc))
+
+    def test_bound_integer_inside_control_flow(self):
+        angle = Parameter("angle")
+        qc = build(PAIR)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.rz(angle.bind({angle: 1}), 3)
+        loaded = qpy_v16_roundtrip(qc)
+        out = BlockPairs(basis_gates=["u", "cx"])(loaded)
+        self.assertNotIn("swap", out.count_ops())
+        self.assertEqual(
+            out.get_instructions("if_else")[0].operation.blocks,
+            loaded.get_instructions("if_else")[0].operation.blocks,
+        )
+
     @data(None, ("u", "cx"))
-    def test_requeues(self, basis):
+    def test_chained_rewrites(self, basis):
         qc = GAPS["touched_merged"].copy()
         with (
-            patch.object(bp, "_collect_units", wraps=bp._collect_units) as collect,
+            patch.object(bp, "_collect", wraps=bp._collect) as collect,
             patch.object(Optimize1q, "run", autospec=True, side_effect=Optimize1q.run) as optimize,
         ):
             out = BlockPairs(basis_gates=None if basis is None else list(basis))(qc)
@@ -294,15 +345,22 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         self.assertEqual(Operator(out), Operator(qc))
         self.assertEqual(cx_count(out), 3)
 
+    def test_second_sweep(self):
+        # The pair on (1, 2) comes first in a sweep and improves only after the pair on (0, 1).
+        qc = build((C02, ("cz", (2, 1)), C21, ("cz", (0, 1)), C21, C01), 3)
+        out = self.pass_(qc)
+        self.assertEqual(Operator(out), Operator(qc))
+        self.assertEqual((cx_count(qc), cx_count(out)), (5, 3))
+
     @data(bp._MAX_GAP, bp._MAX_GAP + 1)
     def test_gap_limit(self, length):
         qc = build((SWAP, *(("cx", (0, 2 + i % 2)) for i in range(length)), C01))
-        original = self.pass_._rewrite
+        original = self.pass_._improve
 
-        def rewrite(block, partner, axes):
-            return original(block, partner, axes) if block.wires == (0, 1) else False
+        def improve(block, partner, gaps):
+            return original(block, partner, gaps) if block.wires == (0, 1) else False
 
-        with patch.object(self.pass_, "_rewrite", side_effect=rewrite):
+        with patch.object(self.pass_, "_improve", side_effect=improve):
             out = self.pass_(qc)
         self.assertEqual(Operator(out), Operator(qc))
         if length == bp._MAX_GAP:
@@ -310,8 +368,8 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         else:
             self.assertEqual(out, qc)
 
-    def test_removed_run(self):
-        # ConsolidateBlocks removes the RXX gate (infidelity 5e-14) from its copy only.
+    def test_near_identity_run(self):
+        # The RXX gate has an infidelity of 5e-14, but it spreads Z beyond _COMMUTE_ATOL.
         witness = (("cz", (0, 1)), ("rxx", (0, 2), -5e-7), ("cz", (0, 1)))
         qc = build(witness, 3)
         self.assertEqual(self.pass_(qc), qc)
@@ -321,12 +379,40 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         self.assertLess(cx_count(out), cx_count(qc))
         np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-9)
 
-    @data((None, True), (1e-12, False), (2e-15, True))
+    def test_synthesis_failure_on_single_precision_endpoint(self):
+        # UnitaryGate accepts this single-precision CU, but its rounded matrix cannot be priced.
+        matrix = lib.CUGate(0.31, 0.41, 0.51, 0).to_matrix().astype(np.complex64)
+        qc = build(((UnitaryGate(matrix), (0, 1)), C02, ("cz", (0, 1))), 3)
+        self.assertEqual(self.pass_(qc), qc)
+
+    def test_roundoff_in_long_gap(self):
+        # The accumulated rotations can make the synthesis of a trial helper fail.
+        qc = QuantumCircuit(3)
+        qc.cz(0, 1)
+        qc.cx(0, 2)
+        for _ in range(1600):
+            qc.rz(0.1, 0)
+        qc.cz(0, 1)
+        out = BlockPairs(basis_gates=["u", "cx"])(qc)
+        self.assertLessEqual(out.num_nonlocal_gates(), qc.num_nonlocal_gates())
+        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-10)
+
+    def test_gap_must_preserve_product(self):
+        # UnitaryGate accepts this near-unitary U. On wire 0, U X U† = X but U X != X U.
+        scale = 1 + 1e-6
+        reverse_cx = bp._SWAP @ CXGate().to_matrix() @ bp._SWAP
+        gap = UnitaryGate(reverse_cx @ np.kron(np.eye(2), np.diag([scale, 1 / scale])))
+        endpoints = ("cx", (1, 0))
+        qc = build((endpoints, (gap, (0, 2)), endpoints), 3)
+        self.assertEqual(self.pass_(qc), qc)
+
+    @data(
+        (None, True), (2e-15, True), (0.5 * bp._COMMUTE_ATOL, True), (3 * bp._COMMUTE_ATOL, False)
+    )
     @unpack
-    def test_removed_run_boundary(self, angle, rewritten):
-        # ConsolidateBlocks removes the exact identity CX; CX from its copy, which is no change.
-        # ConsolidateBlocks removes RXX(angle) from its copy;
-        # entries are angle / 2 from the identity.
+    def test_near_identity_run_boundary(self, angle, rewritten):
+        # The run CX; CX is the identity, and RXX(angle) spreads Z by sin(angle): a gap block
+        # near the identity is judged by _COMMUTE_ATOL like any other.
         gap = (C02, C02) if angle is None else (("rxx", (0, 2), angle),)
         qc = build((("cz", (0, 1)), *gap, ("cz", (0, 1))), 3)
         out = self.pass_(qc)
@@ -337,7 +423,7 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-9)
 
     def test_idle(self):
-        dag = circuit_to_dag(GAPS["identity_run"].copy())
+        dag = circuit_to_dag(GAPS["incompatible"].copy())
         original, sentinel = copy.deepcopy(dag), object()
         self.pass_.property_set["block_list"] = self.pass_.property_set["run_list"] = sentinel
         self.assertIs(self.pass_.run(dag), dag)
