@@ -30,7 +30,8 @@ gates or ``UnitaryGate`` instructions. Anything else on a wire stops every push 
 A pair is two consecutive blocks on the same two wires with at most ``_MAX_GAP`` other blocks
 between them on each wire.  A block's matrix is the product of its gates.  ``ConsolidateBlocks``
 computes it on a copy of the circuit where the copy's blocks can be matched to the runs, and
-``_product`` computes it elsewhere.
+``_product`` computes it elsewhere.  Blocks hold the ids of their nodes rather than the nodes:
+on circuits with millions of gates, holding every node as a Python object costs gigabytes.
 
 A block costs the CX count of its ``TwoQubitBasisDecomposer`` synthesis.  A pair is rewritten
 when the cheapest of its candidates costs less than the pair does now, and the syntheses of all
@@ -48,6 +49,7 @@ unchanged.
 from __future__ import annotations
 
 import copy
+from array import array
 from collections import defaultdict
 
 import numpy as np
@@ -72,6 +74,9 @@ _COMMUTE_ATOL = 1e-12
 _SYNTHESIS_ATOL = 1e-10
 # The longest gap searched, in blocks per wire; it bounds the work on all-to-all inputs.
 _MAX_GAP = 400
+# Blocks per call when the Paulis are pushed through every block at once; this bounds the
+# temporary arrays, which take a few kilobytes per block.
+_PUSH_CHUNK = 4096
 # These gates are locally equivalent to CX, so compare their synthesis costs by CX count.
 _CX_EQUIVALENT = frozenset({"cx", "cz", "ecr"})
 _DECOMPOSER = two_qubit_cnot_decompose
@@ -153,13 +158,13 @@ def _product(nodes, slot_of):
 
 
 class _Block:
-    """A run of gates on two wires as one matrix (qubit 0 is the lower wire).  ``at`` maps
-    each wire to the block's position on it."""
+    """A run of gates on two wires as one matrix (qubit 0 is the lower wire).  ``ids`` are the
+    ids of the run's nodes and ``at`` maps each wire to the block's position on it."""
 
-    __slots__ = ("at", "changed", "matrix", "nodes", "wires")
+    __slots__ = ("at", "changed", "ids", "matrix", "wires")
 
-    def __init__(self, wires, matrix, nodes):
-        self.wires, self.matrix, self.nodes = wires, matrix, nodes
+    def __init__(self, wires, matrix, ids):
+        self.wires, self.matrix, self.ids = wires, matrix, ids
         self.at, self.changed = {}, False
 
 
@@ -192,14 +197,25 @@ class _ResynthesizeBlockPairs(TransformationPass):
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
         self._synthesized_of, self._pushed_of = {}, {}
+        try:
+            return self._run(dag)
+        finally:
+            # The pass manager keeps the pass alive after it runs; do not keep the caches too.
+            self._synthesized_of, self._pushed_of = {}, {}
+
+    def _run(self, dag: DAGCircuit) -> DAGCircuit:
         blocks, sequences, outside_blocks = _collect(dag)
         # Most gaps are decided at their first block, where the operators are still the Paulis:
-        # push those through every block in one call per qubit.
+        # push those through every block, a chunk of blocks per call and qubit.
         matrices = {block.matrix.tobytes(): block.matrix for block in blocks}
-        stack = np.array(list(matrices.values())).reshape(-1, 1, 4, 4)
-        for slot in (0, 1):
-            for key, kept, outs in zip(matrices, *_push(_PAULIS, stack, slot)):
-                self._pushed_of[key, slot, _PAULIS.tobytes()] = kept, outs[kept]
+        keys = list(matrices)
+        for start in range(0, len(keys), _PUSH_CHUNK):
+            chunk = keys[start : start + _PUSH_CHUNK]
+            stack = np.array([matrices[key] for key in chunk]).reshape(-1, 1, 4, 4)
+            for slot in (0, 1):
+                for key, kept, outs in zip(chunk, *_push(_PAULIS, stack, slot)):
+                    self._pushed_of[key, slot, _PAULIS.tobytes()] = kept, outs[kept]
+        del matrices, keys
         pairs, last = [], {}
         for block in blocks:
             previous, last[block.wires] = last.get(block.wires), block
@@ -304,26 +320,59 @@ def _collect(dag: DAGCircuit) -> tuple[list[_Block], list[list[_Block | None]], 
     """The blocks in circuit order, the sequence on each wire, and the nodes outside all blocks.
     A node outside a block appears as None in each of its wires' sequences."""
     wire_of = {qubit: index for index, qubit in enumerate(dag.qubits)}
-    runs = defaultdict(list)  # per pair of wires, in circuit order
-    for run in dag.collect_2q_runs():
+    # The node ids of all runs end to end, and per pair of wires the bounds of its runs in them.
+    # Nothing that outlives the loop is allocated among the nodes being freed, so their memory
+    # can go back to the system rather than stay fragmented.
+    flat, bounds = array("q"), defaultdict(lambda: array("q"))
+    standard = {}  # per pair of wires: whether all gates of its runs are standard gates
+    found = dag.collect_2q_runs()
+    # Turn each run into ids as it is taken off the list, so its nodes can be freed early.
+    found.reverse()
+    while found:
+        run = found.pop()
         # A run stays on the two wires of its two-qubit gates.
         first = next((node for node in run if node.num_qubits == 2), None)
         if first is not None:
-            runs[tuple(sorted(wire_of[qubit] for qubit in first.qargs))].append(run)
-    consolidated = _consolidated(dag, runs, wire_of)
-    block_of = {}
+            wires = tuple(sorted(wire_of[qubit] for qubit in first.qargs))
+            start = len(flat)
+            flat.extend([node._node_id for node in run])
+            bounds[wires].extend((start, len(flat)))
+            standard[wires] = standard.get(wires, True) and all(
+                node.is_standard_gate() for node in run
+            )
+    del found
+    # The node ids of the runs per pair of wires, in circuit order.
+    runs = {
+        wires: [flat[at[i] : at[i + 1]] for i in range(0, len(at), 2)]
+        for wires, at in bounds.items()
+    }
+    del flat, bounds
+    consolidated = _consolidated(
+        dag, {wires: on_pair for wires, on_pair in runs.items() if standard[wires]}, wire_of
+    )
+    made = []
     for wires, on_pair in runs.items():
-        matrices = consolidated.get(wires)
+        matrices = consolidated.pop(wires, None)
         if matrices is None:
             slot_of = {dag.qubits[wire]: slot for slot, wire in enumerate(wires)}
-            matrices = [_product(run, slot_of) for run in on_pair]
-        for run, matrix in zip(on_pair, matrices):
-            if matrix is not None:
-                block = _Block(wires, matrix, run)
-                block_of.update((node._node_id, block) for node in run)
+            matrices = [_product(map(dag.node, ids), slot_of) for ids in on_pair]
+        made.extend(
+            _Block(wires, matrix, ids)
+            for ids, matrix in zip(on_pair, matrices)
+            if matrix is not None
+        )
+    del runs, consolidated
+    # The index in ``made`` of the block of each node id, or -1.
+    size = 1 + max((max(block.ids) for block in made), default=-1)
+    block_of = array("l", [-1]) * size
+    for index, block in enumerate(made):
+        for node_id in block.ids:
+            block_of[node_id] = index
     blocks, sequences, outside_blocks = [], [[] for _ in dag.qubits], []
     for node in dag.topological_op_nodes():
-        block = block_of.get(node._node_id)
+        node_id = node._node_id
+        index = block_of[node_id] if node_id < size else -1
+        block = made[index] if index >= 0 else None
         if block is None:
             outside_blocks.append(node)
         elif len(block.at) == 2:
@@ -342,23 +391,19 @@ def _collect(dag: DAGCircuit) -> tuple[list[_Block], list[list[_Block | None]], 
 
 def _consolidated(dag: DAGCircuit, runs: dict, wire_of: dict) -> dict:
     """The matrices of the runs on pairs of wires, as ``ConsolidateBlocks`` computes them on a
-    copy.  It multiplies runs out several times as fast as ``_product``.
+    copy.  It multiplies runs out several times as fast as ``_product``.  ``runs`` gives the
+    node ids of the runs per pair of wires, and its runs must hold standard gates alone.
 
     In the copy a run is one gate named ``unitary`` with the lower wire first, or nothing if it
     multiplies to the identity, or its own gates if one of them supplies no matrix.  So a pair
-    of wires is returned only when the circuit has no gate of that name on it, its runs hold
-    standard gates alone, and the copy has one such gate per run on it: these are then the
-    runs, in order."""
+    of wires is returned only when the circuit has no gate of that name on it and the copy has
+    one such gate per run on it: these are then the runs, in order."""
     named = {tuple(sorted(wire_of[q] for q in node.qargs)) for node in dag.named_nodes("unitary")}
-    plain = {
-        wires: on_pair
-        for wires, on_pair in runs.items()
-        if wires not in named and all(node.is_standard_gate() for run in on_pair for node in run)
-    }
+    plain = {wires: on_pair for wires, on_pair in runs.items() if wires not in named}
     # A shallow copy is enough: consolidation replaces nodes and leaves their operations alone.
     # The pass itself would also consolidate inside every control-flow operation.
     scratch = copy.copy(dag)
-    ids = [[node._node_id for node in run] for on_pair in plain.values() for run in on_pair]
+    ids = [run for on_pair in plain.values() for run in on_pair]
     consolidate_blocks(
         scratch, decomposer=None, basis_gate_name="cx", force_consolidate=True, blocks=ids, runs=[]
     )
@@ -397,7 +442,8 @@ def _write_back(dag: DAGCircuit, blocks: list[_Block], synthesis) -> bool:
     for block in blocks:
         wire_pos_map = {dag.qubits[wire]: index for index, wire in enumerate(block.wires)}
         gate = UnitaryGate(block.matrix, check_input=False)
-        node = dag.replace_block_with_op(block.nodes, gate, wire_pos_map, cycle_check=False)
+        nodes = [dag.node(node_id) for node_id in block.ids]
+        node = dag.replace_block_with_op(nodes, gate, wire_pos_map, cycle_check=False)
         if synthesis is not None:
             target, basis_gates, edges, approximation_degree = synthesis
             # Synthesis reads only the block's own edges; the whole set is copied on every call.

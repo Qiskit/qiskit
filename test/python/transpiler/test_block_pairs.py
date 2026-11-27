@@ -249,7 +249,11 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             for run in dag.collect_2q_runs():
                 first = next(node for node in run if node.num_qubits == 2)
                 runs.setdefault(tuple(sorted(wire_of[q] for q in first.qargs)), []).append(run)
-            return dag, runs, bp._consolidated(dag, runs, wire_of)
+            ids = {
+                wires: [[node._node_id for node in run] for run in on_pair]
+                for wires, on_pair in runs.items()
+            }
+            return dag, runs, bp._consolidated(dag, ids, wire_of)
 
         # The run CX; CX on (0, 1) is the identity and leaves the copy, so that pair is read by
         # _product.  The matrices of the other pairs come from the copy and agree with _product.
