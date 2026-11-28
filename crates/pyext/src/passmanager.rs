@@ -277,20 +277,26 @@ static TASK_STAGES: ImportOnceCell = ImportOnceCell::new("qiskit.passmanager", "
 
 /// The deepest task tree that can be converted to or from Python.
 ///
-/// Python task containers are arbitrarily nestable, including recursively so.
-const MAX_TASK_DEPTH: usize = 1000;
+/// Python task containers are arbitrarily nestable, including recursively so.  The stack cost of
+/// each level is several kilobytes.  The full depth fits within the 1 MB main-thread stack of
+/// Windows.
+const MAX_TASK_DEPTH: usize = 100;
 
 /// Build the native task that corresponds to a `qiskit.passmanager` object.
 ///
 /// The set of [`Task`] variants is closed, so the accepted Python types are exactly `Pass`,
 /// `TaskSequence` and `TaskStages`.  This is the inverse of [`task_to_py`].
 fn task_from_py(ob: &Bound<PyAny>) -> PyResult<Task> {
-    task_from_py_inner(ob, 0)
+    task_from_py_inner(ob, &mut Vec::new())
 }
 
-fn task_from_py_inner(ob: &Bound<PyAny>, depth: usize) -> PyResult<Task> {
+/// Convert `ob` keeping track of `ancestors` to disallow recursive structures.
+fn task_from_py_inner<'py>(
+    ob: &Bound<'py, PyAny>,
+    ancestors: &mut Vec<Bound<'py, PyAny>>,
+) -> PyResult<Task> {
     let py = ob.py();
-    if depth >= MAX_TASK_DEPTH {
+    if ancestors.len() >= MAX_TASK_DEPTH {
         return Err(PyValueError::new_err(format!(
             "tasks are nested deeper than the maximum of {MAX_TASK_DEPTH}"
         )));
@@ -302,15 +308,31 @@ fn task_from_py_inner(ob: &Bound<PyAny>, depth: usize) -> PyResult<Task> {
         let pass = PyPass::steal(handle.cast::<PyPass>()?)?;
         return Ok(Task::Transformation(Box::new(pass)));
     }
-    if ob.is_instance(TASK_SEQUENCE.get_bound(py))? {
+    let is_sequence = ob.is_instance(TASK_SEQUENCE.get_bound(py))?;
+    if !is_sequence && !ob.is_instance(TASK_STAGES.get_bound(py))? {
+        return Err(PyTypeError::new_err(format!(
+            "expected a Pass, TaskSequence or TaskStages, got {}: {}",
+            ob.get_type().name()?,
+            ob.repr()?
+        )));
+    }
+    // Only ancestors are checked, so a task may appear more than once in a tree.  The `repr` of a
+    // cyclic container may not terminate, so the message has only the type name.
+    if ancestors.iter().any(|ancestor| ancestor.is(ob)) {
+        return Err(PyValueError::new_err(format!(
+            "a {} cannot contain itself",
+            ob.get_type().name()?
+        )));
+    }
+    ancestors.push(ob.clone());
+    let task = if is_sequence {
         let tasks = ob
             .getattr(intern!(py, "_tasks"))?
             .try_iter()?
-            .map(|task| task_from_py_inner(&task?, depth + 1))
+            .map(|task| task_from_py_inner(&task?, ancestors))
             .collect::<PyResult<Vec<_>>>()?;
-        return Ok(Task::Sequence(tasks));
-    }
-    if ob.is_instance(TASK_STAGES.get_bound(py))? {
+        Task::Sequence(tasks)
+    } else {
         let stages = ob
             .getattr(intern!(py, "_stages"))?
             .cast_into::<PyDict>()?
@@ -318,17 +340,14 @@ fn task_from_py_inner(ob: &Bound<PyAny>, depth: usize) -> PyResult<Task> {
             .map(|(name, task)| {
                 Ok((
                     name.extract::<String>()?,
-                    task_from_py_inner(&task, depth + 1)?,
+                    task_from_py_inner(&task, ancestors)?,
                 ))
             })
             .collect::<PyResult<Vec<_>>>()?;
-        return Ok(Task::Stages(stages));
-    }
-    Err(PyTypeError::new_err(format!(
-        "expected a Pass, TaskSequence or TaskStages, got {}: {}",
-        ob.get_type().name()?,
-        ob.repr()?
-    )))
+        Task::Stages(stages)
+    };
+    ancestors.pop();
+    Ok(task)
 }
 
 /// Expose a native task to Python as the corresponding `qiskit.passmanager` object.

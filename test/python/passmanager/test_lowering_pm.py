@@ -734,13 +734,35 @@ class TestTasks(QiskitTestCase):
         """Test that a container holding itself raises rather than overflowing the stack."""
         task_sequence = TaskSequence()
         task_sequence.append(task_sequence)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "a TaskSequence cannot contain itself"):
             _ = LoweringPassManager([task_sequence])
 
         stages = TaskStages()
         stages["me"] = stages
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "a TaskStages cannot contain itself"):
             _ = LoweringPassManager([stages])
+
+        outer = TaskSequence()
+        outer.append(TaskStages([("loop", outer)]))
+        with self.assertRaisesRegex(ValueError, "a TaskSequence cannot contain itself"):
+            _ = LoweringPassManager([outer])
+
+    def test_append_accepts_shared_task(self):
+        """Test that a task appearing twice in one tree is not mistaken for a cycle."""
+        inner = TaskSequence([RemoveIdentities()])
+        task = TaskSequence([inner, TaskStages([("again", inner)])])
+        pm = LoweringPassManager([CircuitToDag(), task])
+        self.assertEqual(QuantumCircuit(1).to_dag(), pm.run(QuantumCircuit(1)))
+
+    def test_append_rejects_deep_task(self):
+        """Test that a task tree deeper than the limit raises."""
+        # 99 containers around a pass make 100 levels, which is the limit
+        task = RemoveIdentities()
+        for _ in range(99):
+            task = TaskSequence([task])
+        _ = LoweringPassManager([CircuitToDag(), task])
+        with self.assertRaisesRegex(ValueError, "nested deeper than the maximum of 100"):
+            _ = LoweringPassManager([CircuitToDag(), TaskSequence([task])])
 
     def test_init_accepts_a_lone_task(self):
         """Test that a single task needs no enclosing iterable."""
