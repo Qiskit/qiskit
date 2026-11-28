@@ -290,7 +290,8 @@ pipeline to lower through a series of intermediate representations (IRs).
 A :class:`~.LoweringPassManager` executes a sequence of *tasks*.  A task is either a
 single :class:`~.Pass`, which is an atomic execution that declares the :class:`~.IR`\\s that it
 accepts and returns, or a (possibly nested) structure that holds tasks and specifies their
-flow of execution.
+flow of execution. Both kinds of task derive from the :class:`~.LoweringTask` base class. The set of
+execution flow structures supported by the pass manager is expected to grow over time.
 
 While task structures like :class:`~.TaskSequence` are being constructed and mutated there are no
 checks to ensure that they specify valid :class:`~.IR`\\s transitions between passes; task container

@@ -135,13 +135,26 @@ class LoweringPassManagerError(PassManagerError):
     # state we'll just use the regular display.
 
 
+# This class is an ABC despite having no abstract methods, so that the virtual subclasses of Pass
+# (see Pass.register() further below) are also virtual subclasses of this class. If we ever remove
+# virtual subclassing as the mechanism to make Rust-defined passes instances of Pass, this class
+# should no longer be an ABC.
 class LoweringTask(abc.ABC):
     """A single unit of execution flow in a :class:`LoweringPassManager`.
 
-    A task is either a single :class:`~.Pass`, or a container of other tasks.
-    Containers are freely mutable, and are permitted to be ill-typed while they are being
-    assembled: a :class:`TaskSequence` may hold two consecutive tasks whose IR types disagree, for
-    example. IR type checking happens when a task is given to a :class:`LoweringPassManager`.
+    This class is a type marker serving as the parent of either a single :class:`~.Pass` or an
+    execution flow of other :class:`~.LoweringTask`\\s. The simplest example of an execution flow
+    is a linear sequence of other tasks to run in order, such as :class:`~.TaskSequence` or
+    :class:`~.TaskStages`. The set of supported tasks may be extended in the future, and may in
+    general include control flow.
+
+    Third-party subclasses of this class, or of its subclasses, are not generally supported by the
+    :class:`~.LoweringPassManager`. The exception is :class:`~.Pass`, which users subclass to define
+    new passes.
+
+    Despite the name, a task does not necessarily lower from one IR to another. We use the
+    "Lowering" prefix to match :class:`~.LoweringPassManager`, and to distinguish this class from
+    the :class:`Task` class of the older pass manager.
     """
 
 
@@ -149,6 +162,7 @@ StagesLike: TypeAlias = Mapping[str, LoweringTask] | Iterable[tuple[str, Lowerin
 """Types that :class:`TaskStages` accepts as a collection of stages."""
 
 
+@typing.final
 class TaskSequence(LoweringTask, MutableSequence):
     """A mutable sequence of tasks to run in order.
 
@@ -179,9 +193,9 @@ class TaskSequence(LoweringTask, MutableSequence):
     def __getitem__(self, index):
         """Get the task at a position, or a new :class:`~.TaskSequence` of the tasks in a slice."""
         if isinstance(index, slice):
-            return type(self)(self._tasks[index])
+            return TaskSequence(self._tasks[index])
         if isinstance(index, list):
-            return type(self)(self._tasks[idx] for idx in index)
+            return TaskSequence(self._tasks[idx] for idx in index)
         return self._tasks[index]
 
     def __setitem__(self, index, task):
@@ -200,16 +214,17 @@ class TaskSequence(LoweringTask, MutableSequence):
         return self._tasks == other._tasks
 
     def __add__(self, other: Iterable[LoweringTask]) -> typing.Self:
-        return type(self)(chain(self._tasks, other))
+        return TaskSequence(chain(self._tasks, other))
 
     def __radd__(self, other: Iterable[LoweringTask]) -> typing.Self:
-        return type(self)(chain(other, self._tasks))
+        return TaskSequence(chain(other, self._tasks))
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({self._tasks!r})"
+        return f"TaskSequence({self._tasks!r})"
 
 
+@typing.final
 class TaskStages(LoweringTask, MutableMapping):
     """An insertion-order-preserving mutable mapping of named tasks.
 
@@ -373,9 +388,9 @@ class TaskStages(LoweringTask, MutableMapping):
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            return type(self)(list(self._stages.items())[self._slice_of(index)])
+            return TaskStages(list(self._stages.items())[self._slice_of(index)])
         if isinstance(index, list):
-            return type(self)((name, self._stages[name]) for name in map(self._name_of, index))
+            return TaskStages((name, self._stages[name]) for name in map(self._name_of, index))
         return self._stages[self._name_of(index)]
 
     def __setitem__(self, pos: str | int, task: LoweringTask):
@@ -398,13 +413,13 @@ class TaskStages(LoweringTask, MutableMapping):
 
     def __add__(self, other: StagesLike) -> typing.Self:
         """Return new task stages of this object's stages updated with ``other``'s."""
-        out = type(self)(self._stages)
+        out = TaskStages(self._stages)
         out.update(_as_stages(other))
         return out
 
     def __radd__(self, other: StagesLike) -> typing.Self:
         """Return new task stages of ``other``'s stages updated with this object's."""
-        out = type(self)(other)
+        out = TaskStages(other)
         out.update(self._stages)
         return out
 
@@ -415,7 +430,7 @@ class TaskStages(LoweringTask, MutableMapping):
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({list(self._stages.items())!r})"
+        return f"TaskStages({list(self._stages.items())!r})"
 
 
 def _as_stage(stage: tuple[str, LoweringTask]) -> tuple[str, LoweringTask]:
@@ -519,7 +534,7 @@ class PassContextHandle:
         self._native.set_ir_modified(val)
 
 
-class Pass(Generic[IRIn, IROut], LoweringTask):
+class Pass(Generic[IRIn, IROut], LoweringTask, abc.ABC):
     """An interface for defining passes over IRs.
 
     This is primarily an *implementation* interface.  The typical way to safely consume a
@@ -620,10 +635,6 @@ class LoweringPassManager:
                 of tasks is equivalent to calling :meth:`append` in a loop.  Passing a single task,
                 (except the special case of :class:`~.TaskSequence` which is itself an iterable of
                 tasks) is equivalent to calling :meth:`append` on the task.
-
-        Raises:
-            TypeError: if any element is not an executable :class:`LoweringTask`, or if the
-                resulting pipeline is ill-typed.
         """
         self._native = passmanager.PassManager()
         if isinstance(tasks, LoweringTask) and not isinstance(tasks, TaskSequence):
@@ -640,14 +651,7 @@ class LoweringPassManager:
         """Push a task to the end of the current pipeline.
 
         Args:
-            task: the task to push.  This may be a single :class:`Pass`, or a container such as a
-                :class:`TaskSequence` or :class:`TaskStages`.
-
-        Raises:
-            TypeError: if ``task`` is not a :class:`Pass`, :class:`TaskSequence` or
-                :class:`TaskStages`, if it is ill-typed internally, or if its input IR type
-                does not match the output type of the pipeline so far.  The pass manager is left
-                unmodified.
+            task: the task to push.
         """
         self._native.push_task(task)
 
