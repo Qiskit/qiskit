@@ -28,12 +28,17 @@ rustworkx-core.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+fixedbitset.workspace = true
 itertools.workspace = true
+rayon.workspace = true
 
 [[example]]
 name = "memory_report"
 required-features = ["mem_dbg"]
 harness = false
+
+[[example]]
+name = "pauli_table"
 
 [[test]]
 name = "validate_mem_dbg"
