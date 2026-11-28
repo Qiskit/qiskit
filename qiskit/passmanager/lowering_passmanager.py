@@ -622,6 +622,12 @@ class LoweringPassManager:
     provides a Pythonic interface for interacting with the base object.  The corresponding object of
     the Rust-native component in the C API is :c:type:`QkPassManager`.
 
+    Instances of this class can only hold tasks that are well-typed with respect to each other. That
+    is, wherever one pass can run directly after another, the output :class:`IR` of the first must
+    be a valid input to the second. The constructor and mutating methods such as :meth:`append`
+    raise an error on a mismatch. In contrast, some :class:`~.LoweringTask` types, such as
+    :class:`~.TaskSequence`, may be ill-typed while they are being assembled.
+
     .. warning::
         Due to internal limitations, users must ensure that this object does not participate in any
         Python reference cycles; the Python garbage collector cannot fully traverse this object.  We
@@ -632,9 +638,12 @@ class LoweringPassManager:
         """
         Args:
             tasks: one or more tasks with which to initialize the pass manager.  Passing an iterable
-                of tasks is equivalent to calling :meth:`append` in a loop.  Passing a single task,
-                (except the special case of :class:`~.TaskSequence` which is itself an iterable of
+                of tasks is equivalent to calling :meth:`append` in a loop.  Passing a single task
+                (except the special case of :class:`~.TaskSequence`, which is itself an iterable of
                 tasks) is equivalent to calling :meth:`append` on the task.
+
+        Raises:
+            TypeError: if the resulting pipeline would be ill-typed (see the class documentation).
         """
         self._native = passmanager.PassManager()
         if isinstance(tasks, LoweringTask) and not isinstance(tasks, TaskSequence):
@@ -652,6 +661,9 @@ class LoweringPassManager:
 
         Args:
             task: the task to push.
+
+        Raises:
+            TypeError: if the pipeline would become ill-typed (see the class documentation).
         """
         self._native.push_task(task)
 
