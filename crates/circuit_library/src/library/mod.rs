@@ -12,13 +12,11 @@
 
 use pyo3::prelude::*;
 
-use crate::custom_operation::rv_gate::PyRVGate;
-
 pub mod pauli_evolution;
 pub mod rv_gate;
 
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod library {
     #[pymodule_export]
-    use super::PyRVGate;
+    use super::rv_gate::PyRVGate;
 }

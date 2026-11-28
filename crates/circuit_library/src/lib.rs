@@ -28,7 +28,7 @@ pub mod pauli_evolution;
 #[cfg(feature = "py")]
 mod pauli_feature_map;
 
-pub mod custom_operation;
+pub mod library;
 
 #[cfg(feature = "py")]
 import_exception!(qiskit.exceptions, QiskitError);
@@ -41,9 +41,9 @@ pub mod circuit_library {
     #[pymodule_export]
     use super::{
         blocks::Block,
-        custom_operation::library,
         entanglement::get_entangler_map,
         iqp::{py_iqp, py_random_iqp},
+        library::library,
         multi_local::py_n_local,
         pauli_evolution::py_pauli_evolution,
         pauli_feature_map::pauli_feature_map,
