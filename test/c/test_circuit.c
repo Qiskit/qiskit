@@ -1298,7 +1298,7 @@ static int test_circuit_draw(void) {
     QkPauliProductMeasurement ppm = {z, x, 4, true};
     qk_circuit_pauli_product_measurement(circuit, &ppm, qubits, 0);
 
-    QkCircuitDrawerConfig config = {false, true, 80, 0, false, false};
+    QkCircuitDrawerConfig config = {false, true, 80, 0, false, false, NULL, 0};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
 
@@ -1311,7 +1311,7 @@ static int test_circuit_draw(void) {
 
 static int test_circuit_draw_empty(void) {
     QkCircuit *circuit = qk_circuit_new(0, 0);
-    QkCircuitDrawerConfig config = {false, true, 80, 0, true, false};
+    QkCircuitDrawerConfig config = {false, true, 80, 0, true, false, NULL, 0};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
     if (circ_str == NULL || strcmp(circ_str, "") != 0) {
@@ -1329,7 +1329,7 @@ static int test_circuit_draw_empty(void) {
 static int test_circuit_draw_reverse_bits(void) {
     QkCircuit *circuit = qk_circuit_new(3, 0);
     qk_circuit_gate(circuit, QkGate_X, (uint32_t[]){0}, NULL);
-    QkCircuitDrawerConfig config = {false, false, 80, 0, true, true};
+    QkCircuitDrawerConfig config = {false, false, 80, 0, true, true, NULL, 0};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
     char *q2 = strstr(circ_str, "q_2:");
@@ -1338,6 +1338,27 @@ static int test_circuit_draw_reverse_bits(void) {
     int result = Ok;
     if (q2 == NULL || q1 == NULL || q0 == NULL || !(q2 < q1 && q1 < q0)) {
         fprintf(stderr, "Circuit drawer did not reverse the qubit wires:\n%s", circ_str);
+        result = EqualityError;
+    }
+
+    qk_str_free(circ_str);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+static int test_circuit_draw_wire_order(void) {
+    QkCircuit *circuit = qk_circuit_new(3, 0);
+    qk_circuit_gate(circuit, QkGate_X, (uint32_t[]){0}, NULL);
+    uint32_t wire_order[] = {2, 0, 1};
+    QkCircuitDrawerConfig config = {false, false, 80, 0, true, false, wire_order, 3};
+
+    char *circ_str = qk_circuit_draw(circuit, &config);
+    char *q2 = strstr(circ_str, "q_2:");
+    char *q0 = strstr(circ_str, "q_0:");
+    char *q1 = strstr(circ_str, "q_1:");
+    int result = Ok;
+    if (q2 == NULL || q0 == NULL || q1 == NULL || !(q2 < q0 && q0 < q1)) {
+        fprintf(stderr, "Circuit drawer did not apply the wire order:\n%s", circ_str);
         result = EqualityError;
     }
 
@@ -1930,6 +1951,7 @@ int test_circuit(void) {
     num_failed += RUN_TEST(test_circuit_draw);
     num_failed += RUN_TEST(test_circuit_draw_empty);
     num_failed += RUN_TEST(test_circuit_draw_reverse_bits);
+    num_failed += RUN_TEST(test_circuit_draw_wire_order);
     num_failed += RUN_TEST(test_get_instruction_params);
     num_failed += RUN_TEST(test_instruction_params_ownership);
     num_failed += RUN_TEST(test_parameterized_circuit);

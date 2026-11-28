@@ -19,7 +19,7 @@ use crate::classical_expr::CDurationInfo;
 use crate::control_flow::CControlFlowInstruction;
 use crate::dag::COperationKind;
 use crate::exit_codes::ExitCode;
-use crate::pointers::{ExposesOwnedPointers, expose_by_box};
+use crate::pointers::{ExposesOwnedPointers, expose_by_box, slice_from_ptr};
 use crate::transpiler::target::parse_params;
 use crate::util;
 
@@ -2960,6 +2960,11 @@ pub struct CircuitDrawerConfig {
     idle_wires: bool,
     /// If `true`, reverses the order of the qubit and classical bit wires.
     reverse_bits: bool,
+    /// Optional wire ordering. Qubit indices occupy ``0..num_qubits`` and classical-bit
+    /// indices occupy ``num_qubits..num_qubits + num_clbits``. Set to NULL when unused.
+    wire_order: *const u32,
+    /// The number of entries in ``wire_order``. Set to 0 when ``wire_order`` is NULL.
+    wire_order_len: usize,
 }
 
 /// @ingroup QkCircuit
@@ -2974,6 +2979,8 @@ pub struct CircuitDrawerConfig {
 ///     * ``barrier_label_len = 16``
 ///     * ``idle_wires = true``
 ///     * ``reverse_bits = false``
+///     * ``wire_order = NULL``
+///     * ``wire_order_len = 0``
 ///
 /// @return A pointer to a null-terminated string containing the circuit representation.
 ///     You must use ``qk_str_free`` to release the allocated memory when done.
@@ -2987,7 +2994,7 @@ pub struct CircuitDrawerConfig {
 /// qk_circuit_measure(circuit, 0, 0);
 /// qk_circuit_measure(circuit, 1, 0);
 ///
-/// QkCircuitDrawerConfig config = {false, true, 0, 16, false, false};
+/// QkCircuitDrawerConfig config = {false, true, 0, 16, false, false, NULL, 0};
 ///
 /// char *circ_str = qk_circuit_draw(circuit, &config);
 ///
@@ -3001,6 +3008,9 @@ pub struct CircuitDrawerConfig {
 ///
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``, or
 /// if ``config`` is not NULL and a non-valid pointer to a ``QkCircuitDrawerConfig`` struct.
+/// If ``wire_order_len`` is non-zero, ``wire_order`` must be valid for reads of
+/// ``wire_order_len`` entries. The entries must form a permutation of either all qubit indices or
+/// all qubit and classical-bit indices, and ``reverse_bits`` must be false.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_draw(
     circuit: *const CircuitData,
@@ -3009,10 +3019,16 @@ pub unsafe extern "C" fn qk_circuit_draw(
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let circuit = unsafe { &*circuit };
 
-    let (bundle_cregs, merge_wires, fold, barrier_label_len, idle_wires, reverse_bits) =
+    let (bundle_cregs, merge_wires, fold, barrier_label_len, idle_wires, reverse_bits, wire_order) =
         if !config.is_null() {
             // SAFETY: Per documentation, the pointer is to a valid QkCircuitDrawerConfig struct.
             let config = unsafe { &*config };
+            let wire_order = if config.wire_order_len == 0 {
+                None
+            } else {
+                // SAFETY: Per documentation, the pointer is valid for `wire_order_len` reads.
+                Some(unsafe { slice_from_ptr(config.wire_order, config.wire_order_len) })
+            };
             (
                 config.bundle_cregs,
                 config.merge_wires,
@@ -3024,10 +3040,14 @@ pub unsafe extern "C" fn qk_circuit_draw(
                 config.barrier_label_len,
                 config.idle_wires,
                 config.reverse_bits,
+                wire_order,
             )
         } else {
-            (true, true, None, 0, true, false)
+            (true, true, None, 0, true, false, None)
         };
+
+    let wire_order: Option<Vec<usize>> =
+        wire_order.map(|order| order.iter().map(|&idx| idx as usize).collect());
 
     let circuit_str = draw_circuit(
         circuit,
@@ -3037,6 +3057,7 @@ pub unsafe extern "C" fn qk_circuit_draw(
         barrier_label_len,
         idle_wires,
         reverse_bits,
+        wire_order.as_deref(),
     );
 
     util::cstring_from_utf8_lossy(circuit_str).into_raw()
