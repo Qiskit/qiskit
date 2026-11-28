@@ -554,7 +554,7 @@ class Pass(Generic[IRIn, IROut], LoweringTask):
     """The type of the IR that the pass outputs."""
 
     def __repr__(self) -> str:
-        return f"{self._qiskit_pass_name_ or type(self).__name__}()"
+        return f"<Pass: {self._qiskit_pass_name_ or type(self).__name__}>"
 
     @abc.abstractmethod
     def _qiskit_pass_run_(self, ir: IRIn, context: PassContextHandle) -> IROut:

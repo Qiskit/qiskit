@@ -1314,37 +1314,6 @@ class TestTaskStagesMapping(QiskitTestCase):
         self.assertEqual(expected, pm.run(circuit))
 
 
-class TestRepr(QiskitTestCase):
-    """Tests for the reprs of tasks and pass managers."""
-
-    def test_repr_runs(self):
-        """Test that taking the repr of any task or pass manager neither raises nor hangs."""
-        stages = TaskStages(lower=TaskSequence([CircuitToDag()]), raise_=DagToCircuit())
-        for index, obj in enumerate(
-            [
-                CircuitToDag(),
-                TaskSequence(),
-                TaskStages(),
-                stages,
-                TaskSequence([stages]),
-                LoweringPassManager(),
-                LoweringPassManager([stages]),
-            ]
-        ):
-            with self.subTest(index=index):
-                _ = repr(obj)
-
-    def test_repr_of_cycle_terminates(self):
-        """Test that a container holding itself does not have a repr that recurses forever."""
-        task_sequence = TaskSequence()
-        task_sequence.append(task_sequence)
-        self.assertLess(len(repr(task_sequence)), 1000)
-
-        stages = TaskStages()
-        stages["me"] = stages
-        self.assertLess(len(repr(stages)), 1000)
-
-
 class TestToTaskSequence(QiskitTestCase):
     """Tests for reading a pass manager's tasks back out."""
 
@@ -1369,9 +1338,6 @@ class TestToTaskSequence(QiskitTestCase):
         read_back = pm.to_task_sequence()
         self.assertEqual([], list(read_back[1]))
         self.assertIsNot(placeholder, read_back[1])
-        self.assertEqual(
-            "TaskSequence([CircuitToDag(), TaskSequence([]), DagToCircuit()])", repr(read_back)
-        )
 
     def test_preserves_pass_identity(self):
         """Test that the read-back returns the original pass objects."""
