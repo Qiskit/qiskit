@@ -28,7 +28,7 @@ from qiskit.circuit.library import CXGate, CZGate, UGate, UnitaryGate
 from qiskit.circuit.random import random_circuit
 from qiskit.converters import circuit_to_dag
 from qiskit.providers.fake_provider import GenericBackendV2
-from qiskit.quantum_info import Operator
+from qiskit.quantum_info import Operator, random_unitary
 from qiskit.transpiler import CouplingMap, PassManager, Target
 from qiskit.transpiler import generate_preset_pass_manager as preset
 from qiskit.transpiler.passes import CheckGateDirection, ConsolidateBlocks, UnitarySynthesis
@@ -205,6 +205,33 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
                 self.assertFalse(block.changed or partner.changed)
                 self.assertIs(block.matrix, first)
         self.assertIn(rejected, [call.args[0].tobytes() for call in mock.call_args_list])
+
+    @data(
+        (0, 0, 0, 0),
+        (np.pi / 4, 0, 0, 1),
+        (0.3, 0.2, 0, 2),
+        (np.pi / 4, np.pi / 4, 0, 2),
+        (0.3, 0.2, 1e-9, 2),
+        (0.3, 0.2, 0.1, 3),
+        (np.pi / 4, 0.2, 0.1, 3),
+        (np.pi / 4, np.pi / 4, np.pi / 4, 3),
+    )
+    def test_cx_lower_bound(self, case):
+        matrix = entangler(tuple(-2 * angle for angle in case[:3]))
+        self.assertEqual(bp._bound(matrix), case[3])
+        # A count can be below the bound only if its synthesis does not reproduce the matrix.
+        if self.pass_._verified(matrix):
+            self.assertLessEqual(case[3], self.pass_._cost(matrix))
+
+    def test_lower_bound_skips_candidates(self):
+        # Three CX per block bound every candidate of two generic blocks, as much as the pair costs.
+        qc = QuantumCircuit(3)
+        qc.unitary(random_unitary(4, seed=1), [0, 1])
+        qc.rzz(0.4, 1, 2)
+        qc.unitary(random_unitary(4, seed=2), [0, 1])
+        with patch.object(bp, "_DECOMPOSER", wraps=bp._DECOMPOSER) as decompose:
+            self.assertEqual(self.pass_(qc), qc)
+        self.assertEqual(decompose.call_count, 2)  # the pair's own blocks alone
 
     @data(
         *(("weak", (0, 0, angle)) for angle in (0.2, 1e-3, 1e-5, 1e-7)),

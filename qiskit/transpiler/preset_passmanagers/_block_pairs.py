@@ -36,9 +36,10 @@ on circuits with millions of gates, holding every node as a Python object costs 
 A block costs the CX count of its ``TwoQubitBasisDecomposer`` synthesis.  A pair is rewritten
 when the cheapest of its candidates costs less than the pair does now, and the syntheses of all
 four matrices reproduce them within ``_SYNTHESIS_ATOL``: a count alone can be too low, because
-synthesis rounds a matrix to a nearby cheaper one.  Sweeps over the pairs repeat until none
-improves; each rewrite lowers the total CX count, so they end.  A sweep tries only the pairs
-that a rewrite may have affected.
+synthesis rounds a matrix to a nearby cheaper one.  A candidate is synthesized only if
+``_bound``, a lower bound on its cost that is several times as fast as a synthesis, leaves it
+room to cost less.  Sweeps over the pairs repeat until none improves; each rewrite lowers the
+total CX count, so they end.  A sweep tries only the pairs that a rewrite may have affected.
 
 Changed blocks are written with the configured ``approximation_degree``, as ``UnitarySynthesis``
 does. Single-qubit cleanup follows when its runs all supply matrices. Without a target or basis
@@ -55,6 +56,7 @@ from collections import defaultdict
 import numpy as np
 
 from qiskit._accelerate.consolidate_blocks import consolidate_blocks
+from qiskit._accelerate.two_qubit_decompose import two_qubit_local_invariants
 from qiskit._accelerate.unitary_synthesis import synthesize_unitary_matrix
 from qiskit.circuit.library import UnitaryGate
 from qiskit.converters import circuit_to_dag
@@ -72,6 +74,10 @@ _COMMUTE_ATOL = 1e-12
 # How closely a synthesis must reproduce the matrix it was priced for, entry by entry and
 # including the global phase.  Exact two-qubit synthesis has entry errors near 1e-15.
 _SYNTHESIS_ATOL = 1e-10
+# How far a matrix's local invariants may be from those of a cheaper class of gates while
+# ``_bound`` still allows that class.  A synthesis within ``_SYNTHESIS_ATOL`` moves them far
+# less than this, so the bound never exceeds the count of a synthesis that passes that check.
+_INVARIANT_ATOL = 1e-6
 # The longest gap searched, in blocks per wire; it bounds the work on all-to-all inputs.
 _MAX_GAP = 400
 # Blocks per call when the Paulis are pushed through every block at once; this bounds the
@@ -155,6 +161,22 @@ def _product(nodes, slot_of):
         matrix = with_local_gates(gate, local).dot(matrix)
         local = [_I2, _I2]
     return with_local_gates(_I4, local).dot(matrix)
+
+
+def _bound(matrix) -> int:
+    """A lower bound on the CX count of a synthesis that reproduces ``matrix`` within
+    ``_SYNTHESIS_ATOL``, from the local invariants ``G1`` and ``G2`` of the matrix.
+
+    Fewer than three CX gates need ``G1`` real and nonnegative; one CX gate has
+    ``(G1, G2) = (0, 1)`` and none has ``(1, 3)``."""
+    real, imaginary, second = two_qubit_local_invariants(matrix)
+    if abs(imaginary) > _INVARIANT_ATOL or real < -_INVARIANT_ATOL:
+        return 3
+    if abs(real - 1) <= _INVARIANT_ATOL and abs(second - 3) <= _INVARIANT_ATOL:
+        return 0
+    if abs(real) <= _INVARIANT_ATOL and abs(second - 1) <= _INVARIANT_ATOL:
+        return 1
+    return 2
 
 
 class _Block:
@@ -259,6 +281,9 @@ class _ResynthesizeBlockPairs(TransformationPass):
         firsts = _START_HELPERS[lows][:, highs] @ block.matrix
         seconds = partner.matrix @ _helper(low_ends[:, None], high_ends)
         for pair in zip(firsts.reshape(-1, 4, 4), seconds.reshape(-1, 4, 4)):
+            # Skip the syntheses of a candidate that cannot cost less than the best so far.
+            if _bound(pair[0]) + _bound(pair[1]) >= cost:
+                continue
             if (total := self._cost(pair[0]) + self._cost(pair[1])) < cost:
                 best, cost = pair, total
         # Act only on costs whose syntheses reproduce their matrices.
