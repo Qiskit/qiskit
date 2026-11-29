@@ -340,6 +340,10 @@ class TestParameterExpression(QiskitTestCase):
         for name, symbolic, numeric, is_odd in functions:
             with self.subTest(function=name):
                 expr = symbolic(x) + symbolic(-x)
+                if is_odd:
+                    self.assertEqual(str(expr), "0")
+                else:
+                    self.assertNotEqual(str(expr), "0")
                 actual = expr.bind({x: value}).numeric()
                 expected = numeric(value) + numeric(-value)
                 self.assertAlmostEqual(actual, expected)
