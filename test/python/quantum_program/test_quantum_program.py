@@ -256,3 +256,57 @@ class TestDataTree(QiskitTestCase):
         """Test that a leaf and a branch both render to a string."""
         self.assertIsInstance(repr(DataTree(5)), str)
         self.assertIsInstance(repr(DataTree({"counts": [3, 4], "shots": 100})), str)
+
+
+class TestDataTreeViews(QiskitTestCase):
+    """Tests that reading a branch gives a view of the same tree, which behaves like a copy."""
+
+    def test_views_read_through_any_depth(self):
+        """Test that chained reads, dotted paths and a mix of the two reach the same leaf."""
+        leaf = object()
+        tree = DataTree({"a": {"b": [10, 20, {"c": leaf}]}})
+        self.assertIs(tree["a"]["b"][2]["c"], leaf)
+        self.assertIs(tree["a.b.2.c"], leaf)
+        self.assertIs(tree["a"]["b.2"]["c"], leaf)
+        self.assertIs(tree["a"]["b"][-1]["c"], leaf)
+
+    def test_view_answers_for_its_own_node(self):
+        """Test that a view reports the length, names and contents of its node, not the root's."""
+        tree = DataTree({"meta": {"shots": 100, "seed": 7}, "counts": [3, 4, 5]})
+        meta = tree["meta"]
+        self.assertEqual(len(meta), 2)
+        self.assertEqual(meta.keys(), ["shots", "seed"])
+        self.assertEqual(dict(meta), {"shots": 100, "seed": 7})
+        self.assertIn("seed", meta)
+        self.assertNotIn("counts", meta)
+        self.assertEqual(list(tree["counts"]), [3, 4, 5])
+        self.assertEqual(repr(meta), repr(DataTree({"shots": 100, "seed": 7})))
+
+    def test_view_outlives_the_tree_it_was_read_from(self):
+        """Test that a view keeps working after every other reference to its tree is gone."""
+        tree = DataTree({"a": {"b": [1, 2]}})
+        inner = tree["a"]["b"]
+        del tree
+        self.assertEqual(list(inner), [1, 2])
+        self.assertEqual(inner, DataTree([1, 2]))
+
+    def test_rebuilding_a_view_keeps_its_value(self):
+        """Test that a tree built from a view equals it and holds the same leaves."""
+        leaf = object()
+        tree = DataTree({"a": {"b": leaf}})
+        for view in (tree, tree["a"]):
+            with self.subTest(view=repr(view)):
+                rebuilt = DataTree(view)
+                self.assertEqual(rebuilt, view)
+                self.assertIs(DataTree(tree["a"])["b"], leaf)
+
+    def test_nesting_a_view_takes_only_its_node(self):
+        """Test that a view placed inside a new tree contributes its node, not its whole tree."""
+        tree = DataTree({"a": {"b": 1}, "rest": [2, 3]})
+        self.assertEqual(DataTree({"wrapped": tree["a"]}), DataTree({"wrapped": {"b": 1}}))
+
+    def test_views_of_one_node_are_equal(self):
+        """Test that two reads of one branch are equal, including when its leaves are arrays."""
+        tree = DataTree({"x": [np.zeros(3), np.ones(3)]})
+        self.assertEqual(tree["x"], tree["x"])
+        self.assertNotEqual(tree["x"], DataTree([np.zeros(2)]))
