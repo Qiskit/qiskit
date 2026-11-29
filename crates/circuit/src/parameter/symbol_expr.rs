@@ -366,6 +366,23 @@ pub enum UnaryOp {
     Conj,
 }
 
+impl UnaryOp {
+    /// Returns true if the unary operation is an odd function (f(-x) == -f(x)),
+    /// meaning f(x) + f(-x) == 0.
+    pub fn is_odd(&self) -> bool {
+        matches!(
+            self,
+            UnaryOp::Neg
+                | UnaryOp::Sin
+                | UnaryOp::Asin
+                | UnaryOp::Tan
+                | UnaryOp::Atan
+                | UnaryOp::Sign
+                | UnaryOp::Conj
+        )
+    }
+}
+
 /// definition of binary operations
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinaryOp {
@@ -1453,6 +1470,7 @@ impl SymbolExpr {
                         expr: rexpr,
                     } = rhs
                         && op == rop
+                        && op.is_odd()
                         && let Some(t) = expr.expand().add_opt(&rexpr.expand(), true)
                         && t.is_zero()
                     {
@@ -4838,5 +4856,51 @@ mod test {
         map.insert(&symbol, Value::Real(1.0));
         assert_eq!(lhs.abs().bind(&map), 1.0);
         assert_eq!(rhs.abs().bind(&map), 1.0);
+    }
+
+    #[test]
+    fn test_add_unary_opposite_args_non_odd() {
+        let x = Arc::new(Symbol::standalone("x".to_string(), None));
+        let x_expr = SymbolExpr::Symbol(Arc::clone(&x));
+        let neg_x_expr = SymbolExpr::Unary {
+            op: UnaryOp::Neg,
+            expr: Arc::new(x_expr.clone()),
+        };
+
+        // Odd functions: f(x) + f(-x) == 0
+        let sin_x = SymbolExpr::Unary {
+            op: UnaryOp::Sin,
+            expr: Arc::new(x_expr.clone()),
+        };
+        let sin_neg_x = SymbolExpr::Unary {
+            op: UnaryOp::Sin,
+            expr: Arc::new(neg_x_expr.clone()),
+        };
+        let sin_sum = sin_x.add_opt(&sin_neg_x, true).unwrap();
+        assert!(sin_sum.is_zero());
+
+        // Even functions: cos(x) + cos(-x) != 0
+        let cos_x = SymbolExpr::Unary {
+            op: UnaryOp::Cos,
+            expr: Arc::new(x_expr.clone()),
+        };
+        let cos_neg_x = SymbolExpr::Unary {
+            op: UnaryOp::Cos,
+            expr: Arc::new(neg_x_expr.clone()),
+        };
+        let cos_sum = cos_x.add_opt(&cos_neg_x, true);
+        assert!(cos_sum.is_none() || !cos_sum.unwrap().is_zero());
+
+        // Exp: exp(x) + exp(-x) != 0
+        let exp_x = SymbolExpr::Unary {
+            op: UnaryOp::Exp,
+            expr: Arc::new(x_expr.clone()),
+        };
+        let exp_neg_x = SymbolExpr::Unary {
+            op: UnaryOp::Exp,
+            expr: Arc::new(neg_x_expr.clone()),
+        };
+        let exp_sum = exp_x.add_opt(&exp_neg_x, true);
+        assert!(exp_sum.is_none() || !exp_sum.unwrap().is_zero());
     }
 }

@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed an issue where :class:`.ParameterExpression` incorrectly simplified
+    sums of identical unary function calls with opposite arguments (such as
+    ``x.cos() + (-x).cos()`` or ``x.exp() + (-x).exp()``) to ``0``. The
+    simplification is now correctly restricted to odd unary functions (such as
+    ``sin``, ``tan``, ``asin``, ``atan``, ``sign``, ``neg``, and ``conj``).
+    See `#17640 <https://github.com/Qiskit/qiskit/issues/17640>`__ for more details.
