@@ -317,10 +317,10 @@ possibility of a bad :class:`~.IR` handover is detected.
 
 .. autoclass:: LoweringPassManager
 
-:class:`~.TaskSequence` is a :class:`~collections.abc.MutableSequence` of a sequence of tasks to be
-unconditionally executed in order. :class:`TaskStages` is a
-:class:`~collections.abc.MutableMapping` and also specifies a sequence of tasks to be
-unconditionally executed in order, but where each task must be assigned a name.
+:class:`~.TaskSequence` is a :class:`~collections.abc.MutableSequence` of tasks, which run in
+order.  :class:`~.TaskStages` also runs its tasks in order, but each task has a name, like the
+stages of a :class:`.StagedPassManager`.  It is a :class:`~collections.abc.Mapping` from name to
+task, with extra methods for adding and removing stages.
 
 .. autoclass:: LoweringTask
 .. autoclass:: TaskSequence
@@ -329,8 +329,8 @@ unconditionally executed in order, but where each task must be assigned a name.
     :undoc-members:
 .. autoclass:: TaskStages
     :members:
-    :special-members: __add__, __delitem__, __eq__, __getitem__, __iadd__, __iter__, __len__,
-        __radd__, __setitem__
+    :special-members: __add__, __contains__, __delitem__, __eq__, __getitem__, __iadd__, __iter__,
+        __len__, __setitem__
     :undoc-members:
 .. autodata:: StagesLike
 

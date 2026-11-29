@@ -26,8 +26,7 @@ from itertools import chain
 import reprlib
 import typing
 from collections import Counter
-from collections.abc import Iterable, Mapping, MutableMapping, MutableSequence
-from types import MappingProxyType
+from collections.abc import Iterable, Mapping, MutableSequence
 from typing import Generic, ClassVar, TypeAlias
 from typing_extensions import TypeVar
 
@@ -225,51 +224,40 @@ class TaskSequence(LoweringTask, MutableSequence):
 
 
 @typing.final
-class TaskStages(LoweringTask, MutableMapping):
-    """An insertion-order-preserving mutable mapping of named tasks.
+class TaskStages(LoweringTask, Mapping):
+    """An ordered sequence of named tasks.
 
-    This class has the same sequential execution behavior as a :class:`~.TaskSequence`, but
-    additionally, every task is assigned a string name corresponding to its mapping key.
-
-    .. code-block:: python
-
-        stages = TaskStages({"first": first_stage, "second": second_stage})
-
-        # append one or more stages
-        stages["third"] = third_stage
-        stages.update(other_stages)
-
-        # modify a stage
-        stages["second"] = new_second_stage
-
-        # inspect a stage
-        stages["first"]
-
-        # iterate over stages
-        for name, stage in stages.items():
-            print(name, stage)
-
-        # insert a new stage
-        stages.insert_after("second", ("mid", mid_stage))
-
-    Because this container preserves order and represents sequential execution of tasks, for
-    convenience, a stage can be identified by position wherever it can be identified by
-    name, and also supports slicing.
+    This container has the same execution behaviour as :class:`~.TaskSequence` but additionally
+    allows each task to have a unique name, similar to :class:`.StagedPassManager` in the old
+    pass manager framework.
 
     .. code-block:: python
 
-        # get the 2nd stage, equivalent to stages["second"] continuing the above example
-        stages[1]
+        stages = TaskStages(layout=layout_task, routing=routing_task)
 
-        # new TaskStages containing stages "second" through to the second-last stage
-        stages["second": -1]
+        # add stages
+        stages.append(("translation", translation_task))
+        stages.insert_before("routing", ("optimization", optimization_task))
 
-        # insert stages right before "third"
-        stages[:"third"] + {"inserted": inserted_stage} + stages["third":]
+        # replace the task of a stage
+        stages["layout"] = other_layout_task
 
-        # remove the 3rd stage
-        stages.pop(2)
+        # read the stages
+        for name, task in stages.items():
+            print(name, task)
 
+    Most methods allow tasks to be specified by either their name or by their numerical position.
+    Positions follow the conventions of :class:`list`, including negative positions. Slice bounds
+    can be specified either by name or position.
+
+    .. code-block:: python
+
+        stages[0]                # the task of the "layout" stage
+        stages["optimization":]  # new task stages, from "optimization" to the end
+        del stages[-1]           # remove the last stage
+
+        # replace every stage from "optimization" onwards with a single stage
+        stages["optimization":] = {"mapping": mapping_task}
 
     Task stages are permitted to be ill-typed while they are being assembled: they may hold two
     consecutive tasks whose IR types disagree.  IR type checking happens when these task stages are
@@ -281,47 +269,28 @@ class TaskStages(LoweringTask, MutableMapping):
         Args:
             stages: the initial stages, as a mapping from name to task or an iterable of
                 ``(name, task)`` pairs.
-            kw_stages: initial stages whose names are given by keyword arguments, appended to any
-                entries of ``stages``.
+            kw_stages: further initial stages, named by keyword, which follow those of ``stages``.
 
         Raises:
-            TypeError: if ``stages`` is not a mapping or an iterable of ``(name, task)`` pairs.
-            ValueError: if a stage name is repeated, including between ``stages`` and
-                ``kw_stages``.
+            ValueError: if a stage name is repeated.
         """
-        self._stages: dict[str, LoweringTask] = _as_stages(stages, kw_stages)
+        # The Rust conversion in `crates/pyext/src/passmanager.rs` reads `_stages` directly.
+        self._stages: list[tuple[str, LoweringTask]] = []
+        self._positions: dict[str, int] = {}
+        self._insert(0, chain(_pairs(stages), kw_stages.items()))
 
     def _index_of(self, pos: str | int) -> int:
-        """Resolve a stage name, or a position that may be negative, to an index.
-
-        Raises:
-            KeyError: if ``pos`` is a name that is not present.
-            IndexError: if ``pos`` is a position that is out of range.
-        """
+        """Resolve a stage name, or a position that may be negative, to an index."""
         if isinstance(pos, str):
-            try:
-                return list(self._stages).index(pos)
-            except ValueError:
-                raise KeyError(f"no stage named {pos!r}") from None
+            if (index := self._positions.get(pos)) is None:
+                raise KeyError(f"no stage named {pos!r}")
+            return index
         if not -len(self._stages) <= pos < len(self._stages):
             raise IndexError(f"stage position out of range: {pos}")
         return pos % len(self._stages)
 
-    def _name_of(self, pos: str | int) -> str:
-        """Resolve a stage name, or a position that may be negative, to a name.
-
-        Raises:
-            KeyError: if ``pos`` is a name that is not present.
-            IndexError: if ``pos`` is a position that is out of range.
-        """
-        return list(self._stages)[self._index_of(pos)]
-
     def _slice_of(self, index: slice) -> slice:
-        """Resolve any stage names in a slice's bounds to their positions.
-
-        Raises:
-            KeyError: if a bound is a name that is not present.
-        """
+        """Resolve any stage names in a slice's bounds to their positions."""
         # we can't use _index_of() unconditionally because the integer position bounds are
         # incorrect with respect to standard slicing conventions.
         bounds = tuple(
@@ -330,50 +299,111 @@ class TaskStages(LoweringTask, MutableMapping):
         )
         return slice(*bounds, index.step)
 
-    def _splice(self, at: int, name: str, task: LoweringTask) -> None:
-        """Insert ``name`` at index ``at``, in place.
+    def _insert(self, at: int, stages: StagesLike):
+        """Insert ``stages`` in order at index ``at``, or raise without changing anything."""
+        self._splice(at, at, stages)
+
+    def _splice(self, start: int, stop: int, stages: StagesLike):
+        """Replace the stages at ``start:stop`` with ``stages``, or raise and change nothing."""
+        new = list(_pairs(stages))
+        replaced = {name for name, _ in self._stages[start:stop]}
+        counts = Counter(name for name, _ in new)
+        repeated = sorted(
+            name
+            for name, count in counts.items()
+            if count > 1 or (name in self._positions and name not in replaced)
+        )
+        if repeated:
+            raise ValueError(f"stage names must be unique, but these repeat: {repeated}")
+        for name in replaced:
+            del self._positions[name]
+        self._stages[start:stop] = new
+        self._reindex(start)
+
+    def _reindex(self, start: int):
+        """Recompute the positions of the stages from index ``start`` onwards."""
+        for index in range(start, len(self._stages)):
+            self._positions[self._stages[index][0]] = index
+
+    def insert_before(self, pos: str | int, /, *stages: tuple[str, LoweringTask]):
+        """Insert stages directly before the stage at ``pos``.
+
+        Args:
+            pos: the name or position of the stage to insert before.
+            stages: the ``(name, task)`` pairs to insert.
 
         Raises:
-            ValueError: if ``name`` is already present.
+            ValueError: if a stage name would be repeated.
         """
-        if name in self._stages:
-            raise ValueError(f"stage names must be unique, but these repeat: [{name!r}]")
-        items = list(self._stages.items())
+        self._insert(self._index_of(pos), stages)
+
+    def insert_after(self, pos: str | int, /, *stages: tuple[str, LoweringTask]):
+        """Insert stages directly after the stage at ``pos``.
+
+        Args:
+            pos: the name or position of the stage to insert after.
+            stages: the ``(name, task)`` pairs to insert.
+
+        Raises:
+            ValueError: if a stage name would be repeated.
+        """
+        self._insert(self._index_of(pos) + 1, stages)
+
+    def append(self, stage: tuple[str, LoweringTask], /):
+        """Add a ``(name, task)`` stage to the end.
+
+        Raises:
+            ValueError: if a stage of the same name is already present.
+        """
+        self._insert(len(self._stages), [stage])
+
+    def extend(self, stages: StagesLike, /):
+        """Extend with more stages.
+
+        Args:
+            stages: a mapping from names to tasks, or an iterable of ``(name, task)`` pairs.
+
+        Raises:
+            ValueError: if a stage name would be repeated.
+        """
+        self._insert(len(self._stages), stages)
+
+    def pop(self, pos: str | int = -1, /) -> tuple[str, LoweringTask]:
+        """Remove and return the ``(name, task)`` stage at ``pos``, by default the last.
+
+        Args:
+            pos: the name or position of the stage to remove.
+        """
+        index = self._index_of(pos)
+        name, task = self._stages.pop(index)
+        del self._positions[name]
+        self._reindex(index)
+        return name, task
+
+    def clear(self):
+        """Remove every stage."""
         self._stages.clear()
-        self._stages.update(chain(items[:at], [(name, task)], items[at:]))
+        self._positions.clear()
 
-    def insert_before(self, pos: str | int, stage: tuple[str, LoweringTask], /) -> None:
-        """Insert ``stage`` directly before ``pos``, in place.
+    def index(self, name: str, /) -> int:
+        """Return the position of the stage called ``name``."""
+        return self._index_of(name)
 
-        Args:
-            pos: the stage to insert before, by name or by position.
-            stage: the ``(name, task)`` pair to insert.
-
-        Raises:
-            KeyError: if ``pos`` is a name that is not present.
-            IndexError: if ``pos`` is a position that is out of range.
-            TypeError: if ``stage`` is not a ``(name, task)`` pair.
-            ValueError: if the name of ``stage`` is already present.
-        """
-        self._splice(self._index_of(pos), *_as_stage(stage))
-
-    def insert_after(self, pos: str | int, stage: tuple[str, LoweringTask], /) -> None:
-        """Insert ``stage`` directly after ``pos``, in place.
-
-        Args:
-            pos: the stage to insert after, by name or by position.
-            stage: the ``(name, task)`` pair to insert.
-
-        Raises:
-            KeyError: if ``pos`` is a name that is not present.
-            IndexError: if ``pos`` is a position that is out of range.
-            TypeError: if ``stage`` is not a ``(name, task)`` pair.
-            ValueError: if the name of ``stage`` is already present.
-        """
-        self._splice(self._index_of(pos) + 1, *_as_stage(stage))
+    def get(self, name: str, default: LoweringTask | None = None, /) -> LoweringTask | None:
+        """Return the task of the stage called ``name``, or ``default`` if there is none."""
+        index = self._positions.get(name)
+        return default if index is None else self._stages[index][1]
 
     def __len__(self) -> int:
         return len(self._stages)
+
+    def __iter__(self) -> typing.Iterator[str]:
+        """Iterate over the stage names, in order."""
+        return (name for name, _ in self._stages)
+
+    def __contains__(self, name: object) -> bool:
+        """Return whether a stage is called ``name``."""
+        return name in self._positions
 
     @typing.overload
     def __getitem__(self, index: str | int) -> LoweringTask: ...
@@ -387,85 +417,86 @@ class TaskStages(LoweringTask, MutableMapping):
     def __getitem__(self, index: list[str | int]) -> typing.Self: ...
 
     def __getitem__(self, index):
+        """Get the task of a stage, or new task stages of the stages in a slice or list."""
         if isinstance(index, slice):
-            return TaskStages(list(self._stages.items())[self._slice_of(index)])
+            return TaskStages(self._stages[self._slice_of(index)])
         if isinstance(index, list):
-            return TaskStages((name, self._stages[name]) for name in map(self._name_of, index))
-        return self._stages[self._name_of(index)]
+            return TaskStages([self._stages[self._index_of(pos)] for pos in index])
+        return self._stages[self._index_of(index)][1]
 
-    def __setitem__(self, pos: str | int, task: LoweringTask):
-        self._stages[pos if isinstance(pos, str) else self._name_of(pos)] = task
+    @typing.overload
+    def __setitem__(self, pos: str | int, value: LoweringTask): ...
 
-    def __delitem__(self, index: str | int):
-        del self._stages[self._name_of(index)]
+    @typing.overload
+    def __setitem__(self, pos: slice, value: StagesLike): ...
 
-    def __iter__(self) -> typing.Iterator[str]:
-        """Iterate over the stage names, in execution order."""
-        return iter(self._stages)
+    def __setitem__(self, pos, value):
+        """Replace the task of the stage at ``pos``, or replace the stages in a slice.
+
+        Raises:
+            ValueError: if a stage name would be repeated, or if a slice has a step other than 1.
+        """
+        if isinstance(pos, slice):
+            start, stop, step = self._slice_of(pos).indices(len(self._stages))
+            if step != 1:
+                raise ValueError(f"cannot assign to a slice of stages with step {step}")
+            self._splice(start, max(start, stop), value)
+            return
+        if isinstance(pos, str) and pos not in self._positions:
+            raise KeyError(
+                f"no stage named {pos!r}; add new stages with append(), extend(), insert_before()"
+                " or insert_after()"
+            )
+        index = self._index_of(pos)
+        self._stages[index] = (self._stages[index][0], value)
+
+    def __delitem__(self, pos: str | int | slice):
+        """Remove the stage at ``pos``, or the stages in a slice."""
+        if isinstance(pos, slice):
+            removed = range(*self._slice_of(pos).indices(len(self._stages)))
+            for index in sorted(removed, reverse=True):
+                self._splice(index, index + 1, ())
+            return
+        self.pop(pos)
 
     def __eq__(self, other: object) -> bool:
         """Compare equal to other task stages with the same stages in the same order."""
-        # `Mapping` provides an `__eq__` that ignores order and accepts any mapping.  Stage order
-        # is execution order, so it is part of the value, and a plain dict is not a task.
+        # Mapping provides an `__eq__`, but it ignores order, hence the override
         if not isinstance(other, TaskStages):
             return NotImplemented
-        return list(self._stages.items()) == list(other._stages.items())
+        return self._stages == other._stages
 
-    def __add__(self, other: StagesLike) -> typing.Self:
-        """Return new task stages of this object's stages updated with ``other``'s."""
-        out = TaskStages(self._stages)
-        out.update(_as_stages(other))
-        return out
+    def __add__(self, other: TaskStages) -> typing.Self:
+        """Return new task stages of these stages followed by those of ``other``.
 
-    def __radd__(self, other: StagesLike) -> typing.Self:
-        """Return new task stages of ``other``'s stages updated with this object's."""
-        out = TaskStages(other)
-        out.update(self._stages)
-        return out
+        Raises:
+            ValueError: if a stage name is in both.
+        """
+        if not isinstance(other, TaskStages):
+            return NotImplemented
+        return TaskStages(self._stages + other._stages)
 
     def __iadd__(self, other: StagesLike) -> typing.Self:
-        """Update these task stages in place with ``other``'s stages."""
-        self.update(_as_stages(other))
+        """Add the stages of ``other`` to the end, as :meth:`extend` does."""
+        self.extend(other)
         return self
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
-        return f"TaskStages({list(self._stages.items())!r})"
+        return f"TaskStages({self._stages!r})"
 
 
-def _as_stage(stage: tuple[str, LoweringTask]) -> tuple[str, LoweringTask]:
-    """Validate a single ``(name, task)`` pair."""
+def _as_stage(stage: object) -> tuple[str, LoweringTask]:
+    """Return ``stage`` as a ``(name, task)`` pair, or raise if it is not one."""
     match stage:
-        case (str(), _):
-            return stage
+        case (str() as name, task):
+            return name, task
     raise TypeError(f"expected a (name, task) pair, got {stage!r}")
 
 
-def _as_stages(
-    stages: StagesLike, extra: Mapping[str, LoweringTask] = MappingProxyType({})
-) -> dict[str, LoweringTask]:
-    """Normalize stages-like input to a single dictionary.
-
-    Raises:
-        TypeError: if ``stages`` is not a mapping or an iterable of ``(name, task)`` pairs.
-        ValueError: if a stage name is repeated, including between ``stages`` and ``extra``.
-    """
-    if isinstance(stages, Mapping):
-        pairs = list(stages.items())
-    else:
-        try:
-            pairs = [_as_stage(stage) for stage in stages]
-        except TypeError as exc:
-            raise TypeError(
-                f"expected a mapping or an iterable of (name, task) pairs, got {stages!r}"
-            ) from exc
-    pairs += extra.items()
-    out = dict(pairs)
-    if len(out) != len(pairs):
-        counts = Counter(name for name, _ in pairs)
-        repeated = sorted(name for name, count in counts.items() if count > 1)
-        raise ValueError(f"stage names must be unique, but these repeat: {repeated}")
-    return out
+def _pairs(stages: StagesLike) -> Iterable[tuple[str, LoweringTask]]:
+    """Return an iterable of ``(name, task)`` pairs of ``stages``, in order."""
+    return map(_as_stage, stages.items() if isinstance(stages, Mapping) else stages)
 
 
 @typing.final

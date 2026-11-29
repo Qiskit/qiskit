@@ -17,7 +17,7 @@ use std::sync::{Arc, RwLock};
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::gc::PyVisit;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyTuple, PyType};
+use pyo3::types::{PyList, PyTuple, PyType};
 use pyo3::{PyTraverseError, import_exception, intern};
 
 use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
@@ -335,13 +335,10 @@ fn task_from_py_inner<'py>(
     } else {
         let stages = ob
             .getattr(intern!(py, "_stages"))?
-            .cast_into::<PyDict>()?
-            .iter()
-            .map(|(name, task)| {
-                Ok((
-                    name.extract::<String>()?,
-                    task_from_py_inner(&task, ancestors)?,
-                ))
+            .try_iter()?
+            .map(|stage| {
+                let (name, task) = stage?.extract::<(String, Bound<PyAny>)>()?;
+                Ok((name, task_from_py_inner(&task, ancestors)?))
             })
             .collect::<PyResult<Vec<_>>>()?;
         Task::Stages(stages)

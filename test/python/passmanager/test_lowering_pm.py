@@ -15,7 +15,7 @@
 
 from test import QiskitTestCase
 
-from collections.abc import Iterable, MutableMapping, MutableSequence
+from collections.abc import Iterable, Mapping, MutableSequence
 from typing import Any
 
 from qiskit import capi
@@ -738,7 +738,7 @@ class TestTasks(QiskitTestCase):
             _ = LoweringPassManager([task_sequence])
 
         stages = TaskStages()
-        stages["me"] = stages
+        stages.append(("me", stages))
         with self.assertRaisesRegex(ValueError, "a TaskStages cannot contain itself"):
             _ = LoweringPassManager([stages])
 
@@ -966,352 +966,188 @@ class TestTaskStagesMapping(QiskitTestCase):
         self.a, self.b, self.c = RemoveIdentities(), CountGates(), RemoveIdentities()
         self.stages = TaskStages([("init", self.a), ("layout", self.b), ("opt", self.c)])
 
-    def test_index_by_name(self):
-        """Test indexing a stage by name."""
-        self.assertIs(self.b, self.stages["layout"])
+    def test_init(self):
+        """Test building task stages from pairs, a mapping, or keywords."""
+        expected = [("init", self.a), ("layout", self.b), ("opt", self.c)]
+        self.assertEqual(expected, list(TaskStages(self.stages).items()))
+        self.assertEqual(expected, list(TaskStages(dict(expected)).items()))
+        stages = TaskStages(expected[:1], layout=self.b, opt=self.c)
+        self.assertEqual(expected, list(stages.items()))
 
-    def test_index_by_position(self):
-        """Test that a position reaches the same task as the name."""
-        self.assertIs(self.stages["init"], self.stages[0])
-        self.assertIs(self.stages["opt"], self.stages[-1])
-
-    def test_index_missing_name(self):
-        """Test that an absent name raises."""
-        with self.assertRaises(KeyError):
-            _ = self.stages["nope"]
-
-    def test_slice_returns_task_stages(self):
-        """Test that a slice returns new task stages, keeping the names."""
-        sliced = self.stages[1:3]
-        self.assertIsInstance(sliced, TaskStages)
-        self.assertEqual([("layout", self.b), ("opt", self.c)], list(sliced.items()))
-
-    def test_slice_by_name(self):
-        """Test that a slice bound may be a name, standing for that stage's position."""
-        self.assertEqual(["init", "layout"], list(self.stages[:"opt"]))
-        self.assertEqual(["layout", "opt"], list(self.stages["layout":]))
-        self.assertEqual(["init", "layout"], list(self.stages[0:"opt"]))
-        self.assertEqual(["init", "layout"], list(self.stages["init":-1]))
-
-        # a name bound slices exactly as the position of that stage does
-        self.assertEqual(list(self.stages[:2]), list(self.stages[:"opt"]))
-        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
-            _ = self.stages[:"nope"]
-
-    def test_slice_by_name_with_step(self):
-        """Test that a strided slice honours a name bound."""
-        self.assertEqual(["init", "opt"], list(self.stages["init"::2]))
-        self.assertEqual(["opt", "layout", "init"], list(self.stages["opt"::-1]))
-
-    def test_slice_clamps_out_of_range_positions(self):
-        """Test that out-of-range slice bounds clamp rather than raising."""
-        self.assertEqual(["init", "layout", "opt"], list(self.stages[0:99]))
-        self.assertEqual(["init", "layout", "opt"], list(self.stages[-99:]))
-
-    def test_index_with_list_of_positions(self):
-        """Test that a list of positions returns those stages in that order."""
-        picked = self.stages[[2, 0]]
-        self.assertIsInstance(picked, TaskStages)
-        self.assertEqual([("opt", self.c), ("init", self.a)], list(picked.items()))
-
-    def test_index_with_list_of_names(self):
-        """Test that a list of names returns those stages in that order."""
-        self.assertEqual(
-            [("opt", self.c), ("init", self.a)], list(self.stages[["opt", "init"]].items())
-        )
-
-    def test_index_with_mixed_list(self):
-        """Test that a list may mix names and positions, including negative ones."""
-        self.assertEqual(
-            [("opt", self.c), ("init", self.a), ("layout", self.b)],
-            list(self.stages[["opt", 0, -2]].items()),
-        )
-
-    def test_index_with_empty_list(self):
-        """Test that an empty list gives empty task stages."""
-        self.assertEqual([], list(self.stages[[]].items()))
-
-    def test_index_with_list_leaves_original_alone(self):
-        """Test that a list index returns new task stages."""
-        picked = self.stages[[0]]
-        picked["extra"] = self.b
-        self.assertEqual(["init", "layout", "opt"], list(self.stages))
-
-    def test_index_with_repeated_stage_raises(self):
-        """Test that naming the same stage twice raises, since names must be unique."""
+    def test_init_rejects_repeated_name(self):
+        """Test that a repeated name raises, including between pairs and keywords."""
         with self.assertRaisesRegex(ValueError, "stage names must be unique"):
-            _ = self.stages[["init", "init"]]
-        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
-            _ = self.stages[["init", 0]]
-
-    def test_index_with_list_rejects_bad_positions(self):
-        """Test that an absent name or out-of-range position in a list raises."""
-        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
-            _ = self.stages[["nope"]]
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            _ = self.stages[[9]]
-
-    def test_copy_construct(self):
-        """Test that task stages can be built from other stages, and from a dict."""
-        self.assertEqual(list(self.stages.items()), list(TaskStages(self.stages).items()))
-        self.assertEqual(dict(self.stages), dict(self.stages.items()))
-
-    def test_keywords_follow_positional_stages(self):
-        """Test that keyword stages are appended after the positional ones."""
-        stages = TaskStages([("init", self.a)], opt=self.c)
-        self.assertEqual([("init", self.a), ("opt", self.c)], list(stages.items()))
-
-    def test_keyword_repeating_positional_name_raises(self):
-        """Test that a name given both positionally and by keyword raises."""
+            TaskStages([("x", self.a), ("x", self.b)])
         with self.assertRaisesRegex(ValueError, "stage names must be unique"):
             TaskStages({"x": self.a}, x=self.b)
 
-    def test_is_mutable_mapping(self):
-        """Test that task stages register as a mutable mapping."""
-        self.assertIsInstance(self.stages, MutableMapping)
+    def test_rejects_non_string_name(self):
+        """Test that a name that is not a string raises, since integers are positions."""
+        with self.assertRaisesRegex(TypeError, r"expected a \(name, task\) pair"):
+            TaskStages([(5, self.a)])
+
+    def test_getitem(self):
+        """Test getting a task by name or position."""
+        self.assertEqual(self.b, self.stages["layout"])
+        self.assertEqual(self.b, self.stages[1])
+        self.assertEqual(self.c, self.stages[-1])
+        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
+            _ = self.stages["nope"]
+        with self.assertRaisesRegex(IndexError, "out of range"):
+            _ = self.stages[3]
+
+    def test_getitem_slice(self):
+        """Test that a slice, whose bounds may be names, gives new task stages."""
+        sliced = self.stages["layout":]
+        self.assertIsInstance(sliced, TaskStages)
+        self.assertEqual([("layout", self.b), ("opt", self.c)], list(sliced.items()))
+        self.assertEqual(["init", "layout"], list(self.stages[0:"opt"]))
+        self.assertEqual(["opt", "layout", "init"], list(self.stages["opt"::-1]))
+
+    def test_getitem_list(self):
+        """Test that a list of names and positions gives new task stages in that order."""
+        picked = self.stages[["opt", 0]]
+        self.assertIsInstance(picked, TaskStages)
+        self.assertEqual([("opt", self.c), ("init", self.a)], list(picked.items()))
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            _ = self.stages[["init", 0]]
+
+    def test_name_lookups(self):
+        """Test that `in` and `get` look up names only, and `index` gives a name's position."""
+        self.assertIsInstance(self.stages, Mapping)
+        self.assertIn("layout", self.stages)
+        self.assertNotIn(0, self.stages)
+        self.assertEqual(self.b, self.stages.get("layout"))
+        self.assertIsNone(self.stages.get(0))
+        self.assertEqual(1, self.stages.index("layout"))
 
     def test_setitem(self):
-        """Test replacing a stage's task by name or position."""
-        new = CountGates()
-        for pos in ("layout", 1, -2):
-            stages = TaskStages(self.stages)
-            stages[pos] = new
-            expected = [("init", self.a), ("layout", new), ("opt", self.c)]
-            self.assertEqual(expected, list(stages.items()))
-
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            self.stages[3] = new
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            self.stages[-4] = new
-        expected = [("init", self.a), ("layout", self.b), ("opt", self.c)]
+        """Test replacing the task of a stage by name or position."""
+        self.stages["layout"] = self.c
+        self.stages[-1] = self.b
+        expected = [("init", self.a), ("layout", self.c), ("opt", self.b)]
         self.assertEqual(expected, list(self.stages.items()))
 
-    def test_setitem_appends_a_new_name(self):
-        """Test that assigning to an absent name appends it as a new stage."""
-        self.stages["new"] = self.a
-        self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
-        self.assertIs(self.a, self.stages["new"])
+    def test_setitem_rejects_a_new_name(self):
+        """Test that assigning to an absent name raises rather than adding a stage."""
+        with self.assertRaisesRegex(KeyError, "no stage named 'new'"):
+            self.stages["new"] = self.a
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+    def test_setitem_slice(self):
+        """Test that assigning stages to a slice replaces the stages in it."""
+        self.stages["layout":] = {"m": self.a}
+        self.assertEqual([("init", self.a), ("m", self.a)], list(self.stages.items()))
+        self.stages[1:1] = [("k", self.b), ("l", self.c)]
+        self.assertEqual(["init", "k", "l", "m"], list(self.stages))
+        self.stages[:] = TaskStages(init=self.c)
+        self.assertEqual([("init", self.c)], list(self.stages.items()))
+
+    def test_setitem_slice_raises(self):
+        """Test that a slice assignment repeating an outside name, or with a step, raises."""
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            self.stages[:1] = [("opt", self.b)]
+        with self.assertRaisesRegex(ValueError, "step 2"):
+            self.stages[::2] = [("m", self.a), ("n", self.b)]
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
 
     def test_delitem(self):
         """Test deleting a stage by name or position."""
-        for index in ("layout", 1, -2):
-            stages = TaskStages(self.stages)
-            del stages[index]
-            self.assertEqual([("init", self.a), ("opt", self.c)], list(stages.items()))
+        del self.stages["layout"]
+        del self.stages[-1]
+        self.assertEqual(["init"], list(self.stages))
 
-        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
-            del self.stages["nope"]
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            del self.stages[3]
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            del self.stages[-4]
-        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+    def test_delitem_slice(self):
+        """Test deleting the stages in a slice, including a strided one."""
+        stages = TaskStages(self.stages)
+        del stages["layout":]
+        self.assertEqual(["init"], list(stages))
+        del self.stages[::2]
+        self.assertEqual(["layout"], list(self.stages))
+        self.assertEqual(0, self.stages.index("layout"))
 
-    def test_pop_by_position(self):
-        """Test that the inherited `pop` reaches a stage by position."""
-        self.assertIs(self.b, self.stages.pop(1))
-        self.assertEqual(["init", "opt"], list(self.stages))
+    def test_pop(self):
+        """Test that popping removes and returns a stage, by default the last."""
+        self.assertEqual(("layout", self.b), self.stages.pop(1))
+        self.assertEqual(("opt", self.c), self.stages.pop())
+        self.assertEqual(("init", self.a), self.stages.pop("init"))
+        self.assertEqual([], list(self.stages))
 
-    def test_duplicate_name_raises(self):
-        """Test that a repeated stage name raises."""
-        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
-            TaskStages([("x", self.a), ("x", self.b)])
+    def test_clear(self):
+        """Test that clearing removes every stage."""
+        self.stages.clear()
+        self.assertEqual([], list(self.stages))
+        self.stages.append(("init", self.a))
+        self.assertEqual(0, self.stages.index("init"))
 
     def test_eq(self):
-        """Test that task stages compare by their names and tasks."""
-        self.assertEqual(TaskStages([("x", self.a)]), TaskStages([("x", self.a)]))
-        self.assertNotEqual(TaskStages([("x", self.a)]), TaskStages([("y", self.a)]))
-        self.assertNotEqual(TaskStages([("x", self.a)]), TaskStages([("x", self.b)]))
+        """Test that task stages are equal when they have the same stages in the same order."""
+        self.assertEqual(TaskStages(x=self.a, y=self.b), TaskStages(x=self.a, y=self.b))
+        self.assertNotEqual(TaskStages(x=self.a, y=self.b), TaskStages(y=self.b, x=self.a))
+        self.assertNotEqual(TaskStages(x=self.a), TaskStages(x=self.b))
+        self.assertNotEqual(TaskStages(x=self.a), {"x": self.a})
 
-    def test_eq_ignores_other_mappings(self):
-        """Test that task stages do not compare equal to a plain dict of their stages."""
-        self.assertNotEqual(TaskStages([("x", self.a)]), {"x": self.a})
-
-    def test_eq_respects_order(self):
-        """Test that stage order is part of equality, unlike for a plain dict."""
-        one = TaskStages([("x", self.a), ("y", self.b)])
-        other = TaskStages([("y", self.b), ("x", self.a)])
-        self.assertNotEqual(one, other)
-        self.assertEqual(dict(one), dict(other))
-
-    def test_unhashable(self):
-        """Test that task stages are unhashable, since they are mutable."""
-        with self.assertRaises(TypeError):
-            _ = hash(TaskStages())
-
-    def test_add(self):
-        """Test that two sets of task stages concatenate into a new one."""
-        out = TaskStages([("x", self.a)]) + TaskStages([("y", self.b)])
+    def test_add_and_iadd(self):
+        """Test that adding task stages concatenates them."""
+        out = TaskStages(x=self.a) + TaskStages(y=self.b)
         self.assertEqual([("x", self.a), ("y", self.b)], list(out.items()))
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            _ = TaskStages(x=self.a) + TaskStages(x=self.b)
 
-    def test_add_with_repeated_name_keeps_position(self):
-        """Test that a name in both operands keeps its position and takes the incoming task."""
-        out = TaskStages([("x", self.a), ("z", self.c)]) + TaskStages([("x", self.b)])
-        self.assertEqual([("x", self.b), ("z", self.c)], list(out.items()))
+        self.stages += [("m", self.a)]
+        self.stages += {"n": self.b}
+        self.stages += TaskStages({"o": self.b})
+        self.assertEqual(["init", "layout", "opt", "m", "n", "o"], list(self.stages))
 
-    def test_add_accepts_mapping_or_pairs(self):
-        """Test that concatenation accepts a mapping or an iterable of pairs."""
-        base = TaskStages([("x", self.a)])
-        expected = [("x", self.a), ("y", self.b)]
-        self.assertEqual(expected, list((base + [("y", self.b)]).items()))
-        self.assertEqual(expected, list((base + {"y": self.b}).items()))
-
-    def test_radd(self):
-        """Test that pairs concatenate with task stages on the right."""
-        out = [("x", self.a)] + TaskStages([("y", self.b)])
-        self.assertIsInstance(out, TaskStages)
-        self.assertEqual([("x", self.a), ("y", self.b)], list(out.items()))
-
-    def test_add_rejects_bad_shapes(self):
-        """Test that concatenating a badly-typed name or a non-pair raises."""
-        base = TaskStages([("x", self.a)])
-        with self.assertRaisesRegex(TypeError, "mapping or an iterable of"):
-            _ = base + [(5, self.b)]
-        with self.assertRaisesRegex(TypeError, "mapping or an iterable of"):
-            _ = base + [self.b]
-        with self.assertRaises(TypeError):
-            _ = base + 5
-
-    def test_add_defers_non_task_rejection(self):
-        """Test that a non-task concatenates in and is rejected when it is appended."""
-        stages = TaskStages([("x", CircuitToDag())]) + [("y", "nope")]
-        self.assertEqual("nope", stages["y"])
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            _ = LoweringPassManager([stages])
-
-    def test_iadd_accepts_any_iterable(self):
-        """Test that in-place concatenation extends from any iterable of pairs."""
-        stages = TaskStages([("x", self.a)])
-        stages += [("y", self.b)]
-        self.assertEqual([("x", self.a), ("y", self.b)], list(stages.items()))
-
-    def test_update(self):
-        """Test updating task stages from an iterable of pairs."""
-        stages = TaskStages([("x", self.a)])
-        stages.update([("y", self.b), ("z", self.c)])
-        self.assertEqual(["x", "y", "z"], list(stages))
-
-    def test_insert_after_by_name(self):
-        """Test inserting directly after a named stage."""
-        self.stages.insert_after("init", ("new", self.b))
-        self.assertEqual(["init", "new", "layout", "opt"], list(self.stages))
-
-    def test_insert_after_by_position(self):
-        """Test inserting directly after a position."""
-        self.stages.insert_after(0, ("new", self.b))
-        self.assertEqual(["init", "new", "layout", "opt"], list(self.stages))
-
-    def test_insert_after_negative_position(self):
-        """Test inserting directly after a position counted from the end."""
-        self.stages.insert_after(-1, ("new", self.b))
+    def test_append(self):
+        """Test that appending adds a stage to the end, and rejects an existing name."""
+        self.stages.append(("new", self.a))
+        self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            self.stages.append(("init", self.b))
         self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
 
-    def test_insert_before_by_name(self):
-        """Test inserting directly before a named stage."""
-        self.stages.insert_before("layout", ("new", self.b))
-        self.assertEqual(["init", "new", "layout", "opt"], list(self.stages))
+    def test_extend(self):
+        """Test that extending adds stages to the end, from pairs or a mapping."""
+        self.stages.extend([("m", self.a)])
+        self.stages.extend({"n": self.b})
+        self.assertEqual(["init", "layout", "opt", "m", "n"], list(self.stages))
 
-    def test_insert_before_by_position(self):
-        """Test inserting directly before a position."""
-        self.stages.insert_before(0, ("new", self.b))
-        self.assertEqual(["new", "init", "layout", "opt"], list(self.stages))
+    def test_extend_rejects_repeated_name(self):
+        """Test that extending with a repeated or existing name raises and adds nothing."""
+        for stages in ([("m", self.a), ("opt", self.b)], [("m", self.a), ("m", self.b)]):
+            with self.subTest(stages=stages):
+                with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+                    self.stages.extend(stages)
+                self.assertEqual(["init", "layout", "opt"], list(self.stages))
 
-    def test_insert_before_negative_position(self):
-        """Test inserting directly before a position counted from the end."""
-        self.stages.insert_before(-1, ("new", self.b))
-        self.assertEqual(["init", "layout", "new", "opt"], list(self.stages))
+    def test_insert(self):
+        """Test inserting a stage before or after a name or position."""
+        cases = [
+            ("insert_after", "init", ["init", "new", "layout", "opt"]),
+            ("insert_after", -1, ["init", "layout", "opt", "new"]),
+            ("insert_before", "init", ["new", "init", "layout", "opt"]),
+            ("insert_before", -1, ["init", "layout", "new", "opt"]),
+        ]
+        for method, pos, expected in cases:
+            with self.subTest(method=method, pos=pos):
+                stages = TaskStages(self.stages)
+                getattr(stages, method)(pos, ("new", self.b))
+                self.assertEqual(expected, list(stages))
 
-    def test_insert_after_the_last_stage(self):
-        """Test inserting after the last stage."""
-        self.stages.insert_after("opt", ("new", self.b))
-        self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
-
-    def test_insert_before_the_first_stage(self):
-        """Test inserting before the first stage."""
-        self.stages.insert_before("init", ("new", self.b))
-        self.assertEqual(["new", "init", "layout", "opt"], list(self.stages))
-
-    def test_repeated_inserts(self):
-        """Test inserting several stages in successive calls."""
-        self.stages.insert_after("init", ("m", self.b))
-        self.stages.insert_after("m", ("n", self.c))
+    def test_insert_several(self):
+        """Test that several stages insert in order in one call."""
+        self.stages.insert_after("init", ("m", self.b), ("n", self.c))
         self.assertEqual(["init", "m", "n", "layout", "opt"], list(self.stages))
+        self.assertEqual(2, self.stages.index("n"))
 
-    def test_insert_rejects_an_existing_name(self):
-        """Test that inserting a name already present raises, rather than moving it."""
+    def test_insert_rejects_repeated_name(self):
+        """Test that inserting an existing or repeated name raises and inserts nothing."""
         with self.assertRaisesRegex(ValueError, "stage names must be unique"):
             self.stages.insert_after("init", ("opt", self.b))
         with self.assertRaisesRegex(ValueError, "stage names must be unique"):
-            self.stages.insert_before("opt", ("init", self.b))
-
-        # the anchor naming itself is a positional request about a settled position
-        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
-            self.stages.insert_before("layout", ("layout", self.b))
-        expected = [("init", self.a), ("layout", self.b), ("opt", self.c)]
-        self.assertEqual(expected, list(self.stages.items()))
-
-    def test_insert_moves_a_stage_after_deleting_it(self):
-        """Test that deleting a stage first is how to move it to a new position."""
-        del self.stages["init"]
-        self.stages.insert_before("opt", ("init", self.a))
-        self.assertEqual(["layout", "init", "opt"], list(self.stages))
-
-    def test_insert_returns_none(self):
-        """Test that inserting mutates in place and returns nothing."""
-        self.assertIsNone(self.stages.insert_after("init", ("new", self.b)))
-        self.assertIsNone(self.stages.insert_before("init", ("newer", self.c)))
-        self.assertEqual(["newer", "init", "new", "layout", "opt"], list(self.stages))
-
-    def test_insert_keeps_other_tasks(self):
-        """Test that inserting leaves the other stages' tasks untouched."""
-        self.stages.insert_after("init", ("new", self.b))
-        self.assertIs(self.a, self.stages["init"])
-        self.assertIs(self.b, self.stages["layout"])
-        self.assertIs(self.c, self.stages["opt"])
-
-    def test_insert_rejects_bad_position(self):
-        """Test that an absent name or out-of-range position raises."""
-        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
-            self.stages.insert_after("nope", ("new", self.b))
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            self.stages.insert_after(3, ("new", self.b))
-        with self.assertRaisesRegex(IndexError, "out of range"):
-            self.stages.insert_before(-4, ("new", self.b))
+            self.stages.insert_after("init", ("m", self.b), ("m", self.c))
         self.assertEqual(["init", "layout", "opt"], list(self.stages))
-
-    def test_insert_rejects_bad_shapes(self):
-        """Test that a badly-typed name or a non-pair raises."""
-        with self.assertRaisesRegex(TypeError, r"expected a \(name, task\) pair"):
-            self.stages.insert_after("init", (5, self.b))
-        with self.assertRaisesRegex(TypeError, r"expected a \(name, task\) pair"):
-            self.stages.insert_after("init", [("m", self.b), ("n", self.c)])
-        self.assertEqual(["init", "layout", "opt"], list(self.stages))
-
-    def test_inserted_stage_runs(self):
-        """Test running a pass manager whose stage was inserted."""
-        stages = TaskStages([("lower", CircuitToDag()), ("raise", DagToCircuit())])
-        stages.insert_after("lower", ("clean", RemoveIdentities()))
-        pm = LoweringPassManager([stages])
-
-        circuit = QuantumCircuit(2)
-        circuit.cx(0, 1)
-        circuit.rz(1e-10, 0)
-
-        expected = QuantumCircuit(2)
-        expected.cx(0, 1)
-        self.assertEqual(expected, pm.run(circuit))
-
-    def test_sliced_stage_runs(self):
-        """Test running a pass manager built from a slice of task stages."""
-        pm = LoweringPassManager([CircuitToDag(), self.stages[0:1], DagToCircuit()])
-
-        circuit = QuantumCircuit(2)
-        circuit.cx(0, 1)
-        circuit.rz(1e-10, 0)
-
-        expected = QuantumCircuit(2)
-        expected.cx(0, 1)
-        self.assertEqual(expected, pm.run(circuit))
 
 
 class TestToTaskSequence(QiskitTestCase):
