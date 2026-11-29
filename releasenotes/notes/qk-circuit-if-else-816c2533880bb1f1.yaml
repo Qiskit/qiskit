@@ -1,0 +1,7 @@
+---
+features_c:
+  - |
+    Added :c:func:`qk_circuit_if_else_bit`, :c:func:`qk_circuit_if_else_reg`,
+    :c:func:`qk_circuit_if_else_reg_biguint` and :c:func:`qk_circuit_if_else_expr` for
+    appending an ``if``/``else`` to a ``QkCircuit``, conditioned on a clbit, a classical register
+    or a ``Bool`` expression.

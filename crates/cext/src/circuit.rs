@@ -2783,7 +2783,7 @@ pub unsafe extern "C" fn qk_circuit_box(
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -2856,7 +2856,7 @@ pub unsafe extern "C" fn qk_circuit_box_duration_info(
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -2931,7 +2931,7 @@ pub unsafe extern "C" fn qk_circuit_box_duration_expr(
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -3009,7 +3009,7 @@ pub unsafe extern "C" fn qk_circuit_while_loop_bit(
     let control_flow = ControlFlow::While { condition };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -3099,7 +3099,7 @@ pub unsafe extern "C" fn qk_circuit_while_loop_reg(
     let control_flow = ControlFlow::While { condition };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -3192,7 +3192,7 @@ pub unsafe extern "C" fn qk_circuit_while_loop_reg_biguint(
     let control_flow = ControlFlow::While { condition };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -3271,7 +3271,410 @@ pub unsafe extern "C" fn qk_circuit_while_loop_expr(
     let control_flow = ControlFlow::While { condition };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append an if/else with a classical-bit condition to a circuit.
+///
+/// An if/else executes ``true_body`` if its condition holds, and otherwise ``false_body``, if
+/// one is given. Here the condition is that the clbit at index ``clbit`` in ``circuit`` has the
+/// value ``value``. To condition on a register or an expression instead, use
+/// ``qk_circuit_if_else_reg`` or ``qk_circuit_if_else_expr``.
+///
+/// This function takes ownership of ``true_body`` and, if it is not null, ``false_body``, even on
+/// failure. The caller must not use or free them afterwards.
+///
+/// @param circuit A pointer to the circuit to append the if/else to.
+/// @param true_body A pointer to the circuit to execute when the condition holds.
+/// @param false_body A pointer to the circuit to execute when the condition does not hold, or a
+///     null pointer for no else branch. It must have the same number of qubits and clbits as
+///     ``true_body``.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(true_body)``, mapping the bodies' qubits onto ``circuit``'s
+///     qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(true_body)``, mapping the bodies' clbits onto ``circuit``'s
+///     clbits. This can be a null pointer if the bodies have no clbits.
+/// @param clbit The index of the clbit in ``circuit`` that the condition tests.
+/// @param value The value of the clbit for which ``true_body`` is executed.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_IndexError`` indicates a ``clbit`` that is not a valid clbit index in
+///   ``circuit``
+/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+///   and clbits as ``true_body``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 1);
+/// qk_circuit_measure(qc, 0, 0);
+///
+/// uint32_t body_qubits[1] = {0};
+/// QkCircuit *true_body = qk_circuit_new(1, 0);
+/// qk_circuit_gate(true_body, QkGate_X, body_qubits, NULL);
+/// QkCircuit *false_body = qk_circuit_new(1, 0);
+/// qk_circuit_gate(false_body, QkGate_H, body_qubits, NULL);
+///
+/// uint32_t qubits[1] = {0};
+/// qk_circuit_if_else_bit(qc, true_body, false_body, qubits, NULL, 0, true);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``true_body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``true_body`` is not owned by the caller.
+///
+/// ``false_body`` must be a null pointer, or a valid pointer to a ``QkCircuit`` that is owned by
+/// the caller and distinct from ``true_body``. Behavior is undefined otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(true_body)`` and ``qk_circuit_num_clbits(true_body)`` respectively,
+/// containing valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_if_else_bit(
+    circuit: *mut CircuitData,
+    true_body: *mut CircuitData,
+    false_body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    clbit: u32,
+    value: bool,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, true_body is non-null, aligned, and owned by the caller.
+    let true_body = unsafe { Box::from_raw(true_body) };
+    let mut bodies = vec![*true_body];
+    if !false_body.is_null() {
+        // SAFETY: Per documentation, a non-null false_body is aligned, owned by the caller, and
+        // distinct from true_body.
+        bodies.push(*unsafe { Box::from_raw(false_body) });
+    }
+
+    let Some(clbit) = circuit.clbits().get(Clbit::from(clbit)) else {
+        return ExitCode::IndexError;
+    };
+    let condition = Condition::Bit(clbit.clone(), value);
+
+    let control_flow = ControlFlow::IfElse { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, bodies, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append an if/else with a classical-register condition to a circuit.
+///
+/// This is ``qk_circuit_if_else_bit`` with the condition that the value of ``creg`` equals
+/// ``value``. ``creg`` must have been added to ``circuit``, for example with
+/// ``qk_circuit_add_classical_register``. For values that do not fit in ``uint64_t``, use
+/// ``qk_circuit_if_else_reg_biguint``.
+///
+/// This function takes ownership of ``true_body`` and, if it is not null, ``false_body``, even on
+/// failure. The caller must not use or free them afterwards. ``creg`` is copied, so the caller
+/// keeps ownership of it.
+///
+/// @param circuit A pointer to the circuit to append the if/else to.
+/// @param true_body A pointer to the circuit to execute when the condition holds.
+/// @param false_body A pointer to the circuit to execute when the condition does not hold, or a
+///     null pointer for no else branch. It must have the same number of qubits and clbits as
+///     ``true_body``.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(true_body)``, mapping the bodies' qubits onto ``circuit``'s
+///     qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(true_body)``, mapping the bodies' clbits onto ``circuit``'s
+///     clbits. This can be a null pointer if the bodies have no clbits.
+/// @param creg A pointer to the ``QkClassicalRegister`` that the condition tests.
+/// @param value The value of the register for which ``true_body`` is executed.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
+/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+///   and clbits as ``true_body``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+/// QkClassicalRegister *creg = qk_classical_register_new(2, "c");
+/// qk_circuit_add_classical_register(qc, creg);
+/// qk_circuit_measure(qc, 0, 0);
+/// qk_circuit_measure(qc, 1, 1);
+///
+/// QkCircuit *true_body = qk_circuit_new(2, 0);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(true_body, QkGate_CX, body_qubits, NULL);
+///
+/// uint32_t qubits[2] = {0, 1};
+/// qk_circuit_if_else_reg(qc, true_body, NULL, qubits, NULL, creg, 3);
+///
+/// qk_classical_register_free(creg);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``true_body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``true_body`` is not owned by the caller.
+///
+/// ``false_body`` must be a null pointer, or a valid pointer to a ``QkCircuit`` that is owned by
+/// the caller and distinct from ``true_body``. Behavior is undefined otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(true_body)`` and ``qk_circuit_num_clbits(true_body)`` respectively,
+/// containing valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``creg`` must be a valid, non-null pointer to a ``QkClassicalRegister``. Behavior is undefined
+/// otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_if_else_reg(
+    circuit: *mut CircuitData,
+    true_body: *mut CircuitData,
+    false_body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    creg: *const ClassicalRegister,
+    value: u64,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, true_body is non-null, aligned, and owned by the caller.
+    let true_body = unsafe { Box::from_raw(true_body) };
+    let mut bodies = vec![*true_body];
+    if !false_body.is_null() {
+        // SAFETY: Per documentation, a non-null false_body is aligned, owned by the caller, and
+        // distinct from true_body.
+        bodies.push(*unsafe { Box::from_raw(false_body) });
+    }
+
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+
+    if !circuit.cregs().contains(creg) {
+        return ExitCode::RegisterNotFound;
+    }
+
+    let value = BigUint::from(value);
+    let condition = Condition::Register(creg.clone(), value);
+    let control_flow = ControlFlow::IfElse { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, bodies, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append an if/else with a classical-register condition to a circuit.
+///
+/// This is ``qk_circuit_if_else_bit`` with the condition that the value of ``creg`` equals
+/// ``value``. ``creg`` must have been added to ``circuit``, for example with
+/// ``qk_circuit_add_classical_register``.
+///
+/// This function takes ownership of ``true_body`` and, if it is not null, ``false_body``, even on
+/// failure. The caller must not use or free them afterwards. ``creg`` and ``value`` are copied,
+/// so the caller keeps ownership of them.
+///
+/// @param circuit A pointer to the circuit to append the if/else to.
+/// @param true_body A pointer to the circuit to execute when the condition holds.
+/// @param false_body A pointer to the circuit to execute when the condition does not hold, or a
+///     null pointer for no else branch. It must have the same number of qubits and clbits as
+///     ``true_body``.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(true_body)``, mapping the bodies' qubits onto ``circuit``'s
+///     qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(true_body)``, mapping the bodies' clbits onto ``circuit``'s
+///     clbits. This can be a null pointer if the bodies have no clbits.
+/// @param creg A pointer to the ``QkClassicalRegister`` that the condition tests.
+/// @param value A pointer to the ``QkBigUint`` value of the register for which ``true_body`` is
+///     executed.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
+/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+///   and clbits as ``true_body``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+/// QkClassicalRegister *creg = qk_classical_register_new(2, "c");
+/// qk_circuit_add_classical_register(qc, creg);
+/// qk_circuit_measure(qc, 0, 0);
+/// qk_circuit_measure(qc, 1, 1);
+///
+/// QkCircuit *true_body = qk_circuit_new(2, 0);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(true_body, QkGate_CX, body_qubits, NULL);
+///
+/// uint32_t qubits[2] = {0, 1};
+/// uint64_t limbs[1] = {3};
+/// QkBigUint value = {limbs, 1};
+/// qk_circuit_if_else_reg_biguint(qc, true_body, NULL, qubits, NULL, creg, &value);
+///
+/// qk_classical_register_free(creg);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``true_body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``true_body`` is not owned by the caller.
+///
+/// ``false_body`` must be a null pointer, or a valid pointer to a ``QkCircuit`` that is owned by
+/// the caller and distinct from ``true_body``. Behavior is undefined otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(true_body)`` and ``qk_circuit_num_clbits(true_body)`` respectively,
+/// containing valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``creg`` must be a valid, non-null pointer to a ``QkClassicalRegister``, and ``value`` a
+/// valid, non-null pointer to a ``QkBigUint``. Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_if_else_reg_biguint(
+    circuit: *mut CircuitData,
+    true_body: *mut CircuitData,
+    false_body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    creg: *const ClassicalRegister,
+    value: *const CBigUint,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, true_body is non-null, aligned, and owned by the caller.
+    let true_body = unsafe { Box::from_raw(true_body) };
+    let mut bodies = vec![*true_body];
+    if !false_body.is_null() {
+        // SAFETY: Per documentation, a non-null false_body is aligned, owned by the caller, and
+        // distinct from true_body.
+        bodies.push(*unsafe { Box::from_raw(false_body) });
+    }
+
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+
+    if !circuit.cregs().contains(creg) {
+        return ExitCode::RegisterNotFound;
+    }
+
+    // SAFETY: Per documentation, value is a valid, non-null pointer to a QkBigUint.
+    let value = unsafe { (*value).to_biguint() };
+
+    let condition = Condition::Register(creg.clone(), value);
+    let control_flow = ControlFlow::IfElse { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, bodies, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append an if/else with an expression condition to a circuit.
+///
+/// This is ``qk_circuit_if_else_bit`` with the condition given as a ``QkExprNode``, which must
+/// have the ``Bool`` type.
+///
+/// This function takes ownership of ``true_body``, ``expr`` and, if it is not null,
+/// ``false_body``, even on failure. The caller must not use or free them afterwards.
+///
+/// @param circuit A pointer to the circuit to append the if/else to.
+/// @param true_body A pointer to the circuit to execute when the condition holds.
+/// @param false_body A pointer to the circuit to execute when the condition does not hold, or a
+///     null pointer for no else branch. It must have the same number of qubits and clbits as
+///     ``true_body``.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(true_body)``, mapping the bodies' qubits onto ``circuit``'s
+///     qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(true_body)``, mapping the bodies' clbits onto ``circuit``'s
+///     clbits. This can be a null pointer if the bodies have no clbits.
+/// @param expr A pointer to the ``QkExprNode`` defining the condition. Any variables in it must
+///     belong to ``circuit``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_IncompatibleTypes`` indicates an ``expr`` that does not have the ``Bool`` type
+/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+///   and clbits as ``true_body``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkExprNode *expr = ...; // Assume an owned expression of Bool type
+///
+/// QkCircuit *qc = qk_circuit_new(1, 0);
+///
+/// uint32_t body_qubits[1] = {0};
+/// QkCircuit *true_body = qk_circuit_new(1, 0);
+/// qk_circuit_gate(true_body, QkGate_X, body_qubits, NULL);
+/// QkCircuit *false_body = qk_circuit_new(1, 0);
+/// qk_circuit_gate(false_body, QkGate_H, body_qubits, NULL);
+///
+/// uint32_t qubits[1] = {0};
+/// qk_circuit_if_else_expr(qc, true_body, false_body, qubits, NULL, expr);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``true_body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``true_body`` is not owned by the caller.
+///
+/// ``false_body`` must be a null pointer, or a valid pointer to a ``QkCircuit`` that is owned by
+/// the caller and distinct from ``true_body``. Behavior is undefined otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(true_body)`` and ``qk_circuit_num_clbits(true_body)`` respectively,
+/// containing valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``expr`` must be a valid, non-null pointer to a ``QkExprNode`` owned by the caller.
+/// Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_if_else_expr(
+    circuit: *mut CircuitData,
+    true_body: *mut CircuitData,
+    false_body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    expr: *mut Expr,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, true_body is non-null, aligned, and owned by the caller.
+    let true_body = unsafe { Box::from_raw(true_body) };
+    let mut bodies = vec![*true_body];
+    if !false_body.is_null() {
+        // SAFETY: Per documentation, a non-null false_body is aligned, owned by the caller, and
+        // distinct from true_body.
+        bodies.push(*unsafe { Box::from_raw(false_body) });
+    }
+
+    // SAFETY: Per documentation, expr is non-null, aligned, and owned by the caller.
+    let expr = unsafe { Box::from_raw(expr) };
+    if expr.ty() != Type::Bool {
+        return ExitCode::IncompatibleTypes;
+    }
+    let condition = Condition::Expr(*expr);
+    let control_flow = ControlFlow::IfElse { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, bodies, qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -3538,43 +3941,51 @@ unsafe fn append_for_loop(
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+    unsafe { append_control_flow(circuit, control_flow, vec![*body], qubits, clbits) }
 }
 
-/// Appends a control-flow instruction with ``body`` as its only block to ``circuit``.
+/// Appends a control-flow instruction with ``bodies`` as its blocks to ``circuit``.
+///
+/// Returns ``ExitCode::MismatchedBlocks`` if the bodies differ in their numbers of qubits or clbits.
 ///
 /// # Safety
 ///
 /// Behavior is undefined if ``qubits`` and ``clbits`` are not arrays of ``u32`` of length
-/// ``body.num_qubits()`` and ``body.num_clbits()`` respectively.
+/// ``bodies[0].num_qubits()`` and ``bodies[0].num_clbits()`` respectively.
 unsafe fn append_control_flow(
     circuit: &mut CircuitData,
     control_flow: ControlFlow,
-    body: Box<CircuitData>,
+    bodies: Vec<CircuitData>,
     qubits: *const u32,
     clbits: *const u32,
 ) -> ExitCode {
-    let num_qubits = body.num_qubits();
-    let num_clbits = body.num_clbits();
+    let num_qubits = bodies[0].num_qubits();
+    let num_clbits = bodies[0].num_clbits();
+
+    if bodies
+        .iter()
+        .any(|body| body.num_qubits() != num_qubits || body.num_clbits() != num_clbits)
+    {
+        return ExitCode::MismatchedBlocks;
+    }
 
     // SAFETY: Per documentation, qubits is an array of num_qubits uint32_t elements.
     let qargs = unsafe { cast_to_bit_slice(qubits, num_qubits) };
     // SAFETY: Per documentation, clbits is an array of num_clbits uint32_t elements.
     let cargs = unsafe { cast_to_bit_slice(clbits, num_clbits) };
 
-    let block = circuit.add_block(*body);
+    let blocks = bodies
+        .into_iter()
+        .map(|body| circuit.add_block(body))
+        .collect();
     let operation = PackedOperation::from(ControlFlowInstruction {
         control_flow,
         num_qubits: num_qubits as u32,
         num_clbits: num_clbits as u32,
     });
 
-    let ret = circuit.push_packed_operation(
-        operation,
-        Some(Parameters::Blocks(vec![block])),
-        qargs,
-        cargs,
-    );
+    let ret =
+        circuit.push_packed_operation(operation, Some(Parameters::Blocks(blocks)), qargs, cargs);
     // The body's parameters may clash by name with the outer circuit's, so this can fail.
     match ret {
         Ok(()) => {}
@@ -4323,6 +4734,77 @@ mod test {
             qk_circuit_while_loop_expr(
                 &mut circuit,
                 Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                expr,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    #[test]
+    fn test_circuit_if_else_bit() {
+        let mut circuit = CircuitData::with_capacity(1, 1, 0, Param::Float(0.0)).unwrap();
+        let true_body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+
+        let exit_code = unsafe {
+            qk_circuit_if_else_bit(
+                &mut circuit,
+                Box::into_raw(Box::new(true_body)),
+                ptr::null_mut(),
+                qubits.as_ptr(),
+                ptr::null(),
+                0,
+                true,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    #[test]
+    fn test_circuit_if_else_reg_biguint() {
+        let mut circuit = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let true_body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let false_body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+        let creg = ClassicalRegister::new_owning("my_reg", 2);
+        circuit.add_creg(creg.clone(), true).unwrap();
+        let mut value = CBigUint::from_biguint(&BigUint::from(3u32));
+        let exit_code = unsafe {
+            qk_circuit_if_else_reg_biguint(
+                &mut circuit,
+                Box::into_raw(Box::new(true_body)),
+                Box::into_raw(Box::new(false_body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                &creg,
+                &value,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+
+        unsafe {
+            qk_biguint_clear(&mut value);
+        }
+    }
+
+    #[test]
+    fn test_circuit_if_else_expr() {
+        let mut circuit = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let true_body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+        let expr = Expr::Value(Value::Uint {
+            raw: BigUint::from(1u32),
+            ty: Type::Bool,
+        });
+
+        let expr = Box::into_raw(Box::new(expr));
+        let exit_code = unsafe {
+            qk_circuit_if_else_expr(
+                &mut circuit,
+                Box::into_raw(Box::new(true_body)),
+                ptr::null_mut(),
                 qubits.as_ptr(),
                 ptr::null(),
                 expr,
