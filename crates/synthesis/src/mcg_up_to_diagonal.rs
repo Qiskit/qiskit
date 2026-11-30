@@ -120,10 +120,11 @@ mod tests {
     use ndarray::Array2;
     use num_complex::Complex64;
 
-    // A generic (non-real) SU(2) gate, so tests aren't only exercising the
-    // real-orthogonal `ry` gates above.
+    // A generic (non-real) U(2) gate in the convention of Qiskit's `U(theta, phi, lam)`.
+    // Its determinant is `e^{i(phi + lam)} != 1`, so unlike the real `ry_matrix` rotations
+    // (which are in SU(2)) it also exercises a non-trivial determinant phase.
     #[cfg(not(miri))]
-    fn su2(theta: f64, phi: f64, lam: f64) -> Matrix2<Complex64> {
+    fn u2(theta: f64, phi: f64, lam: f64) -> Matrix2<Complex64> {
         let c = Complex64::new((theta / 2.0).cos(), 0.0);
         let s = Complex64::new((theta / 2.0).sin(), 0.0);
         let e_i = |x: f64| Complex64::new(0.0, x).exp();
@@ -198,7 +199,7 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_zero_controls() {
-        check_matches_mcg(su2(0.7, 0.2, -0.5), 0);
+        check_matches_mcg(u2(0.7, 0.2, -0.5), 0);
     }
 
     #[cfg(not(miri))]
@@ -222,8 +223,9 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_complex_gate() {
-        check_matches_mcg(su2(0.7, 0.2, -0.5), 2);
+        check_matches_mcg(u2(0.7, 0.2, -0.5), 2);
     }
+
     #[test]
     fn test_num_qubits_checked() {
         assert_eq!(num_qubits_checked(3), Some(4));
