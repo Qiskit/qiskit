@@ -10,6 +10,8 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+//! Mechanism for registering synth implementations via strings.
+
 use std::fmt;
 use std::sync::Arc;
 

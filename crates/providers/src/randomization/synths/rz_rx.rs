@@ -10,6 +10,8 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+//! Synthesizer for the rz-rx-rz decomposition of single-qubit gates.
+
 use enumflags2::BitFlags;
 use std::f64::consts::FRAC_PI_2;
 
