@@ -70,7 +70,8 @@ impl From<&Expr> for CExprNodeKind {
 #[repr(u8)]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum CVarKind {
-    /// the variable kind is unknown
+    /// No variable kind. ``qk_var_kind`` never returns this. It is the value a fallible function
+    /// reports when it has no variable to describe.
     Unknown = 0,
     /// A new-style variable that owns its own backing storage and has a name.
     Standalone = 1,
