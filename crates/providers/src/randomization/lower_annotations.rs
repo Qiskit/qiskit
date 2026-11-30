@@ -33,7 +33,6 @@ use qiskit_circuit::{Block, BlocksMode, Clbit, Qubit, VarsMode};
 use super::Direction;
 use super::annotations::{
     Dressing, InjectNoise, InjectionSite, InvalidAnnotationError, RandomizationAnnotations, Twirl,
-    annotation_kind,
 };
 use super::distributions::Distribution;
 use super::emissions::{Collect, CollectError, Emit, EmitError, Hem};
@@ -77,11 +76,7 @@ pub fn lower_annotations(dag: &DAGCircuit, synths: &SynthRegistry) -> Result<DAG
     Ok(out.build())
 }
 
-/// Where in a lowered box an emit happens.
-///
-/// A box is written as `Start | easy run | Between | hard content | End` under a left dressing and
-/// `Start | hard content | Between | easy run | End` under a right one. `Between` is the twirl
-/// point.
+/// Where an emit happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Location {
     Start,
@@ -101,7 +96,7 @@ impl Location {
     }
 }
 
-/// An operation to be inserted onto the given wires.
+/// An operation to insert on the given wires.
 pub(crate) struct Wired<T> {
     pub(crate) op: T,
     /// The wires to place the operation on as indices into its box's qargs.
@@ -110,7 +105,6 @@ pub(crate) struct Wired<T> {
 
 /// A box's emits ordered by location.
 struct EmitLayout {
-    /// Which side of the hard content a collect could absorb into.
     dressing: Dressing,
     runs: [Vec<Wired<Emit>>; 3],
 }
@@ -129,7 +123,7 @@ impl EmitLayout {
         std::mem::take(&mut self.runs[location as usize])
     }
 
-    /// Add an emit at `location` inside everything already there.
+    /// Add an emit at `location`.
     fn push_inward(&mut self, location: Location, emit: Emit, wires: Vec<u32>) {
         let dressing = self.dressing;
         let placed = Wired { op: emit, wires };
@@ -142,14 +136,14 @@ impl EmitLayout {
     }
 }
 
-/// How a walked scope's bits map into the output being written.
+/// How a scope's bits map into the output being written.
 struct Scope {
     qubits: Vec<usize>,
     clbits: Vec<usize>,
 }
 
 impl Scope {
-    /// The map a scope of this shape writes into itself.
+    /// The identity map.
     fn identity(num_qubits: usize, num_clbits: usize) -> Self {
         Scope {
             qubits: (0..num_qubits).collect(),
@@ -191,8 +185,6 @@ impl Scope {
 }
 
 /// State carried across the whole walk.
-///
-/// A twirl names its synth, so the walk needs the registry to look one up.
 struct Build<'a> {
     synths: &'a SynthRegistry,
 }
@@ -221,9 +213,10 @@ impl Build<'_> {
         Ok(())
     }
 
-    /// Lower one annotated box, dissolving as much of it as the user did not ask to keep.
+    /// Lower an annotated box.
     ///
-    /// A kept box holds its hard content and nothing else. See [`KeptBox`].
+    /// If the box includes a duration or foreign annotations, the hard content
+    /// is left intact as a [`KeptBox`] with the duration or foreign annotations.
     fn walk_box(
         &mut self,
         dag: &DAGCircuit,
@@ -231,8 +224,6 @@ impl Build<'_> {
         out: &mut DAGCircuitBuilder,
         scope: &Scope,
     ) -> Result<()> {
-        // One view of the instruction, which is where the body and everything the box declares
-        // both come from. A box is the only control flow we randomize so anything else is refused.
         let Some(ControlFlowView::Box {
             duration,
             annotations,
@@ -244,25 +235,23 @@ impl Build<'_> {
             ));
         };
         let randomization = RandomizationAnnotations::new(annotations)?;
-        let foreign: Vec<Arc<dyn Annotation>> = annotations
-            .iter()
-            .filter(|annotation| annotation_kind(annotation.as_ref()).is_none())
-            .cloned()
-            .collect();
-
         let out_qargs = scope.out_qubits(dag.qargs_interner().get(inst.qubits))?;
         let out_cargs = scope.out_clbits(dag.cargs_interner().get(inst.clbits))?;
-        let kept = KeptBox::declared(foreign, duration.cloned(), &out_qargs, &out_cargs);
+        let kept = KeptBox::declared(
+            randomization.foreign,
+            duration.cloned(),
+            &out_qargs,
+            &out_cargs,
+        );
         let inner = Scope::within(&out_qargs, &out_cargs);
 
         let Some(twirl) = randomization.twirl else {
-            // No twirl point so there is no easy run to separate from the hard content. The body
-            // is one run which either dissolves into the circuit or stays whole in its box.
+            // No twirl so we inline the box if there's no foreign annotations or duration, or add the kept box.
             let Some(kept) = kept else {
                 return self.walk(body, out, &inner);
             };
             let whole: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
-            let content = self.boxed_run(body, &whole, &kept)?;
+            let content = self.boxed_content(body, &whole, &kept)?;
             return kept.append(out, content);
         };
 
@@ -280,9 +269,7 @@ impl Build<'_> {
         Ok(())
     }
 
-    /// Walk a box's body into the circuit around it with its emits where they belong.
-    ///
-    /// Only the hard content can need a box. The easy run and the emits are written around it.
+    /// Walk a box's body into the circuit while adding emits appropriately.
     fn content(
         &mut self,
         body: &DAGCircuit,
@@ -293,41 +280,41 @@ impl Build<'_> {
         mut kept: Option<KeptBox>,
     ) -> Result<()> {
         let (easy_nodes, hard_nodes) = classify_body(body, layout.dressing);
-        // The absorbable run goes on the dressing side of the twirl point and the hard content on
+        // The easy content goes on the dressing side of the twirl and the hard content on
         // the other, so a right dressing is the same walk with the two runs exchanged.
-        let runs: [Run<'_>; 2] = match layout.dressing {
-            Dressing::Left => [Run::Easy(&easy_nodes), Run::Hard(&hard_nodes)],
-            Dressing::Right => [Run::Hard(&hard_nodes), Run::Easy(&easy_nodes)],
+        let parts: [Content<'_>; 2] = match layout.dressing {
+            Dressing::Left => [Content::Easy(&easy_nodes), Content::Hard(&hard_nodes)],
+            Dressing::Right => [Content::Hard(&hard_nodes), Content::Easy(&easy_nodes)],
         };
         append_wired(out, layout.take(Location::Start), qargs)?;
         // The hard run is written once, so the box it may go in is handed over once.
-        self.write_run(body, runs[0], out, inner, &mut kept)?;
+        self.write_content(body, parts[0], out, inner, &mut kept)?;
         append_hem_band(out, layout.take(Location::Between), qargs)?;
-        self.write_run(body, runs[1], out, inner, &mut kept)?;
+        self.write_content(body, parts[1], out, inner, &mut kept)?;
         append_wired(out, layout.take(Location::End), qargs)?;
         Ok(())
     }
 
-    /// Write one of a body's two runs, in its own box if it is hard content the user boxed.
-    fn write_run(
+    /// Write one of a body's two parts.
+    fn write_content(
         &mut self,
         body: &DAGCircuit,
-        run: Run,
+        content: Content,
         out: &mut DAGCircuitBuilder,
         inner: &Scope,
         kept: &mut Option<KeptBox>,
     ) -> Result<()> {
-        if let Run::Hard(nodes) = run
+        if let Content::Hard(nodes) = content
             && let Some(kept) = kept.take()
         {
-            let content = self.boxed_run(body, nodes, &kept)?;
-            return kept.append(out, content);
+            let boxed = self.boxed_content(body, nodes, &kept)?;
+            return kept.append(out, boxed);
         }
-        self.walk_nodes(body, run.nodes().iter().copied(), out, inner)
+        self.walk_nodes(body, content.nodes().iter().copied(), out, inner)
     }
 
-    /// Copy a run of a body's nodes into a fresh body as wide as the box they stay in.
-    fn boxed_run(
+    /// Copy some of a body's nodes into a fresh body.
+    fn boxed_content(
         &mut self,
         body: &DAGCircuit,
         nodes: &[NodeIndex],
@@ -340,7 +327,7 @@ impl Build<'_> {
         Ok(builder.build())
     }
 
-    /// Turn a box's annotations into the emits they declare at the locations they go at.
+    /// Turn a box's annotations into the emits they declare at their corresponding locations.
     fn build_emits(
         &mut self,
         twirl: &Twirl,
@@ -355,9 +342,7 @@ impl Build<'_> {
         Ok(layout)
     }
 
-    /// The inverse pair a twirl declares over its box.
-    ///
-    /// One emit each way, each placing every factor of the one sample.
+    /// The emits corresponding to a twirl.
     fn twirl_emits(
         &mut self,
         twirl: &Twirl,
@@ -378,7 +363,7 @@ impl Build<'_> {
         Ok(())
     }
 
-    /// The emit a noise injection declares, placing every factor of one sample.
+    /// The emit corresponding to noise injection.
     fn noise_emits(
         &mut self,
         injection: &InjectNoise,
@@ -386,7 +371,7 @@ impl Build<'_> {
         layout: &mut EmitLayout,
     ) -> Result<()> {
         let dressing = layout.dressing;
-        // A site names a side of the hard content. `Between` is the twirl point itself and the
+        // A site names a side of the hard content. `Between` is the point itself and the
         // other two are a box end beyond the content, which is the side the dressing decides.
         let location = match (injection.site, dressing) {
             (InjectionSite::Between, _) => Location::Between,
@@ -404,14 +389,12 @@ impl Build<'_> {
     }
 }
 
-/// One factor per qubit of a box this wide.
-///
-/// What a distribution resolves over until something derives a factorization of its own.
+/// A singleton partition the width of a box.
 fn across(box_width: usize) -> Partition<u32> {
     Partition::singletons(0..box_width as u32).expect("a range of qubits has no repeats")
 }
 
-/// An emit placing every factor of one sample, with the box wires it goes on.
+/// An emit placing every factor of a sample.
 fn place_whole_sample(
     distribution: &Arc<dyn Distribution>,
     direction: Direction,
@@ -423,7 +406,7 @@ fn place_whole_sample(
     Ok((emit, wires))
 }
 
-/// The box wires an emit's qargs take, placing `factors` of `distribution`.
+/// The box wires an emit's qargs are placed on for `factors` of `distribution`.
 ///
 /// The factorization read in `factors` order, which may permute the qubits.
 fn emit_wires(distribution: &Arc<dyn Distribution>, factors: &[u32]) -> Vec<u32> {
@@ -439,7 +422,7 @@ fn emit_wires(distribution: &Arc<dyn Distribution>, factors: &[u32]) -> Vec<u32>
         .collect()
 }
 
-/// The one collect a box side gets, spanning every wire of the box.
+/// The collect on either side of a box.
 fn collect_wires(box_width: usize, synth: &Arc<dyn Synth>) -> Result<Vec<Wired<Collect>>> {
     Ok(vec![Wired {
         op: Collect::new(Arc::clone(synth), across(box_width))?,
@@ -447,28 +430,28 @@ fn collect_wires(box_width: usize, synth: &Arc<dyn Synth>) -> Result<Vec<Wired<C
     }])
 }
 
-/// One of the two runs a box body splits into at its twirl point.
+/// One of the two parts a box body splits into at its twirl point.
 #[derive(Clone, Copy)]
-enum Run<'a> {
+enum Content<'a> {
     /// What a dressing can fold in.
     Easy(&'a [NodeIndex]),
     /// What stays where it is.
     Hard(&'a [NodeIndex]),
 }
 
-impl<'a> Run<'a> {
-    /// The nodes of this run in the order they are written.
+impl<'a> Content<'a> {
+    /// The nodes of this part in the order they are written.
     fn nodes(self) -> &'a [NodeIndex] {
         match self {
-            Run::Easy(nodes) | Run::Hard(nodes) => nodes,
+            Content::Easy(nodes) | Content::Hard(nodes) => nodes,
         }
     }
 }
 
 /// Sweep a box body from the dressing edge to split the absorbable run from the rest.
 ///
-/// Which gates are absorbable depends on the dressing, since absorbability is ancestry as much as
-/// it is the gate itself. The sweep poisons a wire at the first gate it cannot fold.
+/// Which gates are absorbable depends on the dressing The sweep poisons a wire at the
+/// first gate it cannot absorb.
 fn classify_body(body: &DAGCircuit, dressing: Dressing) -> (Vec<NodeIndex>, Vec<NodeIndex>) {
     let right = matches!(dressing, Dressing::Right);
     let mut order: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
@@ -540,8 +523,6 @@ impl<'a> KeptBox<'a> {
     }
 }
 
-// --- Appending ------------------------------------------------------------------------------------
-
 /// Create an empty body with the given dimensions and anonymous wires.
 fn new_dag_body(num_qubits: usize, num_clbits: usize, capacity: usize) -> Result<DAGCircuit> {
     let mut body =
@@ -595,9 +576,9 @@ fn append_wired<T: CustomOperation + 'static>(
     Ok(())
 }
 
-/// Append the twirl point, with the emits standing either side of it.
+/// Append the hem, with the emits standing either side of it.
 ///
-/// The hem goes between the halves heading one way and the halves heading the other.
+/// The hem is placed between the emits heading one way and their inverses the other.
 fn append_hem_band(
     out: &mut DAGCircuitBuilder,
     emits: Vec<Wired<Emit>>,
