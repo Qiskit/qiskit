@@ -120,8 +120,7 @@ def sympify(expression):
                 # For RDIV: rhs / lhs (construct division directly: 2 / a)
                 # For RSUB: rhs - lhs (construct subtraction directly: 2 - a)
                 if inst.op == OpCode.RPOW:
-                    # Rust already swapped operands, so we use __pow__ directly: rhs ** lhs
-                    stack.append(getattr(rhs, "__pow__")(lhs))
+                    stack.append(rhs**lhs)
                 elif inst.op == OpCode.RDIV:
                     # Construct division directly: rhs / lhs (e.g., 2 / a)
                     # Use sympy's division operator to handle the case where
