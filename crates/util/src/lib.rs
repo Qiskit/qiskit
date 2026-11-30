@@ -93,5 +93,110 @@ pub fn getenv_use_multiple_threads() -> bool {
         .unwrap_or_else(|_| "FALSE".to_string())
         .to_uppercase()
         == "TRUE";
-    !parallel_context || !no_threads || (force_threads && !no_threads)
+    if no_threads {
+        false
+    } else {
+        !parallel_context || force_threads
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::getenv_use_multiple_threads;
+    use std::env;
+    use std::sync::Mutex;
+
+    const MULTIPROC: &str = "QISKIT_IN_PARALLEL";
+    const FORCE_THREADS: &str = "QISKIT_FORCE_THREADS";
+    const NO_THREADS: &str = "QISKIT_NO_THREADS";
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn test_use_multiple_threads_default() {
+        let locked = TEST_LOCK.lock().unwrap();
+        // Default to true when runningi
+        assert!(getenv_use_multiple_threads());
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_multiproc() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(MULTIPROC, "TRUE") };
+        // In a multiprocessing context we should not use threading
+        assert!(!getenv_use_multiple_threads());
+        unsafe { env::remove_var(MULTIPROC) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_multiproc_force_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(MULTIPROC, "TRUE") };
+        unsafe { env::set_var(FORCE_THREADS, "TRUE") };
+        // In a multiprocessing context with force threading set we use threading
+        assert!(getenv_use_multiple_threads());
+        unsafe { env::remove_var(MULTIPROC) };
+        unsafe { env::remove_var(FORCE_THREADS) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_force_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(FORCE_THREADS, "TRUE") };
+        // Use threading if only force threads is set
+        assert!(getenv_use_multiple_threads());
+        unsafe { env::remove_var(FORCE_THREADS) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_multiproc_force_threads_and_no_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(MULTIPROC, "TRUE") };
+        unsafe { env::set_var(FORCE_THREADS, "TRUE") };
+        unsafe { env::set_var(NO_THREADS, "TRUE") };
+        // Don't use threading if in multiproc, force threads are set, and no threads is set
+        assert!(!getenv_use_multiple_threads());
+        unsafe { env::remove_var(MULTIPROC) };
+        unsafe { env::remove_var(FORCE_THREADS) };
+        unsafe { env::remove_var(NO_THREADS) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_force_threads_and_no_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(FORCE_THREADS, "TRUE") };
+        unsafe { env::set_var(NO_THREADS, "TRUE") };
+        // If force threads and no threads are set, don't use threads
+        assert!(!getenv_use_multiple_threads());
+        unsafe { env::remove_var(FORCE_THREADS) };
+        unsafe { env::remove_var(NO_THREADS) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_multiproc_and_no_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(MULTIPROC, "TRUE") };
+        unsafe { env::set_var(NO_THREADS, "TRUE") };
+        // If in multiproc and no threads is set don't use threads
+        assert!(!getenv_use_multiple_threads());
+        unsafe { env::remove_var(MULTIPROC) };
+        unsafe { env::remove_var(NO_THREADS) };
+        drop(locked);
+    }
+
+    #[test]
+    fn test_use_multiple_threads_no_threads() {
+        let locked = TEST_LOCK.lock().unwrap();
+        unsafe { env::set_var(NO_THREADS, "TRUE") };
+        // If no threads is set don't use threads
+        assert!(!getenv_use_multiple_threads());
+        unsafe { env::remove_var(NO_THREADS) };
+        drop(locked);
+    }
 }
