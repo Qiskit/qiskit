@@ -10,13 +10,6 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Multi-controlled single-qubit gate decomposition up to diagonal (`MCGupDiag`).
-//!
-//! Decomposes a multi-controlled unitary $U$ acting on $k$ control qubits and 1 target
-//! qubit into a circuit $U'$ such that $U = D \cdot U'$, where $D$ is a diagonal gate.
-//! Implemented by reducing to [`dec_ucg_inner`] with $2^k$ single-qubit unitaries
-//! where all slots are identity except the last (all controls active) which receives the target gate.
-
 use numpy::PyReadonlyArray2;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -29,9 +22,13 @@ use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData}
 
 /// Synthesizes a multi-controlled single-qubit gate up to a diagonal gate.
 ///
-/// Constructs a multiplexed gate sequence of length `2^num_ctrls` with identities in all
-/// positions except the last (all controls set to 1), then delegates to [`dec_ucg_inner`]
-/// with `up_to_diagonal = true` and `mux_simp = true`.
+/// Decomposes the multi-controlled unitary `U`, which applies `gate` to the target
+/// qubit when all `num_ctrls` control qubits are 1, into a circuit `U'` and a diagonal
+/// `D` such that `U = D * U'`.
+///
+/// This is done by building a multiplexed gate sequence of length `2^num_ctrls`
+/// with identities in all positions except the last (all controls set to 1), then delegates
+/// to [`dec_ucg_inner`]  with `up_to_diagonal = true` and `mux_simp = true`.
 ///
 /// # Arguments
 ///
