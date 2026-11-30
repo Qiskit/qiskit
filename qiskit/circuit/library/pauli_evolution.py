@@ -236,6 +236,7 @@ class PauliEvolutionGate(Gate):
 
     def inverse(self, annotated: bool = False):
         """Return the inverse, which is obtained by flipping the sign of the evolution time."""
+        _ = annotated
         inverse = copy.deepcopy(self)
         inverse._inner.inverse()
         return inverse
@@ -255,6 +256,7 @@ class PauliEvolutionGate(Gate):
         Returns:
             An operation implementing ``gate^exponent``.
         """
+        _ = annotated
         power = copy.deepcopy(self)
         power._inner.power(exponent)
         return power
@@ -289,6 +291,8 @@ class PauliEvolutionGate(Gate):
         Returns:
             A controlled version of this gate.
         """
+        _ = annotated
+
         if ctrl_state is None:
             ctrl_state = "1" * num_ctrl_qubits
         elif isinstance(ctrl_state, int):
