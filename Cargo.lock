@@ -2527,9 +2527,11 @@ name = "qiskit-mir-targets"
 version = "2.7.0-dev"
 dependencies = [
  "fixedbitset 0.5.9",
+ "hashbrown 0.17.1",
  "qiskit-mir",
  "qiskit-util",
  "rayon",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
