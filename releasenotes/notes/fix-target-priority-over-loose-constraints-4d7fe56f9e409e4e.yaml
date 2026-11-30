@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :func:`.generate_preset_pass_manager` to prioritize an explicitly supplied
+    :class:`.Target` over conflicting loose constraints.

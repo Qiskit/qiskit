@@ -597,6 +597,9 @@ def _parse_common_options(
 ) -> dict:
     """Parses options that are used both for standard transpilation and Clifford+T transpilation."""
 
+    # If target was provided, use it. Otherwise fall back to loose constraints
+    _no_target = target is None
+
     # If there are no loose constraints => use backend target if available
     _no_loose_constraints = basis_gates is None and coupling_map is None and dt is None
 
@@ -631,7 +634,7 @@ def _parse_common_options(
                     " gates in the transpilation basis, provide a custom `target` instead."
                 )
 
-    if target is None:
+    if _no_target:
         if backend is not None and _no_loose_constraints:
             # If a backend is specified without loose constraints, use its target directly.
             target = backend.target
@@ -661,13 +664,14 @@ def _parse_common_options(
             )
 
     # Update loose constraints to populate pm options
-    if coupling_map is None:
+    # If a target was passed by the user, it takes precedence.
+    if coupling_map is None or not _no_target:
         coupling_map = target.build_coupling_map()
-    if basis_gates is None and len(target.operation_names) > 0:
+    if (basis_gates is None and len(target.operation_names) > 0) or not _no_target:
         basis_gates = target.operation_names
-    if instruction_durations is None:
+    if instruction_durations is None or not _no_target:
         instruction_durations = target.durations()
-    if timing_constraints is None:
+    if timing_constraints is None or not _no_target:
         timing_constraints = target.timing_constraints()
 
     # Parse non-target dependent pm options

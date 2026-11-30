@@ -52,6 +52,9 @@ from qiskit.converters import circuit_to_dag
 from qiskit.circuit.library import GraphStateGate, UnitaryGate
 from qiskit.quantum_info import random_unitary
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+from qiskit.transpiler.preset_passmanagers.generate_preset_pass_manager import (
+    _parse_common_options,
+)
 from qiskit.transpiler.preset_passmanagers import level0, level1, level2, level3
 from qiskit.transpiler.passes import GatesInBasis, TwoQubitPeepholeOptimization
 from qiskit.transpiler.passes.scheduling.alignments.check_durations import InstructionDurationCheck
@@ -1363,6 +1366,70 @@ class TestGeneratePresetPassManagers(QiskitTestCase):
         target = GenericBackendV2(num_qubits=7, coupling_map=LAGOS_CMAP, seed=42)
         pm = generate_preset_pass_manager(optimization_level, target=target.target)
         self.assertIsInstance(pm, PassManager)
+
+    def test_target_takes_priority_over_loose_constraints(self):
+        """Test an explicit target takes priority over conflicting loose constraints."""
+        target = Target(
+            num_qubits=3,
+            dt=1e-9,
+            granularity=4,
+            min_length=8,
+            pulse_alignment=16,
+            acquire_alignment=32,
+        )
+        target.add_instruction(lib.RZGate(0.1), {(qubit,): None for qubit in range(3)})
+        target.add_instruction(
+            lib.SXGate(),
+            {(qubit,): InstructionProperties(duration=32e-9) for qubit in range(3)},
+        )
+        target.add_instruction(
+            CXGate(),
+            {
+                (0, 1): InstructionProperties(duration=64e-9),
+                (1, 2): InstructionProperties(duration=64e-9),
+            },
+        )
+        coupling_map = CouplingMap.from_full(3)
+        basis_gates = ["x", "cx"]
+        backend = GenericBackendV2(num_qubits=3, seed=42)
+
+        with self.assertWarns(UserWarning):
+            options = _parse_common_options(
+                backend=backend,
+                target=target,
+                basis_gates=basis_gates,
+                coupling_map=coupling_map,
+                dt=2e-9,
+            )
+
+        self.assertEqual(options["target"], target)
+        self.assertEqual(
+            set(options["coupling_map"].get_edges()), set(target.build_coupling_map().get_edges())
+        )
+        self.assertEqual(set(options["basis_gates"]), set(target.operation_names))
+        self.assertEqual(
+            options["instruction_durations"].duration_by_name_qubits,
+            target.durations().duration_by_name_qubits,
+        )
+        self.assertEqual(vars(options["timing_constraints"]), vars(target.timing_constraints()))
+
+        circuit = QuantumCircuit(3)
+        circuit.cx(0, 2)
+        with self.assertWarns(UserWarning):
+            pm = generate_preset_pass_manager(
+                optimization_level=1,
+                backend=backend,
+                target=target,
+                basis_gates=basis_gates,
+                coupling_map=coupling_map,
+                dt=2e-9,
+                seed_transpiler=1,
+            )
+        result = pm.run(circuit)
+        for instruction in result.data:
+            if instruction.operation.name == "cx":
+                edge = tuple(result.find_bit(qubit).index for qubit in instruction.qubits)
+                self.assertTrue(target.instruction_supported(operation_name="cx", qargs=edge))
 
     def test_invalid_optimization_level(self):
         """Assert we fail with an invalid optimization_level."""
