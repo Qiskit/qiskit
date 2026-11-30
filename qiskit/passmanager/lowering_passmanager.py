@@ -178,45 +178,60 @@ class TaskSequence(LoweringTask, MutableSequence):
         self._tasks: list[LoweringTask] = list(tasks)
 
     def __len__(self) -> int:
+        """Return the number of tasks."""
         return len(self._tasks)
 
     @typing.overload
     def __getitem__(self, index: int) -> LoweringTask: ...
 
     @typing.overload
-    def __getitem__(self, index: slice) -> typing.Self: ...
+    def __getitem__(self, index: slice) -> TaskSequence: ...
 
     @typing.overload
-    def __getitem__(self, index: list[int]) -> typing.Self: ...
+    def __getitem__(self, index: list[int]) -> TaskSequence: ...
 
     def __getitem__(self, index):
-        """Get the task at a position, or a new :class:`~.TaskSequence` of the tasks in a slice."""
+        """Get the task at a position, or a new task sequence of the tasks in a slice or list."""
         if isinstance(index, slice):
             return TaskSequence(self._tasks[index])
         if isinstance(index, list):
             return TaskSequence(self._tasks[idx] for idx in index)
         return self._tasks[index]
 
-    def __setitem__(self, index, task):
-        self._tasks[index] = task
+    @typing.overload
+    def __setitem__(self, index: int, value: LoweringTask): ...
+
+    @typing.overload
+    def __setitem__(self, index: slice, value: Iterable[LoweringTask]): ...
+
+    def __setitem__(self, index, value):
+        """Replace the task at a position, or the tasks in a slice."""
+        self._tasks[index] = value
 
     def __delitem__(self, index):
+        """Remove the task at a position, or the tasks in a slice."""
         del self._tasks[index]
 
     def insert(self, index: int, value: LoweringTask):
-        """Insert ``task`` before position ``index``."""
+        """Insert ``value`` before position ``index``."""
         self._tasks.insert(index, value)
 
     def __eq__(self, other: object) -> bool:
+        """Compare equal to other task sequences with the same tasks in the same order."""
         if not isinstance(other, TaskSequence):
             return NotImplemented
         return self._tasks == other._tasks
 
-    def __add__(self, other: Iterable[LoweringTask]) -> typing.Self:
-        return TaskSequence(chain(self._tasks, other))
+    def __add__(self, other: TaskSequence) -> TaskSequence:
+        """Return a new task sequence of these tasks followed by those of ``other``."""
+        if not isinstance(other, TaskSequence):
+            return NotImplemented
+        return TaskSequence(self._tasks + other._tasks)
 
-    def __radd__(self, other: Iterable[LoweringTask]) -> typing.Self:
-        return TaskSequence(chain(other, self._tasks))
+    def __iadd__(self, other: Iterable[LoweringTask]) -> TaskSequence:
+        """Add the tasks of ``other`` to the end, as :meth:`extend` does."""
+        self.extend(other)
+        return self
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
@@ -395,6 +410,7 @@ class TaskStages(LoweringTask, Mapping):
         return default if index is None else self._stages[index][1]
 
     def __len__(self) -> int:
+        """Return the number of stages."""
         return len(self._stages)
 
     def __iter__(self) -> typing.Iterator[str]:
@@ -411,10 +427,10 @@ class TaskStages(LoweringTask, Mapping):
     # TODO: once the minimum supported Python is 3.12, parametrize this as
     # `slice[str | int, str | int, int]`.  `slice` is not subscriptable before then.
     @typing.overload
-    def __getitem__(self, index: slice) -> typing.Self: ...
+    def __getitem__(self, index: slice) -> TaskStages: ...
 
     @typing.overload
-    def __getitem__(self, index: list[str | int]) -> typing.Self: ...
+    def __getitem__(self, index: list[str | int]) -> TaskStages: ...
 
     def __getitem__(self, index):
         """Get the task of a stage, or new task stages of the stages in a slice or list."""
@@ -434,6 +450,8 @@ class TaskStages(LoweringTask, Mapping):
         """Replace the task of the stage at ``pos``, or replace the stages in a slice.
 
         Raises:
+            KeyError: if ``pos`` is a name that is not present.  New stages are added with
+                :meth:`append`, :meth:`extend`, :meth:`insert_before` or :meth:`insert_after`.
             ValueError: if a stage name would be repeated, or if a slice has a step other than 1.
         """
         if isinstance(pos, slice):
@@ -466,7 +484,7 @@ class TaskStages(LoweringTask, Mapping):
             return NotImplemented
         return self._stages == other._stages
 
-    def __add__(self, other: TaskStages) -> typing.Self:
+    def __add__(self, other: TaskStages) -> TaskStages:
         """Return new task stages of these stages followed by those of ``other``.
 
         Raises:
@@ -476,7 +494,7 @@ class TaskStages(LoweringTask, Mapping):
             return NotImplemented
         return TaskStages(self._stages + other._stages)
 
-    def __iadd__(self, other: StagesLike) -> typing.Self:
+    def __iadd__(self, other: StagesLike) -> TaskStages:
         """Add the stages of ``other`` to the end, as :meth:`extend` does."""
         self.extend(other)
         return self

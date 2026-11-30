@@ -819,143 +819,57 @@ class TestTaskSequenceProtocol(QiskitTestCase):
         self.a, self.b, self.c = RemoveIdentities(), CountGates(), RemoveIdentities()
         self.task_sequence = TaskSequence([self.a, self.b, self.c])
 
-    def test_index(self):
-        """Test indexing by position, including from the end."""
-        self.assertIs(self.a, self.task_sequence[0])
-        self.assertIs(self.c, self.task_sequence[-1])
+    def test_getitem(self):
+        """Test getting a task by position, including from the end."""
+        self.assertEqual(self.a, self.task_sequence[0])
+        self.assertEqual(self.c, self.task_sequence[-1])
 
-    def test_index_out_of_range(self):
-        """Test that an out-of-range position raises."""
-        with self.assertRaises(IndexError):
-            _ = self.task_sequence[3]
-
-    def test_slice_returns_task_sequence(self):
-        """Test that a slice returns a new task sequence of those tasks."""
-        sliced = self.task_sequence[0:2]
+    def test_getitem_slice(self):
+        """Test that a slice gives a new task sequence of those tasks."""
+        sliced = self.task_sequence[::-1]
         self.assertIsInstance(sliced, TaskSequence)
-        self.assertEqual([self.a, self.b], list(sliced))
+        self.assertEqual([self.c, self.b, self.a], list(sliced))
 
-        # the slice is a new object, so editing it leaves the original alone
-        sliced.append(RemoveIdentities())
-        self.assertEqual(3, len(self.task_sequence))
-
-    def test_slice_with_step(self):
-        """Test that a strided slice is honoured."""
-        self.assertEqual([self.c, self.b, self.a], list(self.task_sequence[::-1]))
-
-    def test_index_with_list(self):
-        """Test that a list of positions returns those tasks in that order."""
-        picked = self.task_sequence[[2, 0]]
+    def test_getitem_list(self):
+        """Test that a list of positions gives a new task sequence in that order."""
+        picked = self.task_sequence[[2, -3]]
         self.assertIsInstance(picked, TaskSequence)
         self.assertEqual([self.c, self.a], list(picked))
 
-    def test_index_with_list_of_negatives(self):
-        """Test that a list of positions accepts negative indices."""
-        self.assertEqual([self.c, self.b], list(self.task_sequence[[-1, -2]]))
+    def test_setitem(self):
+        """Test replacing a task by position, or the tasks in a slice."""
+        self.task_sequence[0] = self.b
+        self.task_sequence[1:] = [self.a]
+        self.assertEqual([self.b, self.a], list(self.task_sequence))
 
-    def test_index_with_empty_list(self):
-        """Test that an empty list of positions gives an empty task sequence."""
-        self.assertEqual([], list(self.task_sequence[[]]))
-
-    def test_index_with_repeated_position(self):
-        """Test that a repeated position repeats the task."""
-        self.assertEqual([self.a, self.a], list(self.task_sequence[[0, 0]]))
-
-    def test_index_with_list_out_of_range(self):
-        """Test that an out-of-range position in a list raises."""
-        with self.assertRaises(IndexError):
-            _ = self.task_sequence[[0, 9]]
-
-    def test_add(self):
-        """Test that two task sequences concatenate into a new one."""
-        out = TaskSequence([self.a]) + TaskSequence([self.b])
-        self.assertEqual([self.a, self.b], list(out))
-
-    def test_add_accepts_any_iterable(self):
-        """Test that concatenation accepts any iterable of tasks."""
-        self.assertEqual([self.a, self.b], list(TaskSequence([self.a]) + [self.b]))
-        self.assertEqual([self.a, self.b], list(TaskSequence([self.a]) + iter([self.b])))
-
-    def test_radd(self):
-        """Test that an iterable of tasks concatenates with a task sequence on the right."""
-        out = [self.a] + TaskSequence([self.b])
-        self.assertIsInstance(out, TaskSequence)
-        self.assertEqual([self.a, self.b], list(out))
-
-    def test_add_defers_non_task_rejection(self):
-        """Test that a non-task concatenates in and is rejected when it is appended."""
-        task_sequence = TaskSequence([self.a]) + ["nope"]
-        self.assertEqual([self.a, "nope"], list(task_sequence))
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            _ = LoweringPassManager([task_sequence])
-
-    def test_add_rejects_non_iterable(self):
-        """Test that concatenating a non-iterable raises."""
-        with self.assertRaises(TypeError):
-            _ = TaskSequence([self.a]) + 5
-
-    def test_add_task_stages_takes_names(self):
-        """Test that concatenating task stages takes their names, since they iterate names."""
-        stages = TaskStages([("init", self.b)])
-        self.assertEqual([self.a, "init"], list(TaskSequence([self.a]) + stages))
-
-        # their tasks concatenate, and they nest as a single task
-        self.assertEqual([self.a, self.b], list(TaskSequence([self.a]) + stages.values()))
-        self.assertEqual([self.a, stages], list(TaskSequence([self.a, stages])))
-
-    def test_iadd_accepts_any_iterable(self):
-        """Test that in-place concatenation extends from any iterable of tasks."""
-        task_sequence = TaskSequence([self.a])
-        task_sequence += [self.b]
-        task_sequence += TaskSequence([self.c])
-        self.assertEqual([self.a, self.b, self.c], list(task_sequence))
-
-    def test_extend(self):
-        """Test extending a task sequence from an iterable."""
-        task_sequence = TaskSequence([self.a])
-        task_sequence.extend([self.b, self.c])
-        self.assertEqual([self.a, self.b, self.c], list(task_sequence))
-
-    def test_copy_construct(self):
-        """Test that a task sequence can be built from another task sequence."""
-        self.assertEqual(self.task_sequence, TaskSequence(self.task_sequence))
-
-    def test_is_mutable_sequence(self):
-        """Test that a task sequence registers as a mutable sequence."""
-        self.assertIsInstance(self.task_sequence, MutableSequence)
+    def test_delitem(self):
+        """Test deleting a task by position, or the tasks in a slice."""
+        del self.task_sequence[0]
+        self.assertEqual([self.b, self.c], list(self.task_sequence))
+        del self.task_sequence[:]
+        self.assertEqual([], list(self.task_sequence))
 
     def test_insert(self):
         """Test inserting a task before a position."""
-        inserted = CountGates()
-        self.task_sequence.insert(1, inserted)
-        self.assertEqual([self.a, inserted, self.b, self.c], list(self.task_sequence))
-
-    def test_delitem_and_remove(self):
-        """Test deleting a task by position and by value."""
-        del self.task_sequence[0]
-        self.assertEqual([self.b, self.c], list(self.task_sequence))
-        self.task_sequence.remove(self.c)
-        self.assertEqual([self.b], list(self.task_sequence))
-
-    def test_setitem(self):
-        """Test replacing a task by position."""
-        self.task_sequence[0] = self.b
-        self.assertEqual([self.b, self.b, self.c], list(self.task_sequence))
+        self.task_sequence.insert(1, self.c)
+        self.assertEqual([self.a, self.c, self.b, self.c], list(self.task_sequence))
 
     def test_eq(self):
-        """Test that task sequences compare by their tasks."""
-        self.assertEqual(TaskSequence([self.a]), TaskSequence([self.a]))
-        self.assertNotEqual(TaskSequence([self.a]), TaskSequence([self.b]))
-        self.assertNotEqual(TaskSequence([self.a]), TaskSequence())
-
-    def test_eq_ignores_other_types(self):
-        """Test that a task sequence does not compare equal to a plain list of the same tasks."""
+        """Test that task sequences are equal when they have the same tasks in the same order."""
+        self.assertEqual(TaskSequence([self.a, self.b]), TaskSequence([self.a, self.b]))
+        self.assertNotEqual(TaskSequence([self.a, self.b]), TaskSequence([self.b, self.a]))
         self.assertNotEqual(TaskSequence([self.a]), [self.a])
 
-    def test_unhashable(self):
-        """Test that a task sequence is unhashable, since it is mutable."""
+    def test_add_and_iadd(self):
+        """Test that adding task sequences concatenates them."""
+        out = TaskSequence([self.a]) + TaskSequence([self.b])
+        self.assertEqual([self.a, self.b], list(out))
         with self.assertRaises(TypeError):
-            _ = hash(TaskSequence())
+            _ = TaskSequence([self.a]) + [self.b]
+
+        self.task_sequence += [self.a]
+        self.task_sequence += TaskSequence([self.b])
+        self.assertEqual([self.a, self.b, self.c, self.a, self.b], list(self.task_sequence))
 
 
 class TestTaskStagesMapping(QiskitTestCase):

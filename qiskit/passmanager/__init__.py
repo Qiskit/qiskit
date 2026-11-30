@@ -325,7 +325,7 @@ task, with extra methods for adding and removing stages.
 .. autoclass:: LoweringTask
 .. autoclass:: TaskSequence
     :members:
-    :special-members: __add__, __delitem__, __eq__, __getitem__, __len__, __radd__, __setitem__
+    :special-members: __add__, __delitem__, __eq__, __getitem__, __iadd__, __len__, __setitem__
     :undoc-members:
 .. autoclass:: TaskStages
     :members:
