@@ -25,7 +25,6 @@ from qiskit.quantum_info import Operator, random_unitary
 from test import QiskitTestCase
 
 
-
 # Standard 2x2 unitaries used as test inputs
 _X = XGate().to_matrix()
 _H = HGate().to_matrix()
@@ -131,7 +130,7 @@ class TestMCGupDiag(QiskitTestCase):
         self, mat, num_ctrls, num_ancillas_zero, num_ancillas_dirty, label
     ):
         """Synthesised circuit times diagonal equals the MCG unitary tensored with
-        identity on the ancilla qubits.        
+        identity on the ancilla qubits.
         """
         gate = MCGupDiag(
             mat,
