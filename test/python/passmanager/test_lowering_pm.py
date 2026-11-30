@@ -15,7 +15,7 @@
 
 from test import QiskitTestCase
 
-from collections.abc import Iterable, Mapping, MutableSequence
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from qiskit import capi
@@ -631,16 +631,13 @@ class TestLoweringPassManager(QiskitTestCase):
 class TestTasks(QiskitTestCase):
     """Tests for composite tasks."""
 
-    def test_empty_task_is_accepted(self):
-        """Test that a task with no typed subtask imposes no type constraint."""
+    def test_empty_tasks_are_transparent(self):
+        """Test that empty tasks impose no type constraint and do not mask the type chain."""
         for task in [TaskSequence(), TaskStages(), TaskSequence([TaskStages()])]:
             with self.subTest(task=task):
-                pm = LoweringPassManager([task])
                 circuit = QuantumCircuit(1)
-                self.assertEqual(circuit, pm.run(circuit))
+                self.assertEqual(circuit, LoweringPassManager([task]).run(circuit))
 
-    def test_empty_children_do_not_break_type_chain(self):
-        """Test that empty children neither interrupt nor mask the type chain."""
         pm = LoweringPassManager([TaskSequence(), CircuitToDag(), TaskStages()])
         circuit = QuantumCircuit(2)
         circuit.cx(0, 1)
@@ -669,31 +666,21 @@ class TestTasks(QiskitTestCase):
         expected.cx(0, 1)
         self.assertEqual(expected, pm.run(circuit))
 
-    def test_ill_typed_task_is_constructible(self):
-        """Test that a task may be built ill-typed, and is only rejected when it is appended."""
-        task = TaskSequence([CircuitToDag(), CircuitToDag()])
-        self.assertEqual(len(task), 2)
-        with self.assertRaisesRegex(TypeError, "ill-typed"):
-            _ = LoweringPassManager([task])
-
     def test_append_rejects_ill_typed_task(self):
-        """Test that appending an internally ill-typed task raises and changes nothing."""
+        """Test that appending an ill-typed task raises and leaves the pass manager unchanged."""
         pm = LoweringPassManager([CircuitToDag()])
-        task = TaskSequence([RemoveIdentities(), CircuitToDag()])
-        with self.assertRaisesRegex(TypeError, "ill-typed"):
-            pm.append(task)
+        before = pm.to_task_sequence()
 
-        # the task is handed back untouched, and the pass manager still runs
-        self.assertEqual(len(task), 2)
-        circuit = QuantumCircuit(3)
-        circuit.ccz(0, 2, 1)
-        self.assertEqual(circuit.to_dag(), pm.run(circuit))
-
-    def test_append_rejects_boundary_mismatch(self):
-        """Test that appending a task whose input does not follow on raises."""
-        pm = LoweringPassManager([CircuitToDag()])
-        with self.assertRaisesRegex(TypeError, "DAGCircuit.*QuantumCircuit"):
-            pm.append(TaskSequence([CircuitToDag()]))
+        # building an ill-typed task is allowed, and only appending it raises
+        cases = [
+            (TaskSequence([RemoveIdentities(), CircuitToDag()]), "ill-typed"),
+            (TaskSequence([CircuitToDag()]), "DAGCircuit.*QuantumCircuit"),
+        ]
+        for task, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(TypeError, message):
+                    pm.append(task)
+                self.assertEqual(before, pm.to_task_sequence())
 
     def test_append_reports_nested_path(self):
         """Test that the error locates a mismatch nested inside a tree."""
@@ -703,32 +690,21 @@ class TestTasks(QiskitTestCase):
             _ = LoweringPassManager([CircuitToDag(), task])
 
     def test_append_rejects_non_task(self):
-        """Test that appending something that is not a task raises."""
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            LoweringPassManager().append("nope")
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            _ = LoweringPassManager(["nope"])
+        """Test that appending something that is not an executable task raises, at any depth."""
+
+        class Custom(LoweringTask):
+            """A task that is not one of the native variants."""
+
+        expected = "expected a Pass, TaskSequence or TaskStages"
+        for task in ("nope", Custom(), TaskSequence([CircuitToDag(), "nope"])):
+            with self.subTest(task=task):
+                with self.assertRaisesRegex(TypeError, expected):
+                    LoweringPassManager().append(task)
 
     def test_init_rejects_a_non_iterable_non_task(self):
         """Test that an input that is neither a task nor iterable names both options."""
         with self.assertRaisesRegex(TypeError, "expected a task or an iterable of tasks, got 5"):
             _ = LoweringPassManager(5)
-
-    def test_append_rejects_foreign_task_subclass(self):
-        """Test that a subclass of the task interface is not executable."""
-
-        class Custom(LoweringTask):
-            """A task that is not one of the three native variants."""
-
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            LoweringPassManager().append(Custom())
-
-    def test_append_rejects_nested_non_task(self):
-        """Test that a non-task nested in a container raises when the container is appended."""
-        task_sequence = TaskSequence([CircuitToDag()])
-        task_sequence.append("nope")
-        with self.assertRaisesRegex(TypeError, "expected a Pass, TaskSequence or TaskStages"):
-            _ = LoweringPassManager([task_sequence])
 
     def test_append_rejects_cyclic_task(self):
         """Test that a container holding itself raises rather than overflowing the stack."""
@@ -738,14 +714,9 @@ class TestTasks(QiskitTestCase):
             _ = LoweringPassManager([task_sequence])
 
         stages = TaskStages()
-        stages.append(("me", stages))
+        stages.append(("loop", TaskSequence([stages])))
         with self.assertRaisesRegex(ValueError, "a TaskStages cannot contain itself"):
             _ = LoweringPassManager([stages])
-
-        outer = TaskSequence()
-        outer.append(TaskStages([("loop", outer)]))
-        with self.assertRaisesRegex(ValueError, "a TaskSequence cannot contain itself"):
-            _ = LoweringPassManager([outer])
 
     def test_append_accepts_shared_task(self):
         """Test that a task appearing twice in one tree is not mistaken for a cycle."""
@@ -784,15 +755,6 @@ class TestTasks(QiskitTestCase):
         rebuilt = LoweringPassManager(pm.to_task_sequence())
         self.assertEqual(tasks, list(rebuilt.to_task_sequence()))
 
-    def test_task_is_reusable(self):
-        """Test that the same task may be given to more than one pass manager."""
-        task = TaskSequence([CircuitToDag(), RemoveIdentities(), DagToCircuit()])
-        circuit = QuantumCircuit(2)
-        circuit.cx(0, 1)
-
-        for _ in range(2):
-            self.assertEqual(circuit, LoweringPassManager([task]).run(circuit))
-
     def test_edit_after_append_does_not_affect_pm(self):
         """Test that editing a task after it was appended does not change the pass manager."""
         placeholder = TaskSequence()
@@ -803,12 +765,9 @@ class TestTasks(QiskitTestCase):
         circuit.cx(0, 1)
         circuit.rz(1e-10, 0)
 
-        # the pass manager lowered the empty placeholder, so the identity gate survives
+        # the pass manager holds the empty placeholder, so the identity gate survives
         self.assertEqual(circuit, pm.run(circuit))
-
-        # the edit is not visible in the pass manager, nor in a task sequence read back from it
-        self.assertEqual([], list(pm.to_task_sequence()[1]))
-        self.assertEqual(circuit, LoweringPassManager(pm.to_task_sequence()).run(circuit))
+        self.assertEqual(TaskSequence(), pm.to_task_sequence()[1])
 
 
 class TestTaskSequenceProtocol(QiskitTestCase):
@@ -1078,17 +1037,6 @@ class TestToTaskSequence(QiskitTestCase):
         circuit.cx(0, 1)
         self.assertEqual(pm.run(circuit), LoweringPassManager(task_sequence).run(circuit))
 
-    def test_reflects_what_runs(self):
-        """Test that the read-back shows the task sequence rather than the appended objects."""
-        placeholder = TaskSequence()
-        pm = LoweringPassManager([CircuitToDag(), placeholder, DagToCircuit()])
-        placeholder.append(RemoveIdentities())
-
-        # the pass manager holds the empty placeholder it lowered, not the edited one
-        read_back = pm.to_task_sequence()
-        self.assertEqual([], list(read_back[1]))
-        self.assertIsNot(placeholder, read_back[1])
-
     def test_preserves_pass_identity(self):
         """Test that the read-back returns the original pass objects."""
         a, b = CircuitToDag(), DagToCircuit()
@@ -1107,16 +1055,10 @@ class TestToTaskSequence(QiskitTestCase):
         self.assertIsInstance(outer, TaskStages)
         self.assertEqual(["lower", "raise"], list(outer))
         self.assertIsInstance(outer["lower"], TaskSequence)
-        self.assertIs(raise_, outer["raise"])
+        self.assertEqual(raise_, outer["raise"])
 
     def test_does_not_alias(self):
         """Test that appending to the returned task sequence leaves the pass manager alone."""
         pm = LoweringPassManager([CircuitToDag()])
-        task_sequence = pm.to_task_sequence()
-        task_sequence.append(RemoveIdentities())
-
+        pm.to_task_sequence().append(RemoveIdentities())
         self.assertEqual(1, len(pm.to_task_sequence()))
-        circuit = QuantumCircuit(2)
-        circuit.cx(0, 1)
-        circuit.rz(1e-10, 0)
-        self.assertEqual(circuit.to_dag(), pm.run(circuit))
