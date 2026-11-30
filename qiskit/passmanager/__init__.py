@@ -294,7 +294,7 @@ flow of execution. Both kinds of task derive from the :class:`~.LoweringTask` ba
 execution flow structures supported by the pass manager is expected to grow over time.
 
 While task structures like :class:`~.TaskSequence` are being constructed and mutated there are no
-checks to ensure that they specify valid :class:`~.IR`\\s transitions between passes; task container
+checks to ensure that they specify valid :class:`~.IR` transitions between passes; task container
 types generally allow being ill-typed. However, whenever a task is added to a pass manager, or
 whenever the task structure of a pass manager is mutated in any way, the pass manager checks at
 every boundary that one task's output IR is the next one's input, raising an error if the

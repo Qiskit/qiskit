@@ -316,8 +316,7 @@ fn task_from_py_inner<'py>(
             ob.repr()?
         )));
     }
-    // Only ancestors are checked, so a task may appear more than once in a tree.  The `repr` of a
-    // cyclic container may not terminate, so the message has only the type name.
+    // Only ancestors are checked, so a task may appear more than once in a tree.
     if ancestors.iter().any(|ancestor| ancestor.is(ob)) {
         return Err(PyValueError::new_err(format!(
             "a {} cannot contain itself",

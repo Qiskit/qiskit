@@ -187,15 +187,10 @@ class TaskSequence(LoweringTask, MutableSequence):
     @typing.overload
     def __getitem__(self, index: slice) -> TaskSequence: ...
 
-    @typing.overload
-    def __getitem__(self, index: list[int]) -> TaskSequence: ...
-
     def __getitem__(self, index):
-        """Get the task at a position, or a new task sequence of the tasks in a slice or list."""
+        """Get the task at a position, or a new task sequence of the tasks in a slice."""
         if isinstance(index, slice):
             return TaskSequence(self._tasks[index])
-        if isinstance(index, list):
-            return TaskSequence(self._tasks[idx] for idx in index)
         return self._tasks[index]
 
     @typing.overload
@@ -233,6 +228,9 @@ class TaskSequence(LoweringTask, MutableSequence):
         self.extend(other)
         return self
 
+    def __copy__(self) -> TaskSequence:
+        return TaskSequence(self._tasks)
+
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
         return f"TaskSequence({self._tasks!r})"
@@ -242,9 +240,11 @@ class TaskSequence(LoweringTask, MutableSequence):
 class TaskStages(LoweringTask, Mapping):
     """An ordered sequence of named tasks.
 
-    This container has the same execution behaviour as :class:`~.TaskSequence` but additionally
-    allows each task to have a unique name, similar to :class:`.StagedPassManager` in the old
-    pass manager framework.
+    This container has the same execution behaviour as :class:`~.TaskSequence`, but each task has a
+    unique name, similar to :class:`.StagedPassManager` in the old pass manager framework. You
+    may prefer to use this container when having names for each task (or "stage", as this
+    container calls them) improves the readability or debuggability of your pass manager's total
+    pipeline.
 
     .. code-block:: python
 
@@ -340,29 +340,29 @@ class TaskStages(LoweringTask, Mapping):
         for index in range(start, len(self._stages)):
             self._positions[self._stages[index][0]] = index
 
-    def insert_before(self, pos: str | int, /, *stages: tuple[str, LoweringTask]):
-        """Insert stages directly before the stage at ``pos``.
+    def insert_before(self, pos: str | int, stage: tuple[str, LoweringTask], /):
+        """Insert a ``(name, task)`` stage directly before the stage at ``pos``.
 
         Args:
             pos: the name or position of the stage to insert before.
-            stages: the ``(name, task)`` pairs to insert.
+            stage: the ``(name, task)`` pair to insert.
 
         Raises:
-            ValueError: if a stage name would be repeated.
+            ValueError: if a stage of the same name is already present.
         """
-        self._insert(self._index_of(pos), stages)
+        self._insert(self._index_of(pos), [stage])
 
-    def insert_after(self, pos: str | int, /, *stages: tuple[str, LoweringTask]):
-        """Insert stages directly after the stage at ``pos``.
+    def insert_after(self, pos: str | int, stage: tuple[str, LoweringTask], /):
+        """Insert a ``(name, task)`` stage directly after the stage at ``pos``.
 
         Args:
             pos: the name or position of the stage to insert after.
-            stages: the ``(name, task)`` pairs to insert.
+            stage: the ``(name, task)`` pair to insert.
 
         Raises:
-            ValueError: if a stage name would be repeated.
+            ValueError: if a stage of the same name is already present.
         """
-        self._insert(self._index_of(pos) + 1, stages)
+        self._insert(self._index_of(pos) + 1, [stage])
 
     def append(self, stage: tuple[str, LoweringTask], /):
         """Add a ``(name, task)`` stage to the end.
@@ -383,8 +383,8 @@ class TaskStages(LoweringTask, Mapping):
         """
         self._insert(len(self._stages), stages)
 
-    def pop(self, pos: str | int = -1, /) -> tuple[str, LoweringTask]:
-        """Remove and return the ``(name, task)`` stage at ``pos``, by default the last.
+    def pop(self, pos: str | int = -1, /) -> LoweringTask:
+        """Remove the stage at ``pos`` and return its task.
 
         Args:
             pos: the name or position of the stage to remove.
@@ -393,7 +393,7 @@ class TaskStages(LoweringTask, Mapping):
         name, task = self._stages.pop(index)
         del self._positions[name]
         self._reindex(index)
-        return name, task
+        return task
 
     def clear(self):
         """Remove every stage."""
@@ -429,15 +429,10 @@ class TaskStages(LoweringTask, Mapping):
     @typing.overload
     def __getitem__(self, index: slice) -> TaskStages: ...
 
-    @typing.overload
-    def __getitem__(self, index: list[str | int]) -> TaskStages: ...
-
     def __getitem__(self, index):
-        """Get the task of a stage, or new task stages of the stages in a slice or list."""
+        """Get the task of a stage, or new task stages of the stages in a slice."""
         if isinstance(index, slice):
             return TaskStages(self._stages[self._slice_of(index)])
-        if isinstance(index, list):
-            return TaskStages([self._stages[self._index_of(pos)] for pos in index])
         return self._stages[self._index_of(index)][1]
 
     @typing.overload
@@ -498,6 +493,9 @@ class TaskStages(LoweringTask, Mapping):
         """Add the stages of ``other`` to the end, as :meth:`extend` does."""
         self.extend(other)
         return self
+
+    def __copy__(self) -> TaskStages:
+        return TaskStages(self._stages)
 
     @reprlib.recursive_repr()
     def __repr__(self) -> str:
@@ -759,6 +757,6 @@ class LoweringPassManager:
             edited = LoweringPassManager(tasks)
 
         Returns:
-             A new :class:`TaskSequence`.
+            A new :class:`TaskSequence`.
         """
         return TaskSequence(self._native.to_py_tasks())
