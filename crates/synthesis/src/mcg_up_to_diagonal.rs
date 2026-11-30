@@ -20,6 +20,14 @@ use nalgebra::{Matrix2, MatrixView2};
 use num_complex::Complex64;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
 
+/// Number of qubits (`num_ctrls + 1`) of the decomposition, or `None`
+/// if the `2^(num_ctrls + 1)` diagonal entries cannot be indexed with a `usize`.
+fn num_qubits_checked(num_ctrls: u32) -> Option<u32> {
+    let num_qubits = num_ctrls.checked_add(1)?;
+    1usize.checked_shl(num_qubits)?;
+    Some(num_qubits)
+}
+
 /// Synthesizes a multi-controlled single-qubit gate up to a diagonal gate.
 ///
 /// Decomposes the multi-controlled unitary `U`, which applies `gate` to the target
@@ -39,18 +47,18 @@ use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData}
 ///
 /// A tuple `(circuit, diag)` where `circuit` is the `CircuitData` implementing the gate
 /// up to diagonal, and `diag` holds the `2^(num_ctrls + 1)` complex diagonal entries.
+///
+/// # Panics
+///
+/// Callers must ensure `num_qubits_checked(num_ctrls)` is `Some`; otherwise `num_ctrls + 1`
+/// or `1 << num_ctrls` overflows. This is only checked by a `debug_assert!`.
 pub(crate) fn mcg_up_to_diagonal_inner(
     gate: Matrix2<Complex64>,
     num_ctrls: u32,
 ) -> Result<(CircuitData, Vec<Complex64>), CircuitDataError> {
-    let too_large = || {
-        CircuitDataError::ErrorFromPython(PyValueError::new_err(format!(
-            "num_ctrls={num_ctrls} is too large"
-        )))
-    };
-    // The diagonal has 2^(num_ctrls + 1) entries; reject sizes that overflow `usize`.
-    let num_qubits = num_ctrls.checked_add(1).ok_or_else(too_large)?;
-    1usize.checked_shl(num_qubits).ok_or_else(too_large)?;
+    // The Python wrapper rejects `num_ctrls` for which `num_qubits_checked` is `None`.
+    debug_assert!(num_qubits_checked(num_ctrls).is_some());
+    let num_qubits = num_ctrls + 1;
 
     let mut gates = vec![Matrix2::identity(); 1usize << num_ctrls];
     let last = gates.len() - 1;
@@ -76,6 +84,12 @@ pub fn mcg_up_to_diagonal_synth(
     gate: PyReadonlyArray2<Complex64>,
     num_ctrls: u32,
 ) -> PyResult<(PyCircuitData, Vec<Complex64>)> {
+    if num_qubits_checked(num_ctrls).is_none() {
+        return Err(PyValueError::new_err(format!(
+            "num_ctrls={num_ctrls} is too large"
+        )));
+    }
+
     let gate_rs: Matrix2<Complex64> = gate
         .try_as_matrix()
         .map(|m: MatrixView2<Complex64>| m.into_owned())
@@ -93,7 +107,7 @@ pub mod mcg_up_to_diagonal {
 
 #[cfg(test)]
 mod tests {
-    use super::mcg_up_to_diagonal_inner;
+    use super::{mcg_up_to_diagonal_inner, num_qubits_checked};
     // Miri reports undefined behavior inside `matrixmultiply`, which `sim_unitary_circuit` reaches
     // through `ndarray`, so the tests that simulate circuits do not run under Miri.
     #[cfg(not(miri))]
@@ -218,8 +232,10 @@ mod tests {
         check_matches_mcg(su2(0.7, 0.2, -0.5), 2);
     }
     #[test]
-    fn test_mcg_up_to_diagonal_inner_too_many_controls() {
-        assert!(mcg_up_to_diagonal_inner(ry(0.5), 64).is_err());
-        assert!(mcg_up_to_diagonal_inner(ry(0.5), u32::MAX).is_err());
+    fn test_num_qubits_checked() {
+        assert_eq!(num_qubits_checked(3), Some(4));
+        assert_eq!(num_qubits_checked(62), Some(63));
+        assert_eq!(num_qubits_checked(63), None); // 1 << 64 overflows
+        assert_eq!(num_qubits_checked(u32::MAX), None);
     }
 }
