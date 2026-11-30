@@ -3220,6 +3220,74 @@ class TestQASM3ExporterRust(QiskitTestCase):
         )
         self.assertEqual(dumps_experimental(qc), expected_qasm)
 
+    def test_custom_gate_invalid_name_is_escaped(self):
+        """Test that a gate name that is not a valid identifier is escaped consistently in both
+        the definition and the call, and cannot inject extra statements."""
+        inner = QuantumCircuit(1, name="bad; reset q[0]; x")
+        inner.h(0)
+        qc = QuantumCircuit(1)
+        qc.append(inner.to_gate(), [0])
+        qc.append(inner.to_gate(), [0])
+
+        expected_qasm = "\n".join(
+            [
+                "OPENQASM 3.0;",
+                'include "stdgates.inc";',
+                "gate _bad__reset_q_0___x _gate_q_0 {",
+                "  h _gate_q_0;",
+                "}",
+                "qubit[1] q;",
+                "_bad__reset_q_0___x q[0];",
+                "_bad__reset_q_0___x q[0];",
+                "",
+            ]
+        )
+        self.assertEqual(dumps_experimental(qc), expected_qasm)
+
+    def test_custom_gate_keyword_name_is_renamed(self):
+        """Test that a gate whose name is an OpenQASM 3 keyword is renamed."""
+        inner = QuantumCircuit(1, name="input")
+        inner.h(0)
+        qc = QuantumCircuit(1)
+        qc.append(inner.to_gate(), [0])
+
+        out = dumps_experimental(qc)
+        match = re.search(r"^gate (\S+) _gate_q_0 \{$", out, flags=re.M)
+        self.assertIsNotNone(match)
+        name = match.group(1)
+        self.assertNotEqual(name, "input")
+        self.assertIn(f"\n{name} q[0];\n", out)
+
+    def test_custom_gates_with_colliding_escaped_names(self):
+        """Test that two distinct gates whose names escape to the same identifier stay distinct."""
+        first = QuantumCircuit(1, name="my gate")
+        first.h(0)
+        second = QuantumCircuit(1, name="my-gate")
+        second.x(0)
+        qc = QuantumCircuit(1)
+        qc.append(first.to_gate(), [0])
+        qc.append(second.to_gate(), [0])
+
+        out = dumps_experimental(qc)
+        names = re.findall(r"^gate (\S+) _gate_q_0 \{$", out, flags=re.M)
+        self.assertEqual(len(names), 2)
+        self.assertNotEqual(names[0], names[1])
+        calls = re.findall(r"^(\S+) q\[0\];$", out, flags=re.M)
+        self.assertEqual(calls, names)
+
+    def test_invalid_parameter_name_is_rejected(self):
+        """Test that an input parameter whose name is not a valid identifier raises, rather than
+        being written into the program verbatim."""
+        qc = QuantumCircuit(1)
+        qc.rx(Parameter("a; reset q[0]"), 0)
+        with self.assertRaisesRegex(QASM3ImporterError, "not a valid identifier"):
+            dumps_experimental(qc)
+
+    def test_invalid_basis_gate_name_is_rejected(self):
+        """Test that a basis gate whose name is not a valid identifier raises."""
+        with self.assertRaisesRegex(QASM3ImporterError, "not a valid identifier"):
+            dumps_experimental(QuantumCircuit(1), basis_gates=["U", "x; reset q[0]"])
+
     def test_pi_disable_constants_false(self):
         """Test pi constant (disable_constants=False)"""
         circuit = QuantumCircuit(2)
