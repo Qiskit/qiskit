@@ -19,27 +19,18 @@ from ddt import ddt, data, unpack
 
 from qiskit import transpile
 from qiskit.circuit import QuantumCircuit
+from qiskit.circuit.library import XGate, HGate, TGate, IGate
 from qiskit.circuit.library.generalized_gates.mcg_up_to_diagonal import MCGupDiag
-from qiskit.quantum_info import Operator
+from qiskit.quantum_info import Operator, random_unitary
 from test import QiskitTestCase
 
 
-def _random_su2(seed=None):
-    """Return a random 2x2 unitary matrix."""
-    rng = np.random.default_rng(seed)
-    # Random SU(2): use scipy-style parametrisation via QR decomposition
-    z = (rng.standard_normal((2, 2)) + 1j * rng.standard_normal((2, 2))) / np.sqrt(2)
-    q, _ = np.linalg.qr(z)
-    # Make determinant 1
-    q = q * (np.linalg.det(q) ** -0.5)
-    return q
-
 
 # Standard 2x2 unitaries used as test inputs
-_X = np.array([[0, 1], [1, 0]], dtype=complex)
-_H = np.array([[1, 1], [1, -1]], dtype=complex) / np.sqrt(2)
-_T = np.diag([1, np.exp(1j * np.pi / 4)])
-_I = np.eye(2, dtype=complex)
+_X = XGate().to_matrix()
+_H = HGate().to_matrix()
+_T = TGate().to_matrix()
+_I = IGate().to_matrix()
 
 
 @ddt
@@ -60,12 +51,19 @@ class TestMCGupDiag(QiskitTestCase):
         gate = MCGupDiag(_X, num_controls=1, num_ancillas_zero=0, num_ancillas_dirty=0)
         self.assertEqual(gate.num_qubits, 2)
 
-    def test_num_qubits_formula(self):
+    @data((0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 0, 2), (2, 1, 1))
+    @unpack
+    def test_num_qubits_formula(self, nc, naz, nad):
         """num_qubits == 1 + num_controls + num_ancillas_zero + num_ancillas_dirty."""
-        for nc, naz, nad in [(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 0, 2), (2, 1, 1)]:
-            with self.subTest(nc=nc, naz=naz, nad=nad):
-                gate = MCGupDiag(_H, num_controls=nc, num_ancillas_zero=naz, num_ancillas_dirty=nad)
-                self.assertEqual(gate.num_qubits, 1 + nc + naz + nad)
+        gate = MCGupDiag(_H, num_controls=nc, num_ancillas_zero=naz, num_ancillas_dirty=nad)
+        self.assertEqual(gate.num_qubits, 1 + nc + naz + nad)
+
+    # def test_num_qubits_formula(self):
+    #     """num_qubits == 1 + num_controls + num_ancillas_zero + num_ancillas_dirty."""
+    #     for nc, naz, nad in [(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 0, 2), (2, 1, 1)]:
+    #         with self.subTest(nc=nc, naz=naz, nad=nad):
+    #             gate = MCGupDiag(_H, num_controls=nc, num_ancillas_zero=naz, num_ancillas_dirty=nad)
+    #             self.assertEqual(gate.num_qubits, 1 + nc + naz + nad)
 
     def test_non_unitary_raises(self):
         """Non-unitary matrix raises QiskitError."""
@@ -111,7 +109,7 @@ class TestMCGupDiag(QiskitTestCase):
         (_T, 1, "T, 1 control"),
         (_X, 2, "X, 2 controls"),
         (_H, 2, "H, 2 controls"),
-        (_random_su2(seed=42), 1, "random SU(2), 1 control"),
+        (random_unitary(2, seed=42).to_matrix(), 1, "random U(2), 1 control"),
     )
     @unpack
     def test_synthesis_up_to_diagonal(self, mat, num_ctrls, label):
@@ -133,11 +131,7 @@ class TestMCGupDiag(QiskitTestCase):
         self, mat, num_ctrls, num_ancillas_zero, num_ancillas_dirty, label
     ):
         """Synthesised circuit times diagonal equals the MCG unitary tensored with
-        identity on the ancilla qubits.
-
-        Regression test: MCGupDiag._define() used to append the Rust-synthesised
-        sub-circuit onto the full ancilla-padded register with the wrong qubit
-        slice, raising CircuitError whenever any ancillas were present.
+        identity on the ancilla qubits.        
         """
         gate = MCGupDiag(
             mat,
