@@ -108,6 +108,7 @@ pub mod mcg_up_to_diagonal {
 #[cfg(test)]
 mod tests {
     use super::{mcg_up_to_diagonal_inner, num_qubits_checked};
+    use crate::two_qubit_decompose::common::ry_matrix;
     // Miri reports undefined behavior inside `matrixmultiply`, which `sim_unitary_circuit` reaches
     // through `ndarray`, so the tests that simulate circuits do not run under Miri.
     #[cfg(not(miri))]
@@ -118,14 +119,6 @@ mod tests {
     #[cfg(not(miri))]
     use ndarray::Array2;
     use num_complex::Complex64;
-
-    // Helper: build a 2x2 unitary from a real angle (Ry-like rotation).
-    // Matches the ry() helper in uc_gate.rs's tests.
-    fn ry(theta: f64) -> Matrix2<Complex64> {
-        let c = Complex64::new((theta / 2.0).cos(), 0.0);
-        let s = Complex64::new((theta / 2.0).sin(), 0.0);
-        Matrix2::new(c, -s, s, c)
-    }
 
     // A generic (non-real) SU(2) gate, so tests aren't only exercising the
     // real-orthogonal `ry` gates above.
@@ -150,7 +143,7 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_no_controls() {
-        let gate = ry(0.5);
+        let gate = ry_matrix(0.5);
         let (circuit, diag) = mcg_up_to_diagonal_inner(gate, 0).unwrap();
         assert_eq!(circuit.num_qubits(), 1);
         // With no controls there is nothing to defer to a trailing diagonal.
@@ -169,7 +162,7 @@ mod tests {
         // For `num_ctrls` controls, the circuit acts on `num_ctrls + 1` qubits
         // and the diagonal has one entry per basis state.
         for num_ctrls in 0..4_u32 {
-            let gate = ry(0.3 + num_ctrls as f64);
+            let gate = ry_matrix(0.3 + num_ctrls as f64);
             let (circuit, diag) = mcg_up_to_diagonal_inner(gate, num_ctrls).unwrap();
             assert_eq!(circuit.num_qubits(), (num_ctrls + 1) as usize);
             assert_eq!(diag.len(), 1usize << (num_ctrls + 1));
@@ -211,19 +204,19 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_one_control() {
-        check_matches_mcg(ry(0.9), 1);
+        check_matches_mcg(ry_matrix(0.9), 1);
     }
 
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_two_controls() {
-        check_matches_mcg(ry(1.3), 2);
+        check_matches_mcg(ry_matrix(1.3), 2);
     }
 
     #[cfg(not(miri))]
     #[test]
     fn test_mcg_up_to_diagonal_inner_three_controls() {
-        check_matches_mcg(ry(-0.4), 3);
+        check_matches_mcg(ry_matrix(-0.4), 3);
     }
 
     #[cfg(not(miri))]
