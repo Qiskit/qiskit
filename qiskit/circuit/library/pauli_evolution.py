@@ -365,10 +365,7 @@ def _to_sparse_observable(operator: SparseObservable | SparsePauliOp) -> SparseO
 
 def _operator_label(operator):
     if isinstance(operator, SparseObservable):
-        if len(operator) == 1:
-            return _sparse_term_label(operator[0])
-
-        return "(" + " + ".join(_sparse_term_label(term) for term in operator) + ")"
+        operator = SparsePauliOp.from_sparse_observable(operator)
 
     # else: is a SparsePauliOp
     if len(operator.paulis) == 1:
