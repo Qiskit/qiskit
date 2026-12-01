@@ -10,9 +10,10 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::f64::consts::FRAC_PI_2;
+//! Synthesizer for the rz-rx-rz decomposition of single-qubit gates.
 
 use enumflags2::BitFlags;
+use std::f64::consts::FRAC_PI_2;
 
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
