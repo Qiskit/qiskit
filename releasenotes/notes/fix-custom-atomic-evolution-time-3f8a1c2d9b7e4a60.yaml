@@ -1,0 +1,12 @@
+---
+fixes:
+  - |
+    Fixed the custom ``atomic_evolution`` callable of :class:`.LieTrotter`,
+    :class:`.SuzukiTrotter` and :class:`.QDrift` being called with an operator whose
+    coefficient was twice as large as it should be, so that a function implementing
+    :math:`\exp(-i t H)` as documented evolved for twice the requested time.
+    The operator passed to ``atomic_evolution`` now has the coefficient
+    ``evolution_time * operator_coefficient`` (and ``time=1``), matching the default synthesis.
+    If your ``atomic_evolution`` halved the coefficient to work around this bug,
+    remove that workaround.
+    Fixed `#17631 <https://github.com/Qiskit/qiskit/issues/17631>`__.
