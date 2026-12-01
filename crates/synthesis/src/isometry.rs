@@ -10,11 +10,6 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Implements the column-by-column isometry decomposition of Iten et al.,
-//! "Quantum Circuits for Isometries" (arXiv:1501.06911), Section IV.C,
-//! Theorem 2 and Fig. 1-2, which gives the sequence of gates {G_k} that "disentangle"
-//! (uncompute) the isometry to the first 2^m columns of the identity.
-
 use std::iter;
 use std::ops::BitAnd;
 
@@ -166,6 +161,9 @@ fn append_ucg_up_to_diagonal(
 /// `control_qubits`, to `circuit`. The appended circuit `U'` implements the requested gate `U` up
 /// to a diagonal `D`, i.e. `U = D * U'`. Returns the `2^(k + 1)` diagonal entries of `D`
 /// (`k = control_qubits.len()`), for the caller to fold into the remaining isometry.
+///
+/// The diagonal acts only on the target and control qubits, never on the ancillas.
+// TODO: The diagonal could also act on the dirty ancillas; this possible optimization is not used.
 fn append_mcg_up_to_diagonal(
     circuit: &mut CircuitData,
     gate: &Array2<Complex64>,
@@ -384,6 +382,8 @@ fn disentangle(
         let control_labels: Vec<usize> = (0..n)
             .filter(|&i| binary_rep_bit(k, n, i) == 1 && i != n - s - 1)
             .collect();
+        // The controls are given by increasing qubit index, while the labels count from the most
+        // significant qubit, so the labels are reversed.
         let control_qubits: Vec<Qubit> = control_labels
             .iter()
             .rev()
@@ -436,17 +436,34 @@ fn decompose_column(
     Ok((v, diag))
 }
 
+/// Total number of qubits (the `n` qubits of the isometry plus the ancillas), or `None` if it does
+/// not fit in a `u32`.
+fn num_qubits_checked(
+    n: usize,
+    num_ancillas_zero: usize,
+    num_ancillas_dirty: usize,
+) -> Option<u32> {
+    let total = n
+        .checked_add(num_ancillas_zero)?
+        .checked_add(num_ancillas_dirty)?;
+    u32::try_from(total).ok()
+}
+
 /// Builds the circuit that maps `iso`'s columns onto the first `2^m` basis states, column by
 /// column, then widens it with `num_ancillas_zero + num_ancillas_dirty` unused ancilla qubits.
+///
+/// This is the column-by-column isometry decomposition of Iten et al., "Quantum Circuits for
+/// Isometries" (arXiv:1501.06911), Section IV.C, Theorem 2 and Fig. 1-2: it gives the sequence of gates
+/// that disentangle (uncompute) the isometry to the first `2^m` columns of the identity.
 ///
 /// `epsilon` is the tolerance below which amplitudes are treated as zero. The ancillas are not
 /// used by the decomposition: they only add idle qubits to the returned circuit.
 ///
-/// # Errors
+/// # Panics
 ///
-/// Returns a `ValueError` (through `CircuitDataError::ErrorFromPython`) if the number of rows or
-/// columns of `iso` is not a power of 2, if it has more columns than rows, or if the total number
-/// of qubits does not fit in a `u32`.
+/// Callers must ensure that `iso` has a power-of-2 number of rows and columns, at most as many
+/// columns as rows, and that `num_qubits_checked` is `Some`; otherwise the shift and cast below are
+/// wrong. This is only checked by `debug_assert!`s.
 pub(crate) fn synth_isometry_inner(
     iso: ArrayView2<Complex64>,
     num_ancillas_zero: usize,
@@ -454,30 +471,12 @@ pub(crate) fn synth_isometry_inner(
     epsilon: f64,
 ) -> Result<CircuitData, CircuitDataError> {
     let (rows, cols) = (iso.nrows(), iso.ncols());
-    let invalid = |msg: String| CircuitDataError::ErrorFromPython(PyValueError::new_err(msg));
-    if !rows.is_power_of_two() {
-        return Err(invalid(format!(
-            "the number of rows ({rows}) is not a power of 2"
-        )));
-    }
-    if !cols.is_power_of_two() {
-        return Err(invalid(format!(
-            "the number of columns ({cols}) is not a power of 2"
-        )));
-    }
-    if cols > rows {
-        return Err(invalid(format!(
-            "the isometry has more columns ({cols}) than rows ({rows})"
-        )));
-    }
-
-    let n = iso.shape()[0].ilog2() as usize;
-    let m = iso.shape()[1].ilog2() as usize;
-    let num_qubits = n
-        .checked_add(num_ancillas_zero)
-        .and_then(|total| total.checked_add(num_ancillas_dirty))
-        .and_then(|total| u32::try_from(total).ok())
-        .ok_or_else(|| invalid("the number of qubits is too large".to_string()))?;
+    // The Python wrapper `synth_isometry` rejects invalid shapes and qubit counts.
+    debug_assert!(rows.is_power_of_two() && cols.is_power_of_two() && cols <= rows);
+    let n = rows.ilog2() as usize;
+    let m = cols.ilog2() as usize;
+    debug_assert!(num_qubits_checked(n, num_ancillas_zero, num_ancillas_dirty).is_some());
+    let num_qubits = (n + num_ancillas_zero + num_ancillas_dirty) as u32;
 
     // The instruction count is not pre-allocated: it depends on which multi-controlled and
     // uniformly controlled steps each column needs, so there is no simple exact bound.
@@ -519,12 +518,27 @@ pub fn synth_isometry(
     num_ancillas_dirty: usize,
     epsilon: f64,
 ) -> PyResult<PyCircuitData> {
-    let circuit = synth_isometry_inner(
-        iso.as_array(),
-        num_ancillas_zero,
-        num_ancillas_dirty,
-        epsilon,
-    )?;
+    let iso = iso.as_array();
+    let (rows, cols) = (iso.nrows(), iso.ncols());
+    if !rows.is_power_of_two() {
+        return Err(PyValueError::new_err(format!(
+            "the number of rows ({rows}) is not a power of 2"
+        )));
+    }
+    if !cols.is_power_of_two() {
+        return Err(PyValueError::new_err(format!(
+            "the number of columns ({cols}) is not a power of 2"
+        )));
+    }
+    if cols > rows {
+        return Err(PyValueError::new_err(format!(
+            "the isometry has more columns ({cols}) than rows ({rows})"
+        )));
+    }
+    if num_qubits_checked(rows.ilog2() as usize, num_ancillas_zero, num_ancillas_dirty).is_none() {
+        return Err(PyValueError::new_err("the number of qubits is too large"));
+    }
+    let circuit = synth_isometry_inner(iso, num_ancillas_zero, num_ancillas_dirty, epsilon)?;
     Ok(circuit.into())
 }
 
@@ -536,17 +550,30 @@ pub mod isometry {
 
 #[cfg(test)]
 mod test {
+    // Under Miri, complex `ndarray::dot` reaches undefined behavior inside `matrixmultiply`
+    // (observed on aarch64 macOS), so the tests that call it, directly or through
+    // `sim_unitary_circuit` or `synth_isometry_inner`, are skipped with `#[cfg(not(miri))]`.
     use super::*;
+
+    /// Tolerance for the exact-arithmetic checks below. Looser under Miri, which deliberately
+    /// perturbs floating-point results.
+    const TOL: f64 = if cfg!(miri) { 1e-10 } else { 1e-12 };
+    #[cfg(not(miri))]
     use crate::matrix::sim::sim_unitary_circuit;
+    #[cfg(not(miri))]
     use qiskit_circuit::operations::Operation;
+    #[cfg(not(miri))]
     use rand::prelude::*;
+    #[cfg(not(miri))]
     use rand_distr::StandardNormal;
+    #[cfg(not(miri))]
     use rand_pcg::Pcg64Mcg;
 
     fn c(re: f64, im: f64) -> Complex64 {
         Complex64::new(re, im)
     }
 
+    #[cfg(not(miri))]
     #[inline(always)]
     fn random_complex(rng: &mut Pcg64Mcg) -> Complex64 {
         Complex64::new(rng.sample(StandardNormal), rng.sample(StandardNormal))
@@ -554,6 +581,7 @@ mod test {
 
     /// A `rows x cols` matrix with orthonormal columns, built via Gram-Schmidt on random
     /// complex vectors.
+    #[cfg(not(miri))]
     fn random_isometry(rows: usize, cols: usize, rng: &mut Pcg64Mcg) -> Array2<Complex64> {
         let mut m: Array2<Complex64> = Array2::zeros((rows, cols));
         for col in 0..cols {
@@ -579,6 +607,7 @@ mod test {
 
     /// The `rows x cols` top-left block of the `rows x rows` identity, the expected target of
     /// `synth_isometry_inner`.
+    #[cfg(not(miri))]
     fn basis_columns(rows: usize, cols: usize) -> Array2<Complex64> {
         let mut out = Array2::zeros((rows, cols));
         for i in 0..cols {
@@ -608,27 +637,36 @@ mod test {
     fn test_reverse_qubit_state_degenerate_returns_identity() {
         // r < epsilon: the state is already (numerically) zero, nothing to rotate.
         let gate = reverse_qubit_state(&[c(0.0, 0.0), c(0.0, 0.0)], 0, 1e-10);
-        assert!(abs_diff_eq!(gate, Array2::eye(2), epsilon = 1e-12));
+        assert!(abs_diff_eq!(gate, Array2::eye(2), epsilon = TOL));
+    }
+
+    /// `gate * state` for a 2x2 `gate`, written out by hand: `ndarray`'s complex `dot` is not
+    /// run under Miri (see the comment at the top of this module).
+    fn rotate(gate: &Array2<Complex64>, state: &[Complex64; 2]) -> [Complex64; 2] {
+        [
+            gate[[0, 0]] * state[0] + gate[[0, 1]] * state[1],
+            gate[[1, 0]] * state[0] + gate[[1, 1]] * state[1],
+        ]
     }
 
     #[test]
     fn test_reverse_qubit_state_basis_zero_eliminates_second_component() {
         let state = [c(0.6, 0.0), c(0.8, 0.0)];
         let gate = reverse_qubit_state(&state, 0, 1e-10);
-        let rotated = gate.dot(&array![[state[0]], [state[1]]]);
+        let rotated = rotate(&gate, &state);
         // basis_state == 0: the state is rotated onto |0>, so its second component vanishes.
-        assert!(abs_diff_eq!(rotated[[1, 0]], c(0.0, 0.0), epsilon = 1e-10));
-        assert!(rotated[[0, 0]].abs() > 0.99);
+        assert!(abs_diff_eq!(rotated[1], c(0.0, 0.0), epsilon = 1e-10));
+        assert!(rotated[0].abs() > 0.99);
     }
 
     #[test]
     fn test_reverse_qubit_state_basis_one_eliminates_first_component() {
         let state = [c(0.6, 0.0), c(0.8, 0.0)];
         let gate = reverse_qubit_state(&state, 1, 1e-10);
-        let rotated = gate.dot(&array![[state[0]], [state[1]]]);
+        let rotated = rotate(&gate, &state);
         // basis_state == 1: the state is rotated onto |1>, so its first component vanishes.
-        assert!(abs_diff_eq!(rotated[[0, 0]], c(0.0, 0.0), epsilon = 1e-10));
-        assert!(rotated[[1, 0]].abs() > 0.99);
+        assert!(abs_diff_eq!(rotated[0], c(0.0, 0.0), epsilon = 1e-10));
+        assert!(rotated[1].abs() > 0.99);
     }
 
     // ------------------------------------------------------------------
@@ -641,7 +679,7 @@ mod test {
         let m: Array2<Complex64> = array![[c(1.0, 0.0)], [c(0.0, 0.0)]]; // |0>
         let out = apply_ucg(m, 0, &[hadamard()]);
         let h = c(1.0 / 2.0_f64.sqrt(), 0.0);
-        assert!(abs_diff_eq!(out, array![[h], [h]], epsilon = 1e-12));
+        assert!(abs_diff_eq!(out, array![[h], [h]], epsilon = TOL));
     }
 
     #[test]
@@ -653,9 +691,10 @@ mod test {
         let out = apply_ucg(m, 1, &[id2(), x_gate()]);
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
         expected[[3, 0]] = c(1.0, 0.0);
-        assert!(abs_diff_eq!(out, expected, epsilon = 1e-12));
+        assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_apply_multi_controlled_gate_no_free_qubits() {
         // num_qubits = 2, control_labels = [0], target_label = 1: no free qubits remain
@@ -665,9 +704,10 @@ mod test {
         let out = apply_multi_controlled_gate(m, &[0], 1, x_gate().view());
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
         expected[[3, 0]] = c(1.0, 0.0); // row "11"
-        assert!(abs_diff_eq!(out, expected, epsilon = 1e-12));
+        assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_apply_multi_controlled_gate_with_free_qubits() {
         // num_qubits = 2, control_labels = [] (free_qubits = 1): the gate is applied to the
@@ -677,7 +717,7 @@ mod test {
         let out = apply_multi_controlled_gate(m, &[], 0, x_gate().view());
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
         expected[[3, 0]] = c(1.0, 0.0); // row "11"
-        assert!(abs_diff_eq!(out, expected, epsilon = 1e-12));
+        assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
     // ------------------------------------------------------------------
@@ -692,11 +732,11 @@ mod test {
         let d1 = c(3.0, 0.0);
         let m: Array2<Complex64> = Array2::eye(4);
         let out = apply_diagonal_gate(m, &[0], &[d0, d1]);
-        assert!(abs_diff_eq!(out[[0, 0]], d0, epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[[1, 1]], d0, epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[[2, 2]], d1, epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[[3, 3]], d1, epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[[0, 1]], c(0.0, 0.0), epsilon = 1e-12));
+        assert!(abs_diff_eq!(out[[0, 0]], d0, epsilon = TOL));
+        assert!(abs_diff_eq!(out[[1, 1]], d0, epsilon = TOL));
+        assert!(abs_diff_eq!(out[[2, 2]], d1, epsilon = TOL));
+        assert!(abs_diff_eq!(out[[3, 3]], d1, epsilon = TOL));
+        assert!(abs_diff_eq!(out[[0, 1]], c(0.0, 0.0), epsilon = TOL));
     }
 
     #[test]
@@ -706,9 +746,9 @@ mod test {
         // Only 3 of the 4 basis states are filled in, matching a partial diag mid-loop.
         let m_diagonal = vec![c(1.0, 0.0), c(0.0, 1.0), c(1.0, 1.0)];
         let out = apply_diagonal_gate_to_diag(m_diagonal, &[0], &[d0, d1], 2);
-        assert!(abs_diff_eq!(out[0], c(2.0, 0.0), epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[1], c(0.0, 2.0), epsilon = 1e-12));
-        assert!(abs_diff_eq!(out[2], c(3.0, 3.0), epsilon = 1e-12));
+        assert!(abs_diff_eq!(out[0], c(2.0, 0.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[1], c(0.0, 2.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[2], c(3.0, 3.0), epsilon = TOL));
     }
 
     #[test]
@@ -751,6 +791,7 @@ mod test {
         assert!(!ucg_is_identity_up_to_global_phase(&[x_gate()], 1e-8));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_merge_ucgate_and_diag() {
         let d0 = c(2.0, 0.0);
@@ -759,7 +800,7 @@ mod test {
         assert!(abs_diff_eq!(
             merged[0],
             array![[d0, c(0.0, 0.0)], [c(0.0, 0.0), d1]],
-            epsilon = 1e-12
+            epsilon = TOL
         ));
     }
 
@@ -767,6 +808,7 @@ mod test {
     // append_ucg_up_to_diagonal / append_mcg_up_to_diagonal
     // ------------------------------------------------------------------
 
+    #[cfg(not(miri))]
     #[test]
     fn test_append_ucg_up_to_diagonal_matches_direct_decomposition() {
         // Folding the returned diagonal back on top must reproduce what `dec_ucg_inner`
@@ -794,6 +836,7 @@ mod test {
         assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = 1e-10));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_append_mcg_up_to_diagonal_matches_direct_decomposition() {
         // Ground truth: a 2-controlled Hadamard is a UCGate with identity everywhere except
@@ -830,27 +873,13 @@ mod test {
     // ------------------------------------------------------------------
 
     #[test]
-    fn test_synth_isometry_inner_rejects_invalid_shapes() {
-        // (rows, cols): non-power-of-2 rows, non-power-of-2 columns, more columns than rows.
-        for (rows, cols) in [(3, 2), (4, 3), (2, 4)] {
-            let iso: Array2<Complex64> = Array2::zeros((rows, cols));
-            assert!(
-                synth_isometry_inner(iso.view(), 0, 0, 1e-10).is_err(),
-                "{rows}x{cols} should be rejected"
-            );
-        }
-    }
-
-    #[test]
-    fn test_synth_isometry_inner_rejects_too_many_qubits() {
-        let iso: Array2<Complex64> = Array2::eye(2);
-        // The qubit count does not fit in a `u32`, and the sum overflows a `usize`.
-        for (zero, dirty) in [(1_usize << 32, 0), (0, 1 << 32), (usize::MAX, 1)] {
-            assert!(
-                synth_isometry_inner(iso.view(), zero, dirty, 1e-10).is_err(),
-                "ancillas=({zero},{dirty}) should be rejected"
-            );
-        }
+    fn test_num_qubits_checked() {
+        assert_eq!(num_qubits_checked(2, 0, 0), Some(2));
+        assert_eq!(num_qubits_checked(2, 1, 1), Some(4));
+        // The count does not fit in a `u32`, or the sum overflows a `usize`.
+        assert_eq!(num_qubits_checked(2, u32::MAX as usize, 0), None);
+        assert_eq!(num_qubits_checked(2, 0, u32::MAX as usize), None);
+        assert_eq!(num_qubits_checked(1, usize::MAX, 1), None);
     }
 
     #[test]
@@ -868,6 +897,7 @@ mod test {
         }
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_synth_isometry_inner_state_prep_uniform_superposition() {
         // m = 0 (state preparation): a 2-qubit uniform superposition, unlike the identity
@@ -885,6 +915,7 @@ mod test {
         ));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_synth_isometry_inner_full_unitary() {
         // m = n = 2 (a full unitary): H tensored onto the more-significant qubit (label 0).
@@ -898,6 +929,7 @@ mod test {
         assert!(abs_diff_eq!(reconstructed, Array2::eye(4), epsilon = 1e-8));
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_synth_isometry_inner_random_isometries() {
         // Property test: for an arbitrary isometry, the circuit must satisfy
@@ -927,6 +959,7 @@ mod test {
         }
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn test_synth_isometry_inner_ancillas_are_idle() {
         // Ancillas currently only widen `num_qubits`; they must not change the gates
