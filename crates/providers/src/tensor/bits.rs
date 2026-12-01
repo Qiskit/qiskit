@@ -14,7 +14,7 @@
 
 use std::iter::repeat_n;
 
-use ndarray::{ArcArrayD, ArrayD, Axis, IxDyn};
+use ndarray::{ArcArrayD, ArrayD, IxDyn};
 
 use super::TensorError;
 use super::broadcast::broadcast_shape;
@@ -100,9 +100,17 @@ impl BitTensor {
     /// Return this tensor's bits in row-major order, one `bool` per element.
     pub fn to_bool_vec(&self) -> Vec<bool> {
         let num_bits = self.num_bits();
-        self.rows()
-            .flat_map(|row| (0..num_bits).map(|bit| row[bit / 8] >> (bit % 8) & 1 == 1))
-            .collect()
+        let mut values = vec![false; num_rows(&self.shape) * num_bits];
+        if num_bits > 0 {
+            for (row, row_values) in self.rows().zip(values.chunks_exact_mut(num_bits)) {
+                for (byte, byte_values) in row.iter().zip(row_values.chunks_mut(8)) {
+                    for (bit, value) in byte_values.iter_mut().enumerate() {
+                        *value = byte >> bit & 1 == 1;
+                    }
+                }
+            }
+        }
+        values
     }
 
     /// Return the packed bits, in the format this type documents.
@@ -202,14 +210,22 @@ impl BitTensor {
             let parities = self.popcount().map(|count| count % 2 == 1);
             return pack(parities, shape);
         }
-        // A leading axis indexes whole rows, so the reduction is a byte-wise XOR.
-        Self {
-            data: self
-                .data
-                .fold_axis(Axis(axis), 0u8, |&total, &byte| total ^ byte)
-                .into_shared(),
-            shape,
+        // For any other axis, we do a cumulative byte-wise XOR
+        let len = self.shape[axis];
+        let outer: usize = self.shape[..axis].iter().product();
+        let inner = self.shape[axis + 1..self.shape.len() - 1]
+            .iter()
+            .product::<usize>()
+            * self.bytes_per_row();
+        let mut reduced = vec![0u8; outer * inner];
+        if inner > 0 && len > 0 {
+            let mut scratch = Vec::with_capacity(len.div_ceil(2) * inner);
+            let blocks = self.as_bytes().chunks_exact(len * inner);
+            for (total, block) in reduced.chunks_exact_mut(inner).zip(blocks) {
+                total.copy_from_slice(xor_runs(block, inner, &mut scratch));
+            }
         }
+        Self::new(reduced, shape)
     }
 
     /// Return the number of set bits in each row, in row-major order of the leading axes.
@@ -293,16 +309,56 @@ impl BitTensor {
     }
 }
 
+/// Return the XOR of the runs of `inner` bytes that `block` is made of, using `scratch` as working
+/// space.
+///
+/// The top half of the runs is XOR-ed onto the bottom half until one run remains. Every pass is
+/// then one long contiguous XOR, which vectorizes however short a run is.
+fn xor_runs<'a>(block: &'a [u8], inner: usize, scratch: &'a mut Vec<u8>) -> &'a [u8] {
+    let runs = block.len() / inner;
+    if runs == 1 {
+        return block;
+    }
+    // The first pass reads `block` into `scratch`, and the later ones work in place.
+    let half = runs / 2;
+    let (low, high) = block.split_at(half * inner);
+    scratch.clear();
+    scratch.extend(low.iter().zip(high).map(|(a, b)| a ^ b));
+    // The odd run out, if there is one.
+    scratch.extend_from_slice(&high[half * inner..]);
+    let mut runs = half + runs % 2;
+    while runs > 1 {
+        let half = runs / 2;
+        let (low, high) = scratch.split_at_mut(half * inner);
+        for (total, byte) in low.iter_mut().zip(&high[..half * inner]) {
+            *total ^= byte;
+        }
+        if runs % 2 == 1 {
+            // The odd run out moves down to take part in the next pass.
+            scratch.copy_within(2 * half * inner..(2 * half + 1) * inner, half * inner);
+        }
+        runs = half + runs % 2;
+    }
+    &scratch[..inner]
+}
+
 /// Pack `bits`, taken in row-major order, into a tensor of logical shape `shape`.
 fn pack(bits: impl IntoIterator<Item = bool>, shape: Vec<usize>) -> BitTensor {
     let num_bits = num_bits(&shape);
     let bytes_per_row = bytes_per_row(&shape);
     let mut bytes = vec![0u8; num_rows(&shape) * bytes_per_row];
     let mut bits = bits.into_iter();
-    for row in 0..num_rows(&shape) {
-        for bit in 0..num_bits {
-            if bits.next().expect("one bit per element of the shape") {
-                bytes[row * bytes_per_row + bit / 8] |= 1 << (bit % 8);
+    // A zero-bit row has nothing to pack, and `chunks_exact_mut` needs a nonzero width.
+    if bytes_per_row > 0 {
+        for row in bytes.chunks_exact_mut(bytes_per_row) {
+            for (index, byte) in row.iter_mut().enumerate() {
+                // Each byte is built in a register and stored once. Setting the bits of a byte in
+                // memory one at a time makes each wait on the store before it, and a branch on
+                // each bit is mispredicted half the time on random bits.
+                let width = (num_bits - 8 * index).min(8);
+                *byte = (0..width).fold(0, |byte, bit| {
+                    byte | u8::from(bits.next().expect("one bit per element of the shape")) << bit
+                });
             }
         }
     }
@@ -689,6 +745,38 @@ mod test {
         let parity = bits(&[], &[3, 0]).parity(1);
         assert_eq!(parity.shape(), [3]);
         assert_eq!(parity.to_bool_vec(), [false; 3]);
+        let parity = bits(&[], &[2, 0, 3]).parity(1);
+        assert_eq!(parity.shape(), [2, 3]);
+        assert_eq!(parity.to_bool_vec(), [false; 6]);
+    }
+
+    #[test]
+    fn test_parity_of_a_leading_axis_of_any_length() {
+        // The reduction halves the axis pass by pass, so odd lengths and powers of two each take
+        // their own path through it.
+        for len in 1..=9 {
+            for (shape, axis) in [(vec![len, 11], 0), (vec![2, len, 3, 5], 1)] {
+                let size: usize = shape.iter().product();
+                let values: Vec<bool> = (0..size)
+                    .map(|index| index % 3 == 0 || index % 7 == 0)
+                    .collect();
+                let inner: usize = shape[axis + 1..].iter().product();
+                let mut expected = vec![false; size / len];
+                for (index, &value) in values.iter().enumerate() {
+                    let (outer, rest) = (index / (len * inner), index % inner);
+                    expected[outer * inner + rest] ^= value;
+                }
+                let parity = bits(&values, &shape).parity(axis);
+                assert_eq!(parity.to_bool_vec(), expected, "for shape {shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_parity_of_a_leading_axis_of_zero_bit_rows() {
+        let parity = bits(&[], &[2, 0]).parity(0);
+        assert_eq!(parity.shape(), [0]);
+        assert!(parity.as_bytes().is_empty());
     }
 
     #[test]
