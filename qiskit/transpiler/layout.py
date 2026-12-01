@@ -84,15 +84,16 @@ class Layout:
                     {0: qr[0],
                      1: qr[1],
                      2: qr[2]}
+        Raises:
+            LayoutError: If the input dictionary is not a bijective mapping, i.e. it maps
+                the same physical qubit to two different virtual qubits (or vice versa).
         """
-
         for key, value in input_dict.items():
             virtual, physical = Layout.order_based_on_type(key, value)
-            if physical in self._p2v:
+            if physical in self._p2v and self._p2v[physical] != virtual:
                 raise LayoutError(f"Duplicate physical qubit: {physical}")
-            if virtual is not None:
-                if self._v2p.setdefault(virtual, physical) != physical:
-                    raise LayoutError(f"Duplicate virtual qubit: {virtual}")
+            if virtual is not None and virtual in self._v2p and self._v2p[virtual] != physical:
+                raise LayoutError(f"Duplicate virtual qubit: {virtual}")
 
             self._p2v[physical] = virtual
             if virtual is not None:

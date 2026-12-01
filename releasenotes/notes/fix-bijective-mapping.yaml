@@ -1,11 +1,8 @@
+---
 fixes:
   - |
-    Fixed issue with class:`~qiskit.transpiler.Layout.from_dict` now 
-    enforces bijectivity, raises `LayoutError` if the input dictionary 
-    contains duplicate virtual qubits or duplicate physical qubits.
-
-    Previously, such invalid inputs were silently accepted, leading to
-    corrupted internal state (`_p2v` / `_v2p`).
-
-    This fix ensures that a `Layout` object always maintains a valid
-    one-to-one mapping between virtual and physical qubits.
+    :meth:`.Layout.from_dict` (and the :class:`.Layout` constructor) now raises
+    :class:`.LayoutError` when the input dictionary is not a bijective mapping,
+    for example when two virtual qubits are mapped to the same physical qubit.
+    Previously such input was silently accepted, leaving the :class:`.Layout`
+    in an inconsistent internal state.
