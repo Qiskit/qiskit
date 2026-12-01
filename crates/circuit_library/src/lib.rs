@@ -28,20 +28,24 @@ pub mod pauli_evolution;
 #[cfg(feature = "py")]
 mod pauli_feature_map;
 
+pub mod custom_operation;
+
 #[cfg(feature = "py")]
 import_exception!(qiskit.exceptions, QiskitError);
 #[cfg(feature = "py")]
 import_exception!(qiskit.circuit.exceptions, CircuitError);
-#[cfg(feature = "py")]
-pub fn circuit_library(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(pauli_evolution::py_pauli_evolution))?;
-    m.add_wrapped(wrap_pyfunction!(pauli_feature_map::pauli_feature_map))?;
-    m.add_wrapped(wrap_pyfunction!(entanglement::get_entangler_map))?;
-    m.add_wrapped(wrap_pyfunction!(iqp::py_iqp))?;
-    m.add_wrapped(wrap_pyfunction!(iqp::py_random_iqp))?;
-    m.add_wrapped(wrap_pyfunction!(quantum_volume::py_quantum_volume))?;
-    m.add_wrapped(wrap_pyfunction!(multi_local::py_n_local))?;
-    m.add_class::<blocks::Block>()?;
 
-    Ok(())
+#[cfg(feature = "py")]
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod circuit_library {
+    #[pymodule_export]
+    use super::{
+        blocks::Block,
+        entanglement::get_entangler_map,
+        iqp::{py_iqp, py_random_iqp},
+        multi_local::py_n_local,
+        pauli_evolution::py_pauli_evolution,
+        pauli_feature_map::pauli_feature_map,
+        quantum_volume::py_quantum_volume,
+    };
 }

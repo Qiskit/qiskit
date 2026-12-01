@@ -49,9 +49,13 @@ C, and we use various static-analysis tools.
   separately, such as with `pipx` or `uv tool run`/`uvx`.  Use your preferred tool to install `tox`,
   then you can run the test suite with `tox -e py`.
 
-- **Rust**: Use the standard `cargo test` machinery.  Use `tools/miri.bash` to run Miri.
+- **Rust**: Use the standard `cargo test --all-features` machinery. Use `tools/miri.bash` to run Miri. 
 
 - **C**: You need CMake and GNU Make.  Run `make ctest`.
+
+- **C API extension modules**: Install each package in `test/capi_extension/` with `pip`, then run
+  its tests with `unittest`.  See [Testing C API extension
+  modules](docs/devguide/contributing.md#testing-c-api-extension-modules) for the commands.
 
 - **Formatting**: We use `black` for Python code (see the `lint` dependency-group in
   `pyproject.toml`), `rustfmt` for Rust, and `clang-format` for C.  You can use `tox -e black` to
