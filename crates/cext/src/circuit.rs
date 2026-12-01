@@ -2773,7 +2773,7 @@ pub unsafe extern "C" fn qk_circuit_box(
 
     let control_flow = ControlFlow::Box {
         duration: None,
-        annotations: Default::default(),
+        annotations: vec![],
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
@@ -2846,7 +2846,7 @@ pub unsafe extern "C" fn qk_circuit_box_duration_info(
 
     let control_flow = ControlFlow::Box {
         duration,
-        annotations: Default::default(),
+        annotations: vec![],
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
@@ -2921,51 +2921,11 @@ pub unsafe extern "C" fn qk_circuit_box_duration_expr(
 
     let control_flow = ControlFlow::Box {
         duration,
-        annotations: Default::default(),
+        annotations: vec![],
     };
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
     unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
-}
-
-unsafe fn append_control_flow(
-    circuit: &mut CircuitData,
-    control_flow: ControlFlow,
-    body: Box<CircuitData>,
-    qubits: *const u32,
-    clbits: *const u32,
-) -> ExitCode {
-    let num_qubits = body.num_qubits();
-    let num_clbits = body.num_clbits();
-
-    // SAFETY: Per documentation, qubits is an array of num_qubits uint32_t elements.
-    let qargs = unsafe { cast_to_bit_slice(qubits, num_qubits) };
-    // SAFETY: Per documentation, clbits is an array of num_clbits uint32_t elements.
-    let cargs = unsafe { cast_to_bit_slice(clbits, num_clbits) };
-
-    let block = circuit.add_block(*body);
-    let operation = PackedOperation::from(ControlFlowInstruction {
-        control_flow,
-        num_qubits: num_qubits as u32,
-        num_clbits: num_clbits as u32,
-    });
-
-    let ret = circuit.push_packed_operation(
-        operation,
-        Some(Parameters::Blocks(vec![block])),
-        qargs,
-        cargs,
-    );
-    // The body's parameters may clash by name with the outer circuit's, so this can fail.
-    match ret {
-        Ok(()) => {}
-        Err(CircuitDataError::ParameterTableError(ParameterTableError::NameConflict(_))) => {
-            return ExitCode::ParameterNameConflict;
-        }
-        Err(_) => return ExitCode::ParameterError,
-    }
-
-    ExitCode::Success
 }
 
 /// @ingroup QkCircuit
@@ -3306,6 +3266,52 @@ pub unsafe extern "C" fn qk_circuit_while_loop_expr(
 
     // SAFETY: Per documentation, the pointers are non-null and aligned.
     unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// Appends a control-flow instruction with ``body`` as its only block to ``circuit``.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``qubits`` and ``clbits`` are not arrays of ``u32`` of length
+/// ``body.num_qubits()`` and ``body.num_clbits()`` respectively.
+unsafe fn append_control_flow(
+    circuit: &mut CircuitData,
+    control_flow: ControlFlow,
+    body: Box<CircuitData>,
+    qubits: *const u32,
+    clbits: *const u32,
+) -> ExitCode {
+    let num_qubits = body.num_qubits();
+    let num_clbits = body.num_clbits();
+
+    // SAFETY: Per documentation, qubits is an array of num_qubits uint32_t elements.
+    let qargs = unsafe { cast_to_bit_slice(qubits, num_qubits) };
+    // SAFETY: Per documentation, clbits is an array of num_clbits uint32_t elements.
+    let cargs = unsafe { cast_to_bit_slice(clbits, num_clbits) };
+
+    let block = circuit.add_block(*body);
+    let operation = PackedOperation::from(ControlFlowInstruction {
+        control_flow,
+        num_qubits: num_qubits as u32,
+        num_clbits: num_clbits as u32,
+    });
+
+    let ret = circuit.push_packed_operation(
+        operation,
+        Some(Parameters::Blocks(vec![block])),
+        qargs,
+        cargs,
+    );
+    // The body's parameters may clash by name with the outer circuit's, so this can fail.
+    match ret {
+        Ok(()) => {}
+        Err(CircuitDataError::ParameterTableError(ParameterTableError::NameConflict(_))) => {
+            return ExitCode::ParameterNameConflict;
+        }
+        Err(_) => return ExitCode::ParameterError,
+    }
+
+    ExitCode::Success
 }
 
 /// The configuration options for the ``qk_circuit_draw`` function.
