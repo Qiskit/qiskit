@@ -114,7 +114,7 @@ impl BitTensor {
     }
 
     /// Return the packed bits, in the format this type documents.
-    fn as_bytes(&self) -> &[u8] {
+    pub fn as_bytes(&self) -> &[u8] {
         self.data
             .as_slice()
             .expect("the packed buffer is contiguous")
@@ -206,7 +206,7 @@ impl BitTensor {
         let mut shape = self.shape.clone();
         shape.remove(axis);
         if axis + 1 == self.shape.len() {
-            // Reducing the row itself, so each row contributes one bit of a repacked result.
+            // The parity along the last axis is straight forward.
             let parities = self.popcount().map(|count| count % 2 == 1);
             return pack(parities, shape);
         }
@@ -229,13 +229,13 @@ impl BitTensor {
     }
 
     /// Return the number of set bits in each row, in row-major order of the leading axes.
-    fn popcount(&self) -> impl ExactSizeIterator<Item = u32> {
+    pub fn popcount(&self) -> impl ExactSizeIterator<Item = u32> {
         self.rows()
             .map(|row| row.iter().map(|byte| byte.count_ones()).sum())
     }
 
     /// Return a tensor of logical shape `shape` over `bytes`, which must be packed for it.
-    fn new(bytes: Vec<u8>, shape: Vec<usize>) -> Self {
+    pub(crate) fn new(bytes: Vec<u8>, shape: Vec<usize>) -> Self {
         let packed = packed_shape(&shape);
         let this = Self {
             data: ArrayD::from_shape_vec(IxDyn(&packed), bytes)

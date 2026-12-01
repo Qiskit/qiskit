@@ -15,6 +15,11 @@ rand.workspace = true
 rand_philox.workspace = true
 thiserror.workspace = true
 qiskit-circuit.workspace = true
+pyo3 = { workspace = true, optional = true }
+numpy = { workspace = true, optional = true }
+
+[features]
+py = ["dep:pyo3", "dep:numpy"]
 
 [dev-dependencies]
 num-traits.workspace = true

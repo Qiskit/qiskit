@@ -28,6 +28,8 @@
 pub mod data_tree;
 pub mod ops;
 pub mod program;
+#[cfg(feature = "py")]
+pub mod py;
 pub mod randomization;
 pub mod render;
 pub mod tensor;
