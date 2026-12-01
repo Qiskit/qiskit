@@ -10,10 +10,11 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::any::Any;
-use std::fmt::Debug;
+//! Trait describing parametric gate synthesis
 
 use enumflags2::BitFlags;
+use std::any::Any;
+use std::fmt::Debug;
 
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};

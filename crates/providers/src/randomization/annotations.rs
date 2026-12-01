@@ -165,7 +165,7 @@ mod tests {
         erased(Twirl {
             distribution,
             dressing: Dressing::Left,
-            decomposition: SynthName::new("rzrx"),
+            decomposition: SynthName::new("rzsx"),
         })
     }
 

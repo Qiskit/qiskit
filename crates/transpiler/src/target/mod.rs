@@ -60,6 +60,15 @@ pub enum TargetOperation {
 }
 
 impl TargetOperation {
+    /// Get the name of the operation, if any.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Normal(normal) => Some(normal.operation.name()),
+            Self::Variadic(_) => None,
+        }
+    }
+
     /// Gets the number of qubits of a [TargetOperation], will panic if the operation is [TargetOperation::Variadic].
     pub fn num_qubits(&self) -> u32 {
         match &self {
@@ -353,14 +362,22 @@ impl Target {
     ///     AttributeError: If gate is already in map
     ///     TranspilerError: If an operation class is passed in for ``instruction`` and no name
     ///         is specified or ``properties`` is set.
-    #[pyo3(name="add_instruction", signature = (instruction, name, properties=None, *, angle_bounds=None))]
+    #[pyo3(name="add_instruction", signature = (instruction, properties=None, name=None, angle_bounds=None))]
     fn py_add_instruction(
         &mut self,
         instruction: TargetOperation,
-        name: String,
         properties: Option<IndexMap<Qargs, Option<InstructionProperties>>>,
+        name: Option<String>,
         angle_bounds: Option<SmallVec<[Option<[f64; 2]>; 3]>>,
     ) -> PyResult<()> {
+        let Some(name) = name.or_else(|| instruction.name().map(|s| s.to_owned())) else {
+            return Err(TranspilerError::new_err(
+                "A name must be specified when defining a supported global operation by class.",
+            ));
+        };
+        // It's actually _required_ to pass `name` to this inner (private) Rust method, but for
+        // slightly awkward code-organisation reasons, this Rust object defines the base-class
+        // interface, so its function signature needs to match what Python-space wants.
         if self.gate_map.contains_key(&name) {
             return Err(PyAttributeError::new_err(format!(
                 "Instruction {name} is already in the target"
