@@ -57,13 +57,6 @@ class TestMCGupDiag(QiskitTestCase):
         gate = MCGupDiag(_H, num_controls=nc, num_ancillas_zero=naz, num_ancillas_dirty=nad)
         self.assertEqual(gate.num_qubits, 1 + nc + naz + nad)
 
-    # def test_num_qubits_formula(self):
-    #     """num_qubits == 1 + num_controls + num_ancillas_zero + num_ancillas_dirty."""
-    #     for nc, naz, nad in [(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 0, 2), (2, 1, 1)]:
-    #         with self.subTest(nc=nc, naz=naz, nad=nad):
-    #             gate = MCGupDiag(_H, num_controls=nc, num_ancillas_zero=naz, num_ancillas_dirty=nad)
-    #             self.assertEqual(gate.num_qubits, 1 + nc + naz + nad)
-
     def test_non_unitary_raises(self):
         """Non-unitary matrix raises QiskitError."""
         from qiskit.exceptions import QiskitError
