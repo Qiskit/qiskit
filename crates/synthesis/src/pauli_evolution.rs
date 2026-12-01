@@ -49,6 +49,21 @@ pub enum CXStructure {
     Cascade,
 }
 
+impl std::str::FromStr for CXStructure {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "chain" => Ok(CXStructure::Chain),
+            "fountain" => Ok(CXStructure::Fountain),
+            "cascade" => Ok(CXStructure::Cascade),
+            _ => Err(format!(
+                "Unsupported CX structure: '{s}'. Expected one of 'chain', 'fountain' or 'cascade'."
+            )),
+        }
+    }
+}
+
 /// Return instructions to implement evolution of Pauli terms and projectors.
 ///
 /// Args:

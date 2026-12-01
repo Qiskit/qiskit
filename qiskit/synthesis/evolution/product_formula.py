@@ -26,7 +26,7 @@ import rustworkx as rx
 from qiskit.circuit import ParameterExpression, QuantumCircuit
 from qiskit.circuit.quantumcircuit import ParameterValueType
 from qiskit.quantum_info import SparsePauliOp, SparseObservable
-from qiskit._accelerate.circuit_library import pauli_evolution, CXStructure
+from qiskit._accelerate.circuit_library import pauli_evolution
 import qiskit.quantum_info
 
 from .evolution_synthesis import EvolutionSynthesis
@@ -36,11 +36,7 @@ if typing.TYPE_CHECKING:
 
 SparsePauliLabel = tuple[str, list[int], ParameterValueType]
 
-_CX_STRUCTURES = {
-    "chain": CXStructure.Chain,
-    "fountain": CXStructure.Fountain,
-    "cascade": CXStructure.Cascade,
-}
+_CX_STRUCTURES = ("chain", "fountain", "cascade")
 
 
 class ProductFormula(EvolutionSynthesis):
@@ -154,7 +150,7 @@ class ProductFormula(EvolutionSynthesis):
                 num_qubits,
                 pauli_rotations,
                 self.insert_barriers,
-                _CX_STRUCTURES[self._cx_structure],
+                self._cx_structure,
             )
             circuit = QuantumCircuit._from_circuit_data(data, legacy_qubits=True)
 
@@ -207,7 +203,7 @@ class ProductFormula(EvolutionSynthesis):
 
                 # build the circuit Rust-side
                 data = pauli_evolution(
-                    len(qubits), [local_pauli], False, _CX_STRUCTURES[self._cx_structure]
+                    len(qubits), [local_pauli], False, self._cx_structure
                 )
                 evo = QuantumCircuit._from_circuit_data(data)
 

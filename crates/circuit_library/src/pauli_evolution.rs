@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use qiskit_circuit::Qubit;
@@ -19,36 +20,6 @@ use qiskit_circuit::operations::{Param, multiply_param, radd_param};
 use qiskit_circuit::packed_instruction::PackedOperation;
 use qiskit_synthesis::pauli_evolution::{CXStructure, sparse_term_evolution};
 use smallvec::smallvec;
-
-/// Specifies how to implement CX propagation.
-#[pyclass(
-    module = "qiskit._accelerate.circuit_library",
-    name = "CXStructure",
-    frozen,
-    eq,
-    from_py_object
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PyCXStructure {
-    /// Implement the CX propagation using a chain of neighboring qubits.
-    Chain,
-
-    /// Implement the CX propagation as "fountain" shape, where each CX uses the top qubit as target.
-    Fountain,
-
-    /// Implement the CX propagation as a balanced binary tree, resulting in log-depth CX-circuits.
-    Cascade,
-}
-
-impl From<PyCXStructure> for CXStructure {
-    fn from(value: PyCXStructure) -> Self {
-        match value {
-            PyCXStructure::Chain => CXStructure::Chain,
-            PyCXStructure::Fountain => CXStructure::Fountain,
-            PyCXStructure::Cascade => CXStructure::Cascade,
-        }
-    }
-}
 
 /// Implement a Pauli evolution circuit.
 ///
@@ -74,18 +45,20 @@ impl From<PyCXStructure> for CXStructure {
 ///         X_q0 I_q1 Y_q2 Z_q3 and will use a RZ rotation angle of 2.
 ///     insert_barriers: If ``true``, insert a barrier in between the evolution of individual
 ///         Pauli terms.
-///     cx_structure: Specifies how to implement CX propagation.
+///     cx_structure: Specifies how to implement CX propagation. Can be ``"chain"``,
+///         ``"fountain"`` or ``"cascade"``.
 ///
 /// Returns:
 ///     Circuit data for to implement the evolution.
 #[pyfunction]
-#[pyo3(name = "pauli_evolution", signature = (num_qubits, sparse_paulis, insert_barriers=false, cx_structure=PyCXStructure::Chain))]
+#[pyo3(name = "pauli_evolution", signature = (num_qubits, sparse_paulis, insert_barriers=false, cx_structure="chain"))]
 pub fn py_pauli_evolution(
     num_qubits: i64,
     sparse_paulis: &Bound<PyList>,
     insert_barriers: bool,
-    cx_structure: PyCXStructure,
+    cx_structure: &str,
 ) -> PyResult<PyCircuitData> {
+    let cx_structure: CXStructure = cx_structure.parse().map_err(PyValueError::new_err)?;
     let num_paulis = sparse_paulis.len();
     let mut paulis: Vec<String> = Vec::with_capacity(num_paulis);
     let mut indices: Vec<Vec<u32>> = Vec::with_capacity(num_paulis);
@@ -117,8 +90,6 @@ pub fn py_pauli_evolution(
         (0..num_qubits as u32).map(Qubit).collect(),
         vec![],
     );
-
-    let cx_structure = cx_structure.into();
 
     let evos = paulis.iter().enumerate().zip(indices).zip(times).flat_map(
         |(((i, pauli), qubits), time)| {
