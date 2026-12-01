@@ -22,6 +22,7 @@ from qiskit import QuantumRegister
 from qiskit.compiler import transpile
 from qiskit.quantum_info import Operator
 from qiskit.circuit.library.generalized_gates import Isometry
+from qiskit.exceptions import QiskitError
 from test import QiskitTestCase
 
 
@@ -174,6 +175,47 @@ class TestIsometry(QiskitTestCase):
         iso_from_circuit = unitary[0 : 2**num_q_output, 0 : 2**num_q_input]
 
         self.assertTrue(np.allclose(iso_from_circuit, iso, atol=1e-7))
+
+    @data(
+        (np.ones((3, 2)), "number of rows"),
+        (np.eye(4, 4)[:, 0:3], "number of columns"),
+        (np.eye(2, 4), "more columns than rows"),
+        (2 * np.eye(4, 4)[:, 0:2], "non orthonormal"),
+    )
+    @unpack
+    def test_isometry_invalid_input(self, iso, message):
+        """Tests that an input that is not an isometry raises an error"""
+        with self.assertRaisesRegex(QiskitError, message):
+            Isometry(iso, 0, 0)
+
+    def test_isometry_ancillas_are_untouched(self):
+        """Tests that the ancilla qubits are not acted on by the isometry"""
+        iso = random_unitary(4, seed=55024).data[:, 0:2]
+
+        # The ancilla qubits are the most significant qubits
+        unitary = Operator(Isometry(iso, 1, 1)).data
+
+        self.assertTrue(np.allclose(unitary, np.kron(np.eye(4), unitary[0:4, 0:4]), atol=1e-7))
+
+    def test_isometry_inverse_with_ancillas(self):
+        """Tests for the inverse of isometries with zero and dirty ancilla qubits"""
+        iso = random_unitary(4, seed=21735).data[:, 0:2]
+        gate = Isometry(iso, 1, 1)
+
+        qc = QuantumCircuit(4)
+        qc.append(gate, qc.qubits)
+        qc.append(gate.inverse(), qc.qubits)
+
+        result = Operator(qc)
+        np.testing.assert_array_almost_equal(result.data, np.identity(result.dim[0]))
+
+    def test_isometry_definition_is_flat(self):
+        """Tests that the definition holds basic gates and no nested synthesis gates"""
+        gate = Isometry(random_unitary(8, seed=31478).data, 0, 0)
+
+        names = set(gate.definition.decompose().count_ops())
+
+        self.assertTrue({"multiplexer", "MCGupDiag", "diagonal"}.isdisjoint(names))
 
 
 if __name__ == "__main__":
