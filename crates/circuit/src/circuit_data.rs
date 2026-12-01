@@ -1309,12 +1309,11 @@ impl CircuitData {
          -> Result<Param, CircuitDataError> {
             let new_expr = match value {
                 Param::Float(f) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Real(*f))]);
+                    let map = [(symbol, Value::Real(*f))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
                 Param::ParameterExpression(e) => {
-                    let map: HashMap<Symbol, ParameterExpression> =
-                        HashMap::from([(symbol.clone(), e.as_ref().clone())]);
+                    let map = [(symbol.clone(), e.as_ref().clone())].into_iter().collect();
                     expr.subs(&map, false)?
                 }
                 #[cfg(feature = "py")]
@@ -1324,12 +1323,10 @@ impl CircuitData {
                         // passed in directly instead of a float. This will be handled when we add
                         // int to the param enum to support dt target.
                         if let Ok(int) = ob.extract::<i64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Int(int))]);
+                            let map = [(symbol, Value::Int(int))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else if let Ok(c) = ob.extract::<Complex64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Complex(c))]);
+                            let map = [(symbol, Value::Complex(c))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else {
                             Err(PyTypeError::new_err(format!(
@@ -1340,7 +1337,7 @@ impl CircuitData {
                     })?
                 }
                 Param::Int(u) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Int(*u))]);
+                    let map = [(symbol, Value::Int(*u))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
             };
