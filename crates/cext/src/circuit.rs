@@ -3870,6 +3870,84 @@ pub unsafe extern "C" fn qk_circuit_for_loop_elements(
     unsafe { append_for_loop(circuit, body, qubits, clbits, collection, kind, loop_param) }
 }
 
+/// @ingroup QkCircuit
+/// Append a ``break`` that exits the nearest enclosing loop.
+///
+/// @warning ``circuit`` must be as wide as the body of the nearest enclosing loop, and every
+/// control-flow instruction between them must span that body's full width. Add all bits before
+/// calling this function. None of this is checked: a narrower ``circuit`` builds without error
+/// but can be silently miscompiled by the transpiler.
+///
+/// @param circuit A pointer to the circuit to append the ``break`` to, typically the body of an
+///     ``if`` inside the loop.
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 1);
+///
+/// QkCircuit *loop_body = qk_circuit_new(1, 1);
+/// qk_circuit_measure(loop_body, 0, 0);
+///
+/// QkCircuit *if_body = qk_circuit_new(1, 1);
+/// qk_circuit_break_loop(if_body);
+///
+/// uint32_t qubits[1] = {0};
+/// uint32_t clbits[1] = {0};
+/// qk_circuit_if_else_bit(loop_body, if_body, NULL, qubits, clbits, 0, true);
+/// qk_circuit_while_loop_bit(qc, loop_body, qubits, clbits, 0, false);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_break_loop(circuit: *mut CircuitData) {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+    append_loop_jump(circuit, ControlFlow::BreakLoop)
+}
+
+/// @ingroup QkCircuit
+/// Append a ``continue`` that skips to the next iteration of the nearest enclosing loop.
+///
+/// @warning ``circuit`` must be as wide as the body of the nearest enclosing loop, and every
+/// control-flow instruction between them must span that body's full width. Add all bits before
+/// calling this function. None of this is checked: a narrower ``circuit`` builds without error
+/// but can be silently miscompiled by the transpiler.
+///
+/// @param circuit A pointer to the circuit to append the ``continue`` to, typically the body of an
+///     ``if`` inside the loop.
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 1);
+///
+/// QkCircuit *loop_body = qk_circuit_new(1, 1);
+/// qk_circuit_measure(loop_body, 0, 0);
+///
+/// QkCircuit *if_body = qk_circuit_new(1, 1);
+/// qk_circuit_continue_loop(if_body);
+///
+/// uint32_t qubits[1] = {0};
+/// uint32_t clbits[1] = {0};
+/// qk_circuit_if_else_bit(loop_body, if_body, NULL, qubits, clbits, 0, true);
+/// qk_circuit_while_loop_bit(qc, loop_body, qubits, clbits, 0, false);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_continue_loop(circuit: *mut CircuitData) {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+    append_loop_jump(circuit, ControlFlow::ContinueLoop)
+}
+
 /// Append a for loop over ``collection`` to ``circuit``, with ``body`` as its body.
 ///
 /// # Safety
@@ -3996,6 +4074,25 @@ unsafe fn append_control_flow(
     }
 
     ExitCode::Success
+}
+
+/// Appends a ``break`` or ``continue`` spanning all of ``circuit``'s qubits and clbits.
+/// Appends a ``break`` or ``continue`` spanning all of ``circuit``'s qubits and clbits.
+fn append_loop_jump(circuit: &mut CircuitData, control_flow: ControlFlow) {
+    let num_qubits = circuit.num_qubits() as u32;
+    let num_clbits = circuit.num_clbits() as u32;
+    let operation = PackedOperation::from(ControlFlowInstruction {
+        control_flow,
+        num_qubits,
+        num_clbits,
+    });
+
+    let qargs: Vec<Qubit> = (0..num_qubits).map(Qubit).collect();
+    let cargs: Vec<Clbit> = (0..num_clbits).map(Clbit).collect();
+
+    circuit
+        .push_packed_operation(operation, None, &qargs, &cargs)
+        .unwrap();
 }
 
 /// The configuration options for the ``qk_circuit_draw`` function.
@@ -4811,5 +4908,14 @@ mod test {
             )
         };
         assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    #[test]
+    fn test_circuit_break_continue_loop() {
+        let mut if_body = CircuitData::with_capacity(2, 1, 0, Param::Float(0.0)).unwrap();
+
+        unsafe { qk_circuit_break_loop(&mut if_body) };
+        unsafe { qk_circuit_continue_loop(&mut if_body) };
+        assert_eq!(if_body.data().len(), 2);
     }
 }

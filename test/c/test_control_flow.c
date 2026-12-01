@@ -496,8 +496,9 @@ cleanup:
 
 // Test a for loop which is constructed like this in Python:
 // qc = QuantumCircuit(2, 1)
-// with qc.for_loop([1,2], loop_parameter=Parameter("x")):
-//     qc.h(0)
+// x = Parameter("x")
+// with qc.for_loop([1,2], loop_parameter=x):
+//     qc.rx(x, 0)
 //     qc.cx(0, 1)
 //     qc.measure(0, 0)
 //     with qc.if_test((0, True)) as else_:
@@ -507,13 +508,58 @@ cleanup:
 //     qc.h(0)
 static int test_for_nested_break_continue(void) {
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
     QkControlFlowInstruction *cf_inst = NULL;
     QkControlFlowInstruction *if_inst = NULL;
     QkControlFlowInstruction *break_inst = NULL;
     QkControlFlowInstruction *cont_inst = NULL;
 
-    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 1, NULL);
+    QkCircuit *circuit = qk_circuit_new(2, 1);
+    QkCircuit *loop_body = qk_circuit_new(2, 1);
+    uint32_t rx_qubits[1] = {0};
+    QkParam *param = qk_param_new_symbol("x");
+    const QkParam *rx_params[1] = {param};
+    qk_circuit_parameterized_gate(loop_body, QkGate_RX, rx_qubits, rx_params);
+    qk_param_free(param);
+    uint32_t cx_qubits[2] = {0, 1};
+    qk_circuit_gate(loop_body, QkGate_CX, cx_qubits, NULL);
+    qk_circuit_measure(loop_body, 0, 0);
+    QkCircuit *if_true_body = qk_circuit_new(2, 1);
+    qk_circuit_break_loop(if_true_body);
+    QkCircuit *if_false_body = qk_circuit_new(2, 1);
+    qk_circuit_continue_loop(if_false_body);
+
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[1] = {0};
+    QkExitCode exit_code =
+        qk_circuit_if_else_bit(loop_body, if_true_body, if_false_body, qubits, clbits, 0, true);
+
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        qk_circuit_free(loop_body);
+        goto cleanup;
+    }
+
+    uint32_t h_qubits[1] = {0};
+    qk_circuit_gate(loop_body, QkGate_H, h_qubits, NULL);
+
+    QkSymbolInfo symbol = {.ty = QkSymbolType_Standalone, .name = "x", .index = 0};
+    QkLoopParamValue loop_param = {.symbol = &symbol};
+
+    uint32_t loop_qubits[2] = {0, 1};
+
+    ptrdiff_t values[2] = {1, 2};
+    QkLoopElements elements = {values, 2};
+
+    exit_code = qk_circuit_for_loop_elements(circuit, loop_body, loop_qubits, clbits, elements,
+                                             QkLoopParamKind_Parameter, &loop_param);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected the for-loop to be appended, got exit code %u\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_ForLoop) {
@@ -646,6 +692,17 @@ static int test_for_nested_break_continue(void) {
         goto cleanup;
     }
 
+    QkCircuitInstruction jump_inst;
+    qk_circuit_get_instruction(then_block, 0, &jump_inst);
+    if (jump_inst.num_qubits != 2 || jump_inst.num_clbits != 1) {
+        fprintf(stderr, "Expected BreakLoop with 2 qubits 1 clbit , got %u %u\n",
+                jump_inst.num_qubits, jump_inst.num_clbits);
+        result = EqualityError;
+        qk_circuit_instruction_clear(&jump_inst);
+        goto cleanup;
+    }
+    qk_circuit_instruction_clear(&jump_inst);
+
     // Check the else block contains continue_loop
     const QkCircuit *else_block = qk_control_flow_block_circuit(if_inst, 1);
     if (else_block == NULL) {
@@ -667,6 +724,17 @@ static int test_for_nested_break_continue(void) {
         result = EqualityError;
         goto cleanup;
     }
+
+    qk_circuit_get_instruction(else_block, 0, &jump_inst);
+    if (jump_inst.num_qubits != 2 || jump_inst.num_clbits != 1) {
+        fprintf(stderr, "Expected ContinueLoop with 2 qubits 1 clbit , got %u %u\n",
+                jump_inst.num_qubits, jump_inst.num_clbits);
+        result = EqualityError;
+        qk_circuit_instruction_clear(&jump_inst);
+        goto cleanup;
+    }
+
+    qk_circuit_instruction_clear(&jump_inst);
 
 cleanup:
     if (cont_inst != NULL) {
