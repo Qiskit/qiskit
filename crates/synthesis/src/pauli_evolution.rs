@@ -459,7 +459,6 @@ fn cx_cascade(qubits: Vec<Qubit>) -> Box<dyn DoubleEndedIterator<Item = Instruct
     Box::new(gates.into_iter())
 }
 
-
 /// Add controls to a standard gate, either Phase or RZ, returning the synthesized [`CircuitData`] directly.
 fn add_control_phase_rz(
     num_ctrl_qubits: usize,
