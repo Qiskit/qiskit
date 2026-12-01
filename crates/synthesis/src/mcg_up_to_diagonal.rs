@@ -48,17 +48,16 @@ fn num_qubits_checked(num_ctrls: u32) -> Option<u32> {
 /// A tuple `(circuit, diag)` where `circuit` is the `CircuitData` implementing the gate
 /// up to diagonal, and `diag` holds the `2^(num_ctrls + 1)` complex diagonal entries.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Callers must ensure `num_qubits_checked(num_ctrls)` is `Some`; otherwise `num_ctrls + 1`
-/// or `1 << num_ctrls` overflows. This is only checked by a `debug_assert!`.
+/// Returns [`CircuitDataError::InvalidNumCtrls`] if `num_ctrls` is so large that the
+/// `2^(num_ctrls + 1)` diagonal entries cannot be indexed with a `usize`.
 pub(crate) fn mcg_up_to_diagonal_inner(
     gate: Matrix2<Complex64>,
     num_ctrls: u32,
 ) -> Result<(CircuitData, Vec<Complex64>), CircuitDataError> {
-    // The Python wrapper rejects `num_ctrls` for which `num_qubits_checked` is `None`.
-    debug_assert!(num_qubits_checked(num_ctrls).is_some());
-    let num_qubits = num_ctrls + 1;
+    let num_qubits =
+        num_qubits_checked(num_ctrls).ok_or(CircuitDataError::InvalidNumCtrls(num_ctrls))?;
 
     let mut gates = vec![Matrix2::identity(); 1usize << num_ctrls];
     let last = gates.len() - 1;
@@ -84,12 +83,6 @@ pub fn mcg_up_to_diagonal_synth(
     gate: PyReadonlyArray2<Complex64>,
     num_ctrls: u32,
 ) -> PyResult<(PyCircuitData, Vec<Complex64>)> {
-    if num_qubits_checked(num_ctrls).is_none() {
-        return Err(PyValueError::new_err(format!(
-            "num_ctrls={num_ctrls} is too large"
-        )));
-    }
-
     let gate_rs: Matrix2<Complex64> = gate
         .try_as_matrix()
         .map(|m: MatrixView2<Complex64>| m.into_owned())
@@ -109,6 +102,7 @@ pub mod mcg_up_to_diagonal {
 mod tests {
     use super::{mcg_up_to_diagonal_inner, num_qubits_checked};
     use crate::two_qubit_decompose::common::ry_matrix;
+    use qiskit_circuit::circuit_data::CircuitDataError;
     // Miri reports undefined behavior inside `matrixmultiply`, which `sim_unitary_circuit` reaches
     // through `ndarray`, so the tests that simulate circuits do not run under Miri.
     #[cfg(not(miri))]
@@ -232,5 +226,15 @@ mod tests {
         assert_eq!(num_qubits_checked(62), Some(63));
         assert_eq!(num_qubits_checked(63), None); // 1 << 64 overflows
         assert_eq!(num_qubits_checked(u32::MAX), None);
+    }
+
+    #[test]
+    fn test_mcg_up_to_diagonal_inner_too_many_controls() {
+        for num_ctrls in [64, u32::MAX] {
+            assert!(matches!(
+                mcg_up_to_diagonal_inner(ry_matrix(0.5), num_ctrls),
+                Err(CircuitDataError::InvalidNumCtrls(n)) if n == num_ctrls
+            ));
+        }
     }
 }
