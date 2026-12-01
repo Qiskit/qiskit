@@ -73,7 +73,7 @@ use pyo3::types::{IntoPyDict, PyDict, PyList, PyNone, PySet, PyTuple, PyType};
 #[cfg(feature = "py")]
 use pyo3::{PyTraverseError, PyVisit, import_exception, intern};
 
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use qiskit_util::IndexMap;
 use smallvec::SmallVec;
 use thiserror::Error;
@@ -1346,7 +1346,7 @@ impl CircuitData {
         };
 
         #[cfg(feature = "py")]
-        let mut user_operations = HashMap::new();
+        let mut user_operations = hashbrown::HashMap::new();
         let mut uuids = Vec::new();
         // Mark blocks that we've already edited.
         let mut seen_blocks = HashSet::new();
@@ -2971,7 +2971,7 @@ impl PyCircuitData {
             .blocks
             .items()
             .map(|(bid, block)| (bid, self.inner.add_block(block.clone())))
-            .collect::<HashMap<_, _>>();
+            .collect::<hashbrown::HashMap<_, _>>();
         self.inner.data.reserve(other.data.len());
         for inst in other.iter() {
             self.inner.push(PackedInstruction {
