@@ -554,6 +554,8 @@ mod test {
     // (observed on aarch64 macOS), so the tests that call it, directly or through
     // `sim_unitary_circuit` or `synth_isometry_inner`, are skipped with `#[cfg(not(miri))]`.
     use super::*;
+    use qiskit_circuit::gate_matrix::{H_GATE, X_GATE};
+    use qiskit_util::complex::c64;
 
     /// Tolerance for the exact-arithmetic checks below. Looser under Miri, which deliberately
     /// perturbs floating-point results.
@@ -568,10 +570,6 @@ mod test {
     use rand_distr::StandardNormal;
     #[cfg(not(miri))]
     use rand_pcg::Pcg64Mcg;
-
-    fn c(re: f64, im: f64) -> Complex64 {
-        Complex64::new(re, im)
-    }
 
     #[cfg(not(miri))]
     #[inline(always)]
@@ -605,28 +603,16 @@ mod test {
         m
     }
 
-    /// The `rows x cols` top-left block of the `rows x rows` identity, the expected target of
-    /// `synth_isometry_inner`.
-    #[cfg(not(miri))]
-    fn basis_columns(rows: usize, cols: usize) -> Array2<Complex64> {
-        let mut out = Array2::zeros((rows, cols));
-        for i in 0..cols {
-            out[[i, i]] = Complex64::ONE;
-        }
-        out
-    }
-
     fn id2() -> Array2<Complex64> {
-        array![[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(1.0, 0.0)]]
+        aview2(&ONE_QUBIT_IDENTITY).to_owned()
     }
 
     fn x_gate() -> Array2<Complex64> {
-        array![[c(0.0, 0.0), c(1.0, 0.0)], [c(1.0, 0.0), c(0.0, 0.0)]]
+        aview2(&X_GATE).to_owned()
     }
 
     fn hadamard() -> Array2<Complex64> {
-        let h = c(1.0 / 2.0_f64.sqrt(), 0.0);
-        array![[h, h], [h, -h]]
+        aview2(&H_GATE).to_owned()
     }
 
     // ------------------------------------------------------------------
@@ -636,7 +622,7 @@ mod test {
     #[test]
     fn test_reverse_qubit_state_degenerate_returns_identity() {
         // r < epsilon: the state is already (numerically) zero, nothing to rotate.
-        let gate = reverse_qubit_state(&[c(0.0, 0.0), c(0.0, 0.0)], 0, 1e-10);
+        let gate = reverse_qubit_state(&[c64(0.0, 0.0), c64(0.0, 0.0)], 0, 1e-10);
         assert!(abs_diff_eq!(gate, Array2::eye(2), epsilon = TOL));
     }
 
@@ -651,21 +637,21 @@ mod test {
 
     #[test]
     fn test_reverse_qubit_state_basis_zero_eliminates_second_component() {
-        let state = [c(0.6, 0.0), c(0.8, 0.0)];
+        let state = [c64(0.6, 0.0), c64(0.8, 0.0)];
         let gate = reverse_qubit_state(&state, 0, 1e-10);
         let rotated = rotate(&gate, &state);
         // basis_state == 0: the state is rotated onto |0>, so its second component vanishes.
-        assert!(abs_diff_eq!(rotated[1], c(0.0, 0.0), epsilon = 1e-10));
+        assert!(abs_diff_eq!(rotated[1], c64(0.0, 0.0), epsilon = 1e-10));
         assert!(rotated[0].abs() > 0.99);
     }
 
     #[test]
     fn test_reverse_qubit_state_basis_one_eliminates_first_component() {
-        let state = [c(0.6, 0.0), c(0.8, 0.0)];
+        let state = [c64(0.6, 0.0), c64(0.8, 0.0)];
         let gate = reverse_qubit_state(&state, 1, 1e-10);
         let rotated = rotate(&gate, &state);
         // basis_state == 1: the state is rotated onto |1>, so its first component vanishes.
-        assert!(abs_diff_eq!(rotated[0], c(0.0, 0.0), epsilon = 1e-10));
+        assert!(abs_diff_eq!(rotated[0], c64(0.0, 0.0), epsilon = 1e-10));
         assert!(rotated[1].abs() > 0.99);
     }
 
@@ -676,9 +662,9 @@ mod test {
     #[test]
     fn test_apply_ucg_single_qubit_no_controls() {
         // num_qubits = 1, k = 0 (no controls): a plain single-qubit gate application.
-        let m: Array2<Complex64> = array![[c(1.0, 0.0)], [c(0.0, 0.0)]]; // |0>
+        let m: Array2<Complex64> = array![[c64(1.0, 0.0)], [c64(0.0, 0.0)]]; // |0>
         let out = apply_ucg(m, 0, &[hadamard()]);
-        let h = c(1.0 / 2.0_f64.sqrt(), 0.0);
+        let h = c64(1.0 / 2.0_f64.sqrt(), 0.0);
         assert!(abs_diff_eq!(out, array![[h], [h]], epsilon = TOL));
     }
 
@@ -687,10 +673,10 @@ mod test {
         // num_qubits = 2, k = 1: label 0 controls, label 1 is the target. X only fires when
         // the control (label 0) is 1, flipping row "10"=2 into row "11"=3.
         let mut m: Array2<Complex64> = Array2::zeros((4, 1));
-        m[[2, 0]] = c(1.0, 0.0);
+        m[[2, 0]] = c64(1.0, 0.0);
         let out = apply_ucg(m, 1, &[id2(), x_gate()]);
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
-        expected[[3, 0]] = c(1.0, 0.0);
+        expected[[3, 0]] = c64(1.0, 0.0);
         assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
@@ -700,10 +686,10 @@ mod test {
         // num_qubits = 2, control_labels = [0], target_label = 1: no free qubits remain
         // (2 - 1 - 1 == 0), exercising the dedicated fast path.
         let mut m: Array2<Complex64> = Array2::zeros((4, 1));
-        m[[2, 0]] = c(1.0, 0.0); // row "10": control=1, target=0
+        m[[2, 0]] = c64(1.0, 0.0); // row "10": control=1, target=0
         let out = apply_multi_controlled_gate(m, &[0], 1, x_gate().view());
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
-        expected[[3, 0]] = c(1.0, 0.0); // row "11"
+        expected[[3, 0]] = c64(1.0, 0.0); // row "11"
         assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
@@ -713,10 +699,10 @@ mod test {
         // num_qubits = 2, control_labels = [] (free_qubits = 1): the gate is applied to the
         // target unconditionally, for every value of the one free qubit.
         let mut m: Array2<Complex64> = Array2::zeros((4, 1));
-        m[[1, 0]] = c(1.0, 0.0); // row "01": target(label0)=0, free(label1)=1
+        m[[1, 0]] = c64(1.0, 0.0); // row "01": target(label0)=0, free(label1)=1
         let out = apply_multi_controlled_gate(m, &[], 0, x_gate().view());
         let mut expected: Array2<Complex64> = Array2::zeros((4, 1));
-        expected[[3, 0]] = c(1.0, 0.0); // row "11"
+        expected[[3, 0]] = c64(1.0, 0.0); // row "11"
         assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
 
@@ -728,49 +714,49 @@ mod test {
     fn test_apply_diagonal_gate() {
         // num_qubits = 2, action_qubit_labels = [0]: rows with label-0 bit 0 ("00","01") get
         // d0, rows with label-0 bit 1 ("10","11") get d1.
-        let d0 = c(2.0, 0.0);
-        let d1 = c(3.0, 0.0);
+        let d0 = c64(2.0, 0.0);
+        let d1 = c64(3.0, 0.0);
         let m: Array2<Complex64> = Array2::eye(4);
         let out = apply_diagonal_gate(m, &[0], &[d0, d1]);
         assert!(abs_diff_eq!(out[[0, 0]], d0, epsilon = TOL));
         assert!(abs_diff_eq!(out[[1, 1]], d0, epsilon = TOL));
         assert!(abs_diff_eq!(out[[2, 2]], d1, epsilon = TOL));
         assert!(abs_diff_eq!(out[[3, 3]], d1, epsilon = TOL));
-        assert!(abs_diff_eq!(out[[0, 1]], c(0.0, 0.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[[0, 1]], c64(0.0, 0.0), epsilon = TOL));
     }
 
     #[test]
     fn test_apply_diagonal_gate_to_diag() {
-        let d0 = c(2.0, 0.0);
-        let d1 = c(3.0, 0.0);
+        let d0 = c64(2.0, 0.0);
+        let d1 = c64(3.0, 0.0);
         // Only 3 of the 4 basis states are filled in, matching a partial diag mid-loop.
-        let m_diagonal = vec![c(1.0, 0.0), c(0.0, 1.0), c(1.0, 1.0)];
+        let m_diagonal = vec![c64(1.0, 0.0), c64(0.0, 1.0), c64(1.0, 1.0)];
         let out = apply_diagonal_gate_to_diag(m_diagonal, &[0], &[d0, d1], 2);
-        assert!(abs_diff_eq!(out[0], c(2.0, 0.0), epsilon = TOL));
-        assert!(abs_diff_eq!(out[1], c(0.0, 2.0), epsilon = TOL));
-        assert!(abs_diff_eq!(out[2], c(3.0, 3.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[0], c64(2.0, 0.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[1], c64(0.0, 2.0), epsilon = TOL));
+        assert!(abs_diff_eq!(out[2], c64(3.0, 3.0), epsilon = TOL));
     }
 
     #[test]
     fn test_diag_is_identity_up_to_global_phase() {
         assert!(diag_is_identity_up_to_global_phase(
-            &[c(1.0, 0.0); 4],
+            &[c64(1.0, 0.0); 4],
             1e-10
         ));
         // Same phase on every entry, scaled by a global factor, is still "identity".
-        let phase = c(0.0, 1.0);
+        let phase = c64(0.0, 1.0);
         assert!(diag_is_identity_up_to_global_phase(
             &[phase, phase, phase],
             1e-10
         ));
         // Different phases: not the identity up to a single global phase.
         assert!(!diag_is_identity_up_to_global_phase(
-            &[c(1.0, 0.0), c(-1.0, 0.0)],
+            &[c64(1.0, 0.0), c64(-1.0, 0.0)],
             1e-10
         ));
         // First entry below epsilon in magnitude: the global phase can't be defined.
         assert!(!diag_is_identity_up_to_global_phase(
-            &[c(0.0, 0.0), c(1.0, 0.0)],
+            &[c64(0.0, 0.0), c64(1.0, 0.0)],
             1e-10
         ));
     }
@@ -794,12 +780,12 @@ mod test {
     #[cfg(not(miri))]
     #[test]
     fn test_merge_ucgate_and_diag() {
-        let d0 = c(2.0, 0.0);
-        let d1 = c(0.0, 1.0);
+        let d0 = c64(2.0, 0.0);
+        let d1 = c64(0.0, 1.0);
         let merged = merge_ucgate_and_diag(&[id2()], &[d0, d1]);
         assert!(abs_diff_eq!(
             merged[0],
-            array![[d0, c(0.0, 0.0)], [c(0.0, 0.0), d1]],
+            array![[d0, c64(0.0, 0.0)], [c64(0.0, 0.0), d1]],
             epsilon = TOL
         ));
     }
@@ -902,7 +888,7 @@ mod test {
     fn test_synth_isometry_inner_state_prep_uniform_superposition() {
         // m = 0 (state preparation): a 2-qubit uniform superposition, unlike the identity
         // case, needs real disentangling gates.
-        let half = c(0.5, 0.0);
+        let half = c64(0.5, 0.0);
         let iso: Array2<Complex64> = array![[half], [half], [half], [half]];
         let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
         assert!(!circuit.data().is_empty());
@@ -910,7 +896,7 @@ mod test {
         let reconstructed = unitary.dot(&iso);
         assert!(abs_diff_eq!(
             reconstructed,
-            basis_columns(4, 1),
+            Array2::<Complex64>::eye(4).slice(s![.., ..1]).to_owned(),
             epsilon = 1e-8
         ));
     }
@@ -919,8 +905,8 @@ mod test {
     #[test]
     fn test_synth_isometry_inner_full_unitary() {
         // m = n = 2 (a full unitary): H tensored onto the more-significant qubit (label 0).
-        let h = c(1.0 / 2.0_f64.sqrt(), 0.0);
-        let z = c(0.0, 0.0);
+        let h = c64(1.0 / 2.0_f64.sqrt(), 0.0);
+        let z = c64(0.0, 0.0);
         let iso: Array2<Complex64> =
             array![[h, z, h, z], [z, h, z, h], [h, z, -h, z], [z, h, z, -h],];
         let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
@@ -953,7 +939,13 @@ mod test {
             let unitary = sim_unitary_circuit(&circuit).unwrap();
             let reconstructed = unitary.dot(&iso);
             assert!(
-                abs_diff_eq!(reconstructed, basis_columns(rows, cols), epsilon = 1e-7),
+                abs_diff_eq!(
+                    reconstructed,
+                    Array2::<Complex64>::eye(rows)
+                        .slice(s![.., ..cols])
+                        .to_owned(),
+                    epsilon = 1e-7
+                ),
                 "failed for {rows}->{cols} isometry"
             );
         }
