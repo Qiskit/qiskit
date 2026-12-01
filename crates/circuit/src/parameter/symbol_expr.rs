@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use qiskit_util::IndexMap;
 use std::borrow::Cow;
 use std::cmp::{Ord, Ordering, PartialOrd};
 use std::convert::From;
@@ -19,7 +20,6 @@ use std::sync::{Arc, LazyLock, atomic};
 use std::{fmt, mem};
 use uuid::Uuid;
 
-use hashbrown::HashMap;
 use num_complex::Complex64;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
@@ -497,7 +497,7 @@ impl fmt::Display for SymbolExpr {
 
 impl SymbolExpr {
     /// bind value to symbol node
-    pub fn bind(&self, maps: &HashMap<&Symbol, Value>) -> SymbolExpr {
+    pub fn bind(&self, maps: &IndexMap<&Symbol, Value>) -> SymbolExpr {
         match self {
             SymbolExpr::Symbol(e) => match maps.get(e.as_ref()) {
                 Some(v) => SymbolExpr::Value(*v),
@@ -525,7 +525,7 @@ impl SymbolExpr {
     /// substitute symbol node to other expression
     /// allows unknown expressions
     /// does not allow duplicate names with different UUID
-    pub fn subs(&self, maps: &HashMap<Symbol, SymbolExpr>) -> SymbolExpr {
+    pub fn subs(&self, maps: &IndexMap<Symbol, SymbolExpr>) -> SymbolExpr {
         match self {
             SymbolExpr::Symbol(e) => match maps.get(e.as_ref()) {
                 Some(v) => v.clone(),
@@ -1065,7 +1065,7 @@ impl SymbolExpr {
     }
 
     /// Map of parameter name to the parameter.
-    pub fn name_map(&self) -> HashMap<String, Symbol> {
+    pub fn name_map(&self) -> IndexMap<String, Symbol> {
         self.iter_symbols()
             .map(|param| (param.repr(false), param.clone()))
             .collect()
@@ -4650,8 +4650,7 @@ mod test {
         };
         let symbol = Symbol::standalone("A".to_string(), None);
         let expr = make_big(SymbolExpr::Symbol(Arc::new(symbol.clone())));
-        let mut map = HashMap::new();
-        map.insert(&symbol, Value::Real(2.4));
+        let map = [(&symbol, Value::Real(2.4))].into_iter().collect();
         let res = expr.bind(&map);
         assert_eq!(res, 2.4);
     }
@@ -4682,8 +4681,7 @@ mod test {
         let start_expr = SymbolExpr::Symbol(Arc::new(symbol.clone()));
         let lhs = make_big_lhs(start_expr.clone());
         let rhs = make_big_rhs(start_expr.clone());
-        let mut map = HashMap::new();
-        map.insert(&symbol, Value::Real(1.0));
+        let map = [(&symbol, Value::Real(1.0))].into_iter().collect();
         let lhs_res = lhs.bind(&map);
         let rhs_res = rhs.bind(&map);
         assert_eq!(lhs_res, 1.0);
@@ -4819,8 +4817,7 @@ mod test {
         };
         let symbol = Symbol::standalone("A".to_string(), None);
         let expr = make_big(SymbolExpr::Symbol(Arc::new(symbol.clone())));
-        let mut map = HashMap::new();
-        map.insert(&symbol, Value::Real(1.0));
+        let map = [(&symbol, Value::Real(1.0))].into_iter().collect();
         assert_eq!(expr.abs().bind(&map), 1.0);
     }
 
@@ -4850,8 +4847,7 @@ mod test {
         let start_expr = SymbolExpr::Symbol(Arc::new(symbol.clone()));
         let lhs = make_big_lhs(start_expr.clone());
         let rhs = make_big_rhs(start_expr.clone());
-        let mut map = HashMap::new();
-        map.insert(&symbol, Value::Real(1.0));
+        let map = [(&symbol, Value::Real(1.0))].into_iter().collect();
         assert_eq!(lhs.abs().bind(&map), 1.0);
         assert_eq!(rhs.abs().bind(&map), 1.0);
     }

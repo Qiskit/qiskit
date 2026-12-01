@@ -73,7 +73,7 @@ use pyo3::types::{IntoPyDict, PyDict, PyList, PyNone, PySet, PyTuple, PyType};
 #[cfg(feature = "py")]
 use pyo3::{PyTraverseError, PyVisit, import_exception, intern};
 
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use qiskit_util::IndexMap;
 use smallvec::SmallVec;
 use thiserror::Error;
@@ -1309,12 +1309,11 @@ impl CircuitData {
          -> Result<Param, CircuitDataError> {
             let new_expr = match value {
                 Param::Float(f) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Real(*f))]);
+                    let map = [(symbol, Value::Real(*f))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
                 Param::ParameterExpression(e) => {
-                    let map: HashMap<Symbol, ParameterExpression> =
-                        HashMap::from([(symbol.clone(), e.as_ref().clone())]);
+                    let map = [(symbol.clone(), e.as_ref().clone())].into_iter().collect();
                     expr.subs(&map, false)?
                 }
                 #[cfg(feature = "py")]
@@ -1324,12 +1323,10 @@ impl CircuitData {
                         // passed in directly instead of a float. This will be handled when we add
                         // int to the param enum to support dt target.
                         if let Ok(int) = ob.extract::<i64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Int(int))]);
+                            let map = [(symbol, Value::Int(int))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else if let Ok(c) = ob.extract::<Complex64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Complex(c))]);
+                            let map = [(symbol, Value::Complex(c))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else {
                             Err(PyTypeError::new_err(format!(
@@ -1340,7 +1337,7 @@ impl CircuitData {
                     })?
                 }
                 Param::Int(u) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Int(*u))]);
+                    let map = [(symbol, Value::Int(*u))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
             };
@@ -1349,7 +1346,7 @@ impl CircuitData {
         };
 
         #[cfg(feature = "py")]
-        let mut user_operations = HashMap::new();
+        let mut user_operations = hashbrown::HashMap::new();
         let mut uuids = Vec::new();
         // Mark blocks that we've already edited.
         let mut seen_blocks = HashSet::new();
@@ -2974,7 +2971,7 @@ impl PyCircuitData {
             .blocks
             .items()
             .map(|(bid, block)| (bid, self.inner.add_block(block.clone())))
-            .collect::<HashMap<_, _>>();
+            .collect::<hashbrown::HashMap<_, _>>();
         self.inner.data.reserve(other.data.len());
         for inst in other.iter() {
             self.inner.push(PackedInstruction {

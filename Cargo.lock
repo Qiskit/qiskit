@@ -2556,6 +2556,7 @@ dependencies = [
  "num-complex",
  "num-traits",
  "qiskit-circuit",
+ "qiskit-util",
  "rand 0.10.4",
  "rand_philox",
  "rustworkx-core",
