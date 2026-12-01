@@ -368,10 +368,16 @@ pub enum UnaryOp {
 
 impl UnaryOp {
     fn is_odd(&self) -> bool {
-        matches!(
-            self,
-            Self::Neg | Self::Sin | Self::Tan | Self::Atan | Self::Asin | Self::Sign | Self::Conj
-        )
+        match self {
+            Self::Neg
+            | Self::Sin
+            | Self::Tan
+            | Self::Atan
+            | Self::Asin
+            | Self::Sign
+            | Self::Conj => true,
+            Self::Cos | Self::Acos | Self::Log | Self::Abs | Self::Exp => false,
+        }
     }
 }
 
