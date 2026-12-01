@@ -366,6 +366,21 @@ pub enum UnaryOp {
     Conj,
 }
 
+impl UnaryOp {
+    fn is_odd(&self) -> bool {
+        match self {
+            Self::Neg
+            | Self::Sin
+            | Self::Tan
+            | Self::Atan
+            | Self::Asin
+            | Self::Sign
+            | Self::Conj => true,
+            Self::Cos | Self::Acos | Self::Log | Self::Abs | Self::Exp => false,
+        }
+    }
+}
+
 /// definition of binary operations
 #[derive(Debug, Clone, PartialEq)]
 pub enum BinaryOp {
@@ -1453,6 +1468,7 @@ impl SymbolExpr {
                         expr: rexpr,
                     } = rhs
                         && op == rop
+                        && op.is_odd()
                         && let Some(t) = expr.expand().add_opt(&rexpr.expand(), true)
                         && t.is_zero()
                     {
