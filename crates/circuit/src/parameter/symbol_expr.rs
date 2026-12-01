@@ -376,18 +376,7 @@ pub enum BinaryOp {
     Pow,
 }
 
-// whether `(lv op X) +- (rv rop X)` can be simplified by combining the shared term `X`
-#[inline(always)]
-fn shared_term_ops(op: &BinaryOp, rop: &BinaryOp) -> bool {
-    matches!(
-        (op, rop),
-        (BinaryOp::Add | BinaryOp::Sub, BinaryOp::Add | BinaryOp::Sub)
-            | (BinaryOp::Mul, BinaryOp::Mul)
-            | (BinaryOp::Div, BinaryOp::Div)
-    )
-}
-
-// maximum number of nodes for `expanded_eq` to compare the expanded form
+// maximum number of nodes for `bounded_expanded_eq` to compare the expanded form
 const EXPAND_COMPARE_MAX_NODES: usize = 32;
 
 // whether `expr` has at most `limit` nodes, visiting at most `limit + 1` of them
@@ -411,8 +400,8 @@ fn has_at_most_nodes(expr: &SymbolExpr, limit: usize) -> bool {
     true
 }
 
-// heuristic check whether `lhs` and `rhs` are equal after expansion
-fn expanded_eq(lhs: &SymbolExpr, rhs: &SymbolExpr) -> bool {
+/// Bounded check whether `lhs` and `rhs` are equal after expansion.
+fn bounded_expanded_eq(lhs: &SymbolExpr, rhs: &SymbolExpr) -> bool {
     if lhs.eq_exact(rhs) {
         return true;
     }
@@ -1377,6 +1366,146 @@ impl SymbolExpr {
         self.repr(true)
     }
 
+    /// `(lv op X) + (rv rop Y)` as a single term, if `op` and `rop` allow it and `X == Y`.
+    fn add_shared_term(&self, rhs: &SymbolExpr, recursive: bool) -> Option<SymbolExpr> {
+        let (
+            SymbolExpr::Binary {
+                op,
+                lhs: l_lhs,
+                rhs: l_rhs,
+            },
+            SymbolExpr::Binary {
+                op: rop,
+                lhs: r_lhs,
+                rhs: r_rhs,
+            },
+        ) = (self, rhs)
+        else {
+            return None;
+        };
+        let (SymbolExpr::Value(lv), SymbolExpr::Value(rv)) = (l_lhs.as_ref(), r_lhs.as_ref())
+        else {
+            return None;
+        };
+        let t = SymbolExpr::Value(lv + rv);
+        match (op, rop) {
+            // (lv + X) + (rv + X)  ->  t + 2*X
+            // (lv - X) + (rv - X)  ->  t - 2*X
+            (BinaryOp::Add, BinaryOp::Add) | (BinaryOp::Sub, BinaryOp::Sub)
+                if bounded_expanded_eq(l_rhs, r_rhs) =>
+            {
+                let two_signed = if matches!(op, BinaryOp::Add) { 2 } else { -2 };
+                let doubled_signed = _mul(
+                    SymbolExpr::Value(Value::Int(two_signed)),
+                    l_rhs.as_ref().clone(),
+                );
+                Some(if t.is_zero() {
+                    doubled_signed
+                } else {
+                    _add(t, doubled_signed)
+                })
+            }
+            // (lv + X) + (rv - X)  ->  X canceled -> (lv+rv) = t
+            // (lv - X) + (rv + X)  ->  X canceled -> (lv+rv) = t
+            (BinaryOp::Sub, BinaryOp::Add) | (BinaryOp::Add, BinaryOp::Sub)
+                if bounded_expanded_eq(l_rhs, r_rhs) =>
+            {
+                Some(t)
+            }
+            // (lv * X) + (rv * X)  ->  (lv+rv) * X = t * X
+            (BinaryOp::Mul, BinaryOp::Mul) if bounded_expanded_eq(l_rhs, r_rhs) => {
+                if t.is_zero() {
+                    return Some(SymbolExpr::Value(Value::Int(0)));
+                }
+                match t.mul_opt(l_rhs, recursive) {
+                    Some(e) => Some(e),
+                    None => Some(_mul(t, l_rhs.as_ref().clone())),
+                }
+            }
+            // (lv / X) + (rv / X)  ->  (lv+rv) / X = t / X
+            (BinaryOp::Div, BinaryOp::Div) if bounded_expanded_eq(l_rhs, r_rhs) => {
+                if t.is_zero() {
+                    return Some(SymbolExpr::Value(Value::Int(0)));
+                }
+                match t.div_opt(l_rhs, recursive) {
+                    Some(e) => Some(e),
+                    None => Some(_div(t, l_rhs.as_ref().clone())),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `(lv op X) - (rv rop Y)` as a single term, if `op` and `rop` allow it and `X == Y`.
+    fn sub_shared_term(&self, rhs: &SymbolExpr, recursive: bool) -> Option<SymbolExpr> {
+        let (
+            SymbolExpr::Binary {
+                op,
+                lhs: l_lhs,
+                rhs: l_rhs,
+            },
+            SymbolExpr::Binary {
+                op: rop,
+                lhs: r_lhs,
+                rhs: r_rhs,
+            },
+        ) = (self, rhs)
+        else {
+            return None;
+        };
+        let (SymbolExpr::Value(lv), SymbolExpr::Value(rv)) = (l_lhs.as_ref(), r_lhs.as_ref())
+        else {
+            return None;
+        };
+        let t = SymbolExpr::Value(lv - rv);
+        match (op, rop) {
+            // (lv + X) - (rv + X)  ->  X canceled -> (lv-rv) = t
+            // (lv - X) - (rv - X)  ->  X canceled -> (lv-rv) = t
+            (BinaryOp::Add, BinaryOp::Add) | (BinaryOp::Sub, BinaryOp::Sub)
+                if bounded_expanded_eq(l_rhs, r_rhs) =>
+            {
+                Some(t)
+            }
+            // (lv - X) - (rv + X)  ->  (lv-rv) - 2*X = t - 2*X
+            // (lv + X) - (rv - X)  ->  (lv-rv) + 2*X = t + 2*X
+            (BinaryOp::Sub, BinaryOp::Add) | (BinaryOp::Add, BinaryOp::Sub)
+                if bounded_expanded_eq(l_rhs, r_rhs) =>
+            {
+                let two_signed = if matches!(op, BinaryOp::Sub) { -2 } else { 2 };
+                let doubled_signed = _mul(
+                    SymbolExpr::Value(Value::Int(two_signed)),
+                    l_rhs.as_ref().clone(),
+                );
+                Some(if t.is_zero() {
+                    doubled_signed
+                } else {
+                    _add(t, doubled_signed)
+                })
+            }
+            // (lv * X) - (rv * X)  ->  (lv-rv) * X = t * X
+            (BinaryOp::Mul, BinaryOp::Mul) if bounded_expanded_eq(l_rhs, r_rhs) => {
+                if t.is_zero() {
+                    return Some(SymbolExpr::Value(Value::Int(0)));
+                }
+                match t.mul_opt(l_rhs, recursive) {
+                    Some(e) => Some(e),
+                    None => Some(_mul(t, l_rhs.as_ref().clone())),
+                }
+            }
+            // (lv / X) - (rv / X)  ->  (lv-rv) / X = t / X
+            (BinaryOp::Div, BinaryOp::Div) if bounded_expanded_eq(l_rhs, r_rhs) => {
+                if t.is_zero() {
+                    return Some(SymbolExpr::Value(Value::Int(0)));
+                }
+                match t.div_opt(l_rhs, recursive) {
+                    Some(e) => Some(e),
+                    None => Some(_div(t, l_rhs.as_ref().clone())),
+                }
+            }
+            _ => None,
+        }
+    }
+
     // Add with heuristic optimization
     fn add_opt(&self, rhs: &SymbolExpr, recursive: bool) -> Option<SymbolExpr> {
         crate::stack::grow(|| self.add_opt_inner(rhs, recursive))
@@ -1563,62 +1692,20 @@ impl SymbolExpr {
                             r_rhs.as_ref(),
                         ) {
                             // shared terms (lv op X) + (rv op X)
-                            (SymbolExpr::Value(lv), _, SymbolExpr::Value(rv), _) => {
-                                if shared_term_ops(op, rop) && expanded_eq(l_rhs, r_rhs) {
-                                    let t = SymbolExpr::Value(lv + rv);
-                                    match (op, rop) {
-                                        // (lv + X) + (rv + X)  ->  t + 2*X
-                                        // (lv - X) + (rv - X)  ->  t - 2*X
-                                        (BinaryOp::Add, BinaryOp::Add)
-                                        | (BinaryOp::Sub, BinaryOp::Sub) => {
-                                            let two_signed =
-                                                if matches!(op, BinaryOp::Add) { 2 } else { -2 };
-                                            let doubled_signed = _mul(
-                                                SymbolExpr::Value(Value::Int(two_signed)),
-                                                l_rhs.as_ref().clone(),
-                                            );
-                                            return Some(if t.is_zero() {
-                                                doubled_signed
-                                            } else {
-                                                _add(t, doubled_signed)
-                                            });
-                                        }
-                                        // (lv + X) + (rv - X)  ->  X canceled -> (lv+rv) = t
-                                        // (lv - X) + (rv + X)  ->  X canceled -> (lv+rv) = t
-                                        (BinaryOp::Sub, BinaryOp::Add)
-                                        | (BinaryOp::Add, BinaryOp::Sub) => {
-                                            return Some(t);
-                                        }
-                                        // (lv * X) + (rv * X)  ->  (lv+rv) * X = t * X
-                                        (BinaryOp::Mul, BinaryOp::Mul) => {
-                                            if t.is_zero() {
-                                                return Some(SymbolExpr::Value(Value::Int(0)));
-                                            }
-                                            return match t.mul_opt(l_rhs, recursive) {
-                                                Some(e) => Some(e),
-                                                None => Some(_mul(t, l_rhs.as_ref().clone())),
-                                            };
-                                        }
-                                        // (lv / X) + (rv / X)  ->  (lv+rv) / X = t / X
-                                        (BinaryOp::Div, BinaryOp::Div) => {
-                                            if t.is_zero() {
-                                                return Some(SymbolExpr::Value(Value::Int(0)));
-                                            }
-                                            return match t.div_opt(l_rhs, recursive) {
-                                                Some(e) => Some(e),
-                                                None => Some(_div(t, l_rhs.as_ref().clone())),
-                                            };
-                                        }
-                                        (_, _) => (),
-                                    }
+                            (SymbolExpr::Value(_), _, SymbolExpr::Value(_), _) => {
+                                if let Some(e) = self.add_shared_term(rhs, recursive) {
+                                    return Some(e);
                                 }
                             }
                             // (X / lv) + (Y / rv) ->  (rv*X + lv*Y) / (lv*rv)
                             // only when X == +-Y, so add_opt collapses (rv*X + lv*Y) into a single term
                             (_, SymbolExpr::Value(lv), _, SymbolExpr::Value(rv)) => {
                                 if let (BinaryOp::Div, BinaryOp::Div) = (op, rop)
-                                    && (expanded_eq(l_lhs, r_lhs)
-                                        || expanded_eq(&_neg(l_lhs.as_ref().clone()), r_lhs))
+                                    && (bounded_expanded_eq(l_lhs, r_lhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_lhs.as_ref().clone()),
+                                            r_lhs,
+                                        ))
                                 {
                                     let tl = _mul(SymbolExpr::Value(*rv), l_lhs.as_ref().clone());
                                     let tr = _mul(SymbolExpr::Value(*lv), r_lhs.as_ref().clone());
@@ -1633,8 +1720,11 @@ impl SymbolExpr {
                             // rewrite Div as Mul when X == +-Y so add_opt collapses them into a single term
                             (SymbolExpr::Value(_), _, _, SymbolExpr::Value(rv)) => {
                                 if let (BinaryOp::Mul, BinaryOp::Div) = (op, rop)
-                                    && (expanded_eq(l_rhs, r_lhs)
-                                        || expanded_eq(&_neg(l_rhs.as_ref().clone()), r_lhs))
+                                    && (bounded_expanded_eq(l_rhs, r_lhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_rhs.as_ref().clone()),
+                                            r_lhs,
+                                        ))
                                 {
                                     let r = _mul(
                                         SymbolExpr::Value(Value::Real(1.0) / *rv),
@@ -1649,8 +1739,11 @@ impl SymbolExpr {
                             // rewrite Div as Mul when X == +-Y so add_opt collapses them into a single term
                             (_, SymbolExpr::Value(lv), SymbolExpr::Value(_), _) => {
                                 if let (BinaryOp::Div, BinaryOp::Mul) = (op, rop)
-                                    && (expanded_eq(l_lhs, r_rhs)
-                                        || expanded_eq(&_neg(l_lhs.as_ref().clone()), r_rhs))
+                                    && (bounded_expanded_eq(l_lhs, r_rhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_lhs.as_ref().clone()),
+                                            r_rhs,
+                                        ))
                                 {
                                     let l = _mul(
                                         SymbolExpr::Value(Value::Real(1.0) / *lv),
@@ -1666,7 +1759,7 @@ impl SymbolExpr {
 
                         if op == rop
                             && let Some(e) = rhs.neg_opt()
-                            && expanded_eq(self, &e)
+                            && bounded_expanded_eq(self, &e)
                         {
                             return Some(SymbolExpr::Value(Value::Int(0)));
                         }
@@ -1977,62 +2070,20 @@ impl SymbolExpr {
                             r_rhs.as_ref(),
                         ) {
                             // shared terms: (lv op X) - (rv op X)
-                            (SymbolExpr::Value(lv), _, SymbolExpr::Value(rv), _) => {
-                                if shared_term_ops(op, rop) && expanded_eq(l_rhs, r_rhs) {
-                                    let t = SymbolExpr::Value(lv - rv);
-                                    match (op, rop) {
-                                        // (lv + X) - (rv + X)  ->  X canceled -> (lv-rv) = t
-                                        // (lv - X) - (rv - X)  ->  X canceled -> (lv-rv) = t
-                                        (BinaryOp::Add, BinaryOp::Add)
-                                        | (BinaryOp::Sub, BinaryOp::Sub) => {
-                                            return Some(t);
-                                        }
-                                        // (lv - X) - (rv + X)  ->  (lv-rv) - 2*X = t - 2*X
-                                        // (lv + X) - (rv - X)  ->  (lv-rv) + 2*X = t + 2*X
-                                        (BinaryOp::Sub, BinaryOp::Add)
-                                        | (BinaryOp::Add, BinaryOp::Sub) => {
-                                            let two_signed =
-                                                if matches!(op, BinaryOp::Sub) { -2 } else { 2 };
-                                            let doubled_signed = _mul(
-                                                SymbolExpr::Value(Value::Int(two_signed)),
-                                                l_rhs.as_ref().clone(),
-                                            );
-                                            return Some(if t.is_zero() {
-                                                doubled_signed
-                                            } else {
-                                                _add(t, doubled_signed)
-                                            });
-                                        }
-                                        // (lv * X) - (rv * X)  ->  (lv-rv) * X = t * X
-                                        (BinaryOp::Mul, BinaryOp::Mul) => {
-                                            if t.is_zero() {
-                                                return Some(SymbolExpr::Value(Value::Int(0)));
-                                            }
-                                            return match t.mul_opt(l_rhs, recursive) {
-                                                Some(e) => Some(e),
-                                                None => Some(_mul(t, l_rhs.as_ref().clone())),
-                                            };
-                                        }
-                                        // (lv / X) - (rv / X)  ->  (lv-rv) / X = t / X
-                                        (BinaryOp::Div, BinaryOp::Div) => {
-                                            if t.is_zero() {
-                                                return Some(SymbolExpr::Value(Value::Int(0)));
-                                            }
-                                            return match t.div_opt(l_rhs, recursive) {
-                                                Some(e) => Some(e),
-                                                None => Some(_div(t, l_rhs.as_ref().clone())),
-                                            };
-                                        }
-                                        (_, _) => (),
-                                    }
+                            (SymbolExpr::Value(_), _, SymbolExpr::Value(_), _) => {
+                                if let Some(e) = self.sub_shared_term(rhs, recursive) {
+                                    return Some(e);
                                 }
                             }
                             // (X / lv) - (Y / rv) -> (rv*X - lv*Y) / (lv*rv)
                             // only when X == +-Y, so sub_opt collapses rv*X - lv*Y into a single term
                             (_, SymbolExpr::Value(lv), _, SymbolExpr::Value(rv)) => {
                                 if let (BinaryOp::Div, BinaryOp::Div) = (op, rop)
-                                    && (expanded_eq(l_lhs, r_lhs)
-                                        || expanded_eq(&_neg(l_lhs.as_ref().clone()), r_lhs))
+                                    && (bounded_expanded_eq(l_lhs, r_lhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_lhs.as_ref().clone()),
+                                            r_lhs,
+                                        ))
                                 {
                                     let tl = _mul(SymbolExpr::Value(*rv), l_lhs.as_ref().clone());
                                     let tr = _mul(SymbolExpr::Value(*lv), r_lhs.as_ref().clone());
@@ -2047,8 +2098,11 @@ impl SymbolExpr {
                             // rewrite the Div as a Mul only when X == +-Y so sub_opt collapses them
                             (SymbolExpr::Value(_), _, _, SymbolExpr::Value(rv)) => {
                                 if let (BinaryOp::Mul, BinaryOp::Div) = (op, rop)
-                                    && (expanded_eq(l_rhs, r_lhs)
-                                        || expanded_eq(&_neg(l_rhs.as_ref().clone()), r_lhs))
+                                    && (bounded_expanded_eq(l_rhs, r_lhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_rhs.as_ref().clone()),
+                                            r_lhs,
+                                        ))
                                 {
                                     let r = _mul(
                                         SymbolExpr::Value(Value::Real(1.0) / *rv),
@@ -2063,8 +2117,11 @@ impl SymbolExpr {
                             // rewrite the Div as a Mul only when X == +-Y so sub_opt collapses them
                             (_, SymbolExpr::Value(lv), SymbolExpr::Value(_), _) => {
                                 if let (BinaryOp::Div, BinaryOp::Mul) = (op, rop)
-                                    && (expanded_eq(l_lhs, r_rhs)
-                                        || expanded_eq(&_neg(l_lhs.as_ref().clone()), r_rhs))
+                                    && (bounded_expanded_eq(l_lhs, r_rhs)
+                                        || bounded_expanded_eq(
+                                            &_neg(l_lhs.as_ref().clone()),
+                                            r_rhs,
+                                        ))
                                 {
                                     let l = _mul(
                                         SymbolExpr::Value(Value::Real(1.0) / *lv),
@@ -2078,7 +2135,7 @@ impl SymbolExpr {
                             (_, _, _, _) => (),
                         }
 
-                        if op == rop && expanded_eq(self, rhs) {
+                        if op == rop && bounded_expanded_eq(self, rhs) {
                             return Some(SymbolExpr::Value(Value::Int(0)));
                         }
                     } else if let SymbolExpr::Symbol(r) = rhs
