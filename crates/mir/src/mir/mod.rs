@@ -117,6 +117,11 @@ impl Mir {
                 .verify(&self.resource_table, &self.symbol_table)
         })?)
     }
+
+    /// Get a displayable view of Mir using the given options.
+    pub fn display_with(&self, options: MirDisplayOptions) -> MirDisplay<'_> {
+        MirDisplay { mir: self, options }
+    }
 }
 
 impl Default for Mir {
@@ -139,12 +144,65 @@ pub enum MirVerificationError {
     // SymbolTable, ResourceTable, etc)
 }
 
-impl std::fmt::Display for Mir {
+/// Options controlling how a Mir is printed.
+#[derive(Clone, Debug)]
+pub struct MirDisplayOptions {
+    /// The header line to print before everything else; None omits the header.
+    pub header: Option<String>,
+    /// Whether to print the resource table (qids).
+    pub resource_table: bool,
+    /// Whether to print the symbol table (classical symbols).
+    pub symbol_table: bool,
+    /// Whether to print the instructions.
+    pub instructions: bool,
+}
+
+impl Default for MirDisplayOptions {
+    fn default() -> Self {
+        Self {
+            header: Some("mir, @circuit".to_string()),
+            resource_table: true,
+            symbol_table: true,
+            instructions: true,
+        }
+    }
+}
+
+pub struct MirDisplay<'a> {
+    mir: &'a Mir,
+    options: MirDisplayOptions,
+}
+
+impl std::fmt::Display for MirDisplay<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for node in self.instructions.iter_main() {
-            writeln!(f, "{}", node.weight())?;
+        if let Some(header) = &self.options.header {
+            writeln!(f, "{header}")?;
+        }
+
+        if self.options.resource_table {
+            for (qid, info) in self.mir.resource_table.iter_qids() {
+                writeln!(f, "{qid}, {}", info.layout())?;
+            }
+        }
+
+        if self.options.symbol_table {
+            for sym in self.mir.symbol_table.iter() {
+                writeln!(f, "{sym}")?;
+            }
+        }
+
+        if self.options.instructions {
+            for node in self.mir.instructions.iter_main() {
+                writeln!(f, "{}", node.weight())?;
+            }
         }
         Ok(())
+    }
+}
+
+impl std::fmt::Display for Mir {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.display_with(MirDisplayOptions::default()).fmt(f)
     }
 }
 
@@ -203,14 +261,14 @@ mod tests {
         let mut virtual_mir = Mir::new();
         let qid = virtual_mir
             .resource_table_mut()
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
+            .add_qid(QidInfo::base(1))
             .unwrap();
         assert_eq!(qid.space(), QidSpace::Virtual);
 
         let mut physical_mir = Mir::with_space(QidSpace::Physical);
         let qid = physical_mir
             .resource_table_mut()
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
+            .add_qid(QidInfo::base(1))
             .unwrap();
         assert_eq!(qid.space(), QidSpace::Physical);
     }
@@ -218,10 +276,7 @@ mod tests {
     #[test]
     fn test_bad_instruction() {
         let mut mir = Mir::new();
-        let qid = mir
-            .resource_table_mut()
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
+        let qid = mir.resource_table_mut().add_qid(QidInfo::base(1)).unwrap();
         mir.instructions_mut().push_back(MirInstruction::new(
             MirOp::PauliRotation(PauliRotation::new(
                 PauliString::new(vec![Pauli::X; 2]),
@@ -245,9 +300,7 @@ mod tests {
     fn test_replace_instructions_qids() {
         let mut mir = Mir::new();
         for _ in 0..3 {
-            mir.resource_table_mut()
-                .add_qid(QidInfo::new(BitLayout::Base(1)))
-                .unwrap();
+            mir.resource_table_mut().add_qid(QidInfo::base(1)).unwrap();
         }
         // add instruction on [0,1]
         mir.instructions_mut().push_back(MirInstruction::new(

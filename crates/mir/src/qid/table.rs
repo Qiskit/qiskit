@@ -240,39 +240,18 @@ impl ResourceTable {
     ///
     /// Returns the error variant with a [`Qid`] that was not present in the table, if one is
     /// encountered before the question of overlap is resolved.
+    ///
+    /// If you need to do this a lot, create a reusable [`OverlapChecker`] to re-use the working
+    /// allocations.
+    #[inline]
     pub fn try_overlap(&self, qids: impl IntoIterator<Item = Qid>) -> Result<bool, Qid> {
-        let mut qids = qids.into_iter();
-        // We need at least two qids for it to be possible to have an overlap.
-        let Some(first) = qids.next() else {
-            return Ok(false);
-        };
-        let Some(second) = qids.next() else {
-            // There can't be an overlap, but `first` might not be a valid qid for this table.
-            return self.index_from_qid(first).map(|_| false).ok_or(first);
-        };
-        // TODO: this is a pretty clear candidate for future optimisation.  There are several
-        // straightforward possibilities that might be suitable:
-        // - share the workspace between multiple calls (little-to-no downside other than potential
-        //   cache invalidation of the `VisitMap`).
-        // - cache the reachable leaves for each node directly (risks huge memory explosion).
-        // - use a custom DFS that tracks the visit map with a "generation", so we don't have to
-        //   reset it between nodes (though that uses more memory).
-        let mut leaves = HashSet::<NodeIndex>::new();
-        // Use pre-order not post-order because that (in theory) short-circuits faster.
-        let mut dfs = visit::Dfs::empty(&self.qids);
-        for qid in [first, second].into_iter().chain(qids) {
-            dfs.reset(&self.qids);
-            dfs.move_to(self.index_from_qid(qid).ok_or(qid)?);
-            for idx in visit::Walker::iter(&mut dfs, &self.qids) {
-                if self.qids.first_edge(idx, Direction::Outgoing).is_none() && !leaves.insert(idx) {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
+        OverlapChecker::new(self).try_overlap(qids)
     }
 
     /// Check if there is any aliasing in a series of [`Qid`]s.
+    ///
+    /// If you need to do this a lot, create a reusable [`OverlapChecker`] to re-use the working
+    /// allocations.
     ///
     /// # Panics
     ///
@@ -314,6 +293,81 @@ impl ops::Index<Qid> for ResourceTable {
     }
 }
 
+// This is just for legibility purposes in describing the `OverlapChecker`.
+type QidGraph<'a> = &'a Graph<QidInfo, ()>;
+
+/// A reusable object for checking [`Qid`] overlaps.
+///
+/// This maintains an internal set of backing allocations, which are re-used between calls.
+pub struct OverlapChecker<'a> {
+    table: &'a ResourceTable,
+    leaves: HashSet<NodeIndex>,
+    dfs: visit::Dfs<
+        <QidGraph<'a> as visit::GraphBase>::NodeId,
+        <QidGraph<'a> as visit::Visitable>::Map,
+    >,
+}
+impl<'a> OverlapChecker<'a> {
+    pub fn new(table: &'a ResourceTable) -> Self {
+        Self {
+            table,
+            leaves: HashSet::new(),
+            dfs: visit::Dfs::empty(&table.qids),
+        }
+    }
+}
+impl OverlapChecker<'_> {
+    /// Check if there is any aliasing in a series of [`Qid`]s.
+    ///
+    /// Returns the error variant with a [`Qid`] that was not present in the table, if one is
+    /// encountered before the question of overlap is resolved.
+    pub fn try_overlap(&mut self, qids: impl IntoIterator<Item = Qid>) -> Result<bool, Qid> {
+        let qid_graph = &self.table.qids;
+        let mut qids = qids.into_iter();
+        // We need at least two qids for it to be possible to have an overlap.
+        let Some(first) = qids.next() else {
+            return Ok(false);
+        };
+        let Some(second) = qids.next() else {
+            // There can't be an overlap, but `first` might not be a valid qid for this table.
+            return self.table.index_from_qid(first).map(|_| false).ok_or(first);
+        };
+
+        // TODO: this is a pretty clear candidate for future optimisation.  There are several
+        // straightforward possibilities that might be suitable:
+        // - cache the reachable leaves for each node directly (risks huge memory explosion).
+        // - use a custom DFS that tracks the visit map with a "generation", so we don't have to
+        //   reset it between nodes (though that uses more memory).
+
+        self.leaves.clear();
+        // Use pre-order not post-order because that (in theory) short-circuits faster.
+        for qid in [first, second].into_iter().chain(qids) {
+            self.dfs.reset(qid_graph);
+            self.dfs.move_to(self.table.index_from_qid(qid).ok_or(qid)?);
+            for idx in visit::Walker::iter(&mut self.dfs, qid_graph) {
+                if qid_graph.first_edge(idx, Direction::Outgoing).is_none()
+                    && !self.leaves.insert(idx)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Check if there is any aliasing in a series of [`Qid`]s.
+    ///
+    /// # Panics
+    ///
+    /// If any of the qids are not present in the table.  If you can't ensure that, use
+    /// [`try_overlap`](Self::try_overlap) instead.
+    #[inline]
+    pub fn overlap(&mut self, qids: impl IntoIterator<Item = Qid>) -> bool {
+        self.try_overlap(qids)
+            .expect("caller should ensure all qids are present")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,8 +375,7 @@ mod tests {
 
     #[test]
     fn add_qid_invalid() {
-        let single_alias_info =
-            |qid, bit| QidInfo::new(BitLayout::Alias([Some(QidBit::new(qid, bit))].into()));
+        let single_alias_info = |bit| QidInfo::new(BitLayout::Alias([Some(bit)].into()));
 
         let mut table = ResourceTable::new(QidSpace::Virtual);
 
@@ -330,7 +383,7 @@ mod tests {
         assert!(
             matches!(
                 table
-                    .add_qid(single_alias_info(next, 0))
+                    .add_qid(single_alias_info(next.bit(0)))
                     .unwrap_err()
                     .kind(),
                 AddQidErrorKind::AbsentQid(q) if q == next,
@@ -342,7 +395,7 @@ mod tests {
         assert!(
             matches!(
                 table
-                    .add_qid(single_alias_info(Qid::phys(0), 0))
+                    .add_qid(single_alias_info(Qid::phys(0).bit( 0)))
                     .unwrap_err()
                     .kind(),
                 AddQidErrorKind::AbsentQid(q) if q == Qid::phys(0),
@@ -351,10 +404,9 @@ mod tests {
         );
         assert_eq!(table.next_qid().unwrap(), next, "failure should not mutate");
 
-        let good = table.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let good = table.add_qid(QidInfo::base(1)).unwrap();
         let next = table.next_qid().unwrap();
-        let duplicate_qid =
-            BitLayout::Alias([Some(QidBit::new(good, 0)), Some(QidBit::new(good, 0))].into());
+        let duplicate_qid = BitLayout::Alias([Some(good.bit(0)), Some(good.bit(0))].into());
         assert!(
             matches!(
                 table
@@ -367,23 +419,22 @@ mod tests {
         );
         assert_eq!(table.next_qid().unwrap(), next, "failure should not mutate");
 
-        let oob_bit =
-            BitLayout::Alias([Some(QidBit::new(good, 0)), Some(QidBit::new(good, 1))].into());
+        let oob_bit = BitLayout::Alias([Some(good.bit(0)), Some(good.bit(1))].into());
         assert!(
             matches!(
                 table.add_qid(QidInfo::new(oob_bit)).unwrap_err().kind(),
-                AddQidErrorKind::BadIndex(bit) if bit == QidBit::new(good, 1)
+                AddQidErrorKind::BadIndex(bit) if bit == good.bit(1)
             ),
             "layout references out-of-range bit"
         );
         assert_eq!(table.next_qid().unwrap(), next, "failure should not mutate");
 
-        let abstract_qid = table.add_qid(QidInfo::new(BitLayout::Abstract)).unwrap();
+        let abstract_qid = table.add_qid(QidInfo::widthless()).unwrap();
         let next = table.next_qid().unwrap();
         assert!(
             matches!(
                 table
-                    .add_qid(single_alias_info(abstract_qid, 0))
+                    .add_qid(single_alias_info(abstract_qid.bit(0)))
                     .unwrap_err()
                     .kind(),
                 AddQidErrorKind::BadBase(q) if q == abstract_qid,
@@ -392,12 +443,12 @@ mod tests {
         );
         assert_eq!(table.next_qid().unwrap(), next, "failure should not mutate");
 
-        let alias_qid = table.add_qid(single_alias_info(good, 0)).unwrap();
+        let alias_qid = table.add_qid(single_alias_info(good.bit(0))).unwrap();
         let next = table.next_qid().unwrap();
         assert!(
             matches!(
                 table
-                    .add_qid(single_alias_info(alias_qid, 0))
+                    .add_qid(single_alias_info(alias_qid.bit(0)))
                     .unwrap_err()
                     .kind(),
                 AddQidErrorKind::BadBase(q) if q == alias_qid,
@@ -406,12 +457,12 @@ mod tests {
         );
         assert_eq!(table.next_qid().unwrap(), next, "failure should not mutate");
 
-        let two_bit_qid = table.add_qid(QidInfo::new(BitLayout::Base(2))).unwrap();
+        let two_bit_qid = table.add_qid(QidInfo::base(2)).unwrap();
         let next = table.next_qid().unwrap();
         assert!(
             matches!(
                 table
-                    .add_qid(single_alias_info(two_bit_qid, 1))
+                    .add_qid(single_alias_info(two_bit_qid.bit(1)))
                     .unwrap_err()
                     .kind(),
                 AddQidErrorKind::IncompleteUse(q) if q == two_bit_qid,
@@ -426,18 +477,14 @@ mod tests {
         let mut table = ResourceTable::with_capacity(QidSpace::Virtual, 8, 16);
         let base_width = 2;
         let bases = (0..4)
-            .map(|_| {
-                table
-                    .add_qid(QidInfo::new(BitLayout::Base(base_width)))
-                    .unwrap()
-            })
+            .map(|_| table.add_qid(QidInfo::base(base_width)).unwrap())
             .collect::<Vec<_>>();
         assert!(!table.overlap(bases.iter().copied()));
 
         let flat_layout = QidInfo::new(BitLayout::Alias(
             bases
                 .iter()
-                .flat_map(|&qid| (0..base_width).map(move |bit| Some(QidBit::new(qid, bit))))
+                .flat_map(|&qid| (0..base_width).map(move |bit| Some(qid.bit(bit))))
                 .collect(),
         ));
         let flat_qid = table.add_qid(flat_layout).unwrap();
@@ -445,12 +492,12 @@ mod tests {
 
         let with_holes_layout = QidInfo::new(BitLayout::Alias(
             [
-                Some(QidBit::new(bases[0], 0)),
-                Some(QidBit::new(bases[0], 1)),
+                Some(bases[0].bit(0)),
+                Some(bases[0].bit(1)),
                 None,
                 None,
-                Some(QidBit::new(bases[1], 1)),
-                Some(QidBit::new(bases[1], 0)),
+                Some(bases[1].bit(1)),
+                Some(bases[1].bit(0)),
             ]
             .into(),
         ));
@@ -478,7 +525,7 @@ mod tests {
     fn overlap_simple() {
         let mut table = ResourceTable::with_capacity(QidSpace::Physical, 8, 16);
         let qids = (0..8)
-            .map(|_| table.add_qid(QidInfo::new(BitLayout::Abstract)).unwrap())
+            .map(|_| table.add_qid(QidInfo::widthless()).unwrap())
             .collect::<Vec<_>>();
         assert!(!table.overlap(qids.iter().copied()));
 
@@ -488,11 +535,12 @@ mod tests {
             "should be idempotent"
         );
         table.mark_contains(qids[2], qids[1]).unwrap();
-        assert!(table.overlap([qids[2], qids[0]]));
-        assert!(table.overlap([qids[0], qids[2]]));
-        assert!(table.overlap([qids[2], qids[1]]));
-        assert!(table.overlap([qids[1], qids[2]]));
-        assert!(!table.overlap([qids[0], qids[1]]));
+        let mut checker = OverlapChecker::new(&table);
+        assert!(checker.overlap([qids[2], qids[0]]));
+        assert!(checker.overlap([qids[0], qids[2]]));
+        assert!(checker.overlap([qids[2], qids[1]]));
+        assert!(checker.overlap([qids[1], qids[2]]));
+        assert!(!checker.overlap([qids[0], qids[1]]));
 
         table.mark_contains(qids[3], qids[0]).unwrap();
         assert!(table.overlap([qids[2], qids[3]]), "both touch Qid(p:0)");
@@ -537,12 +585,13 @@ mod tests {
             table.try_overlap([Qid::virt(0), qids[0]]),
             Err(q) if q == Qid::virt(0)
         ));
+        let mut checker = OverlapChecker::new(&table);
         assert!(matches!(
-            table.try_overlap([qids[0], qids[1], Qid::virt(0)]),
+            checker.try_overlap([qids[0], qids[1], Qid::virt(0)]),
             Err(q) if q == Qid::virt(0)
         ));
         assert!(matches!(
-            table.try_overlap([qids[0], qids[1], table.next_qid().unwrap()]),
+            checker.try_overlap([qids[0], qids[1], table.next_qid().unwrap()]),
             Err(q) if q == table.next_qid().unwrap(),
         ));
     }
@@ -551,7 +600,7 @@ mod tests {
     fn overlap_implicit_layout() {
         let mut table = ResourceTable::with_capacity(QidSpace::Physical, 8, 16);
         let bases = (0..4)
-            .map(|_| table.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap())
+            .map(|_| table.add_qid(QidInfo::base(1)).unwrap())
             .collect::<Vec<_>>();
         let aliases = [
             [bases[0], bases[1]],
@@ -561,7 +610,7 @@ mod tests {
         .map(|[l, r]| {
             table
                 .add_qid(QidInfo::new(BitLayout::Alias(
-                    [Some(QidBit::new(l, 0)), Some(QidBit::new(r, 0))].into(),
+                    [Some(l.bit(0)), Some(r.bit(0))].into(),
                 )))
                 .unwrap()
         });
@@ -574,7 +623,7 @@ mod tests {
     fn mark_contains_invalids() {
         let mut table = ResourceTable::new(QidSpace::Virtual);
         let qids = (0..4)
-            .map(|_| table.add_qid(QidInfo::new(BitLayout::Abstract)).unwrap())
+            .map(|_| table.add_qid(QidInfo::widthless()).unwrap())
             .collect::<Vec<_>>();
 
         assert!(
@@ -612,28 +661,24 @@ mod tests {
         assert!(table.verify_single_bit_base_qids().is_ok());
 
         // single base qid with width 1
-        let base = table.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let base = table.add_qid(QidInfo::base(1)).unwrap();
         assert!(table.verify_single_bit_base_qids().is_ok());
 
         // Abstract
         let mut with_abstract = table.clone();
-        with_abstract
-            .add_qid(QidInfo::new(BitLayout::Abstract))
-            .unwrap();
+        with_abstract.add_qid(QidInfo::widthless()).unwrap();
         assert!(with_abstract.verify_single_bit_base_qids().is_err());
 
         // Alias
         let mut with_alias = table.clone();
         with_alias
-            .add_qid(QidInfo::new(BitLayout::Alias(
-                [Some(QidBit::new(base, 0))].into(),
-            )))
+            .add_qid(QidInfo::new(BitLayout::Alias([Some(base.bit(0))].into())))
             .unwrap();
         assert!(with_alias.verify_single_bit_base_qids().is_err());
 
         // Base with width > 1
         let mut with_wide = table.clone();
-        with_wide.add_qid(QidInfo::new(BitLayout::Base(2))).unwrap();
+        with_wide.add_qid(QidInfo::base(2)).unwrap();
         assert!(with_wide.verify_single_bit_base_qids().is_err());
     }
 }
