@@ -202,9 +202,7 @@ class ProductFormula(EvolutionSynthesis):
                 local_pauli = (pauli_string, list(range(len(qubits))), coeff)
 
                 # build the circuit Rust-side
-                data = pauli_evolution(
-                    len(qubits), [local_pauli], False, self._cx_structure
-                )
+                data = pauli_evolution(len(qubits), [local_pauli], False, self._cx_structure)
                 evo = QuantumCircuit._from_circuit_data(data)
 
                 # and append it to the circuit with the correct label
