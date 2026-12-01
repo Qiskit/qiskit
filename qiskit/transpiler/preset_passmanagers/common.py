@@ -575,6 +575,8 @@ def generate_translation_passmanager(
     # Our built-ins don't 100% guarantee that 2q gate direction is respected, so we might need to
     # run a little bit of fix up on them.  `GateDirection` doesn't guarantee that 1q gates are
     # ISA safe after it runs, so we need another run too.
+    if target is not None:
+        coupling_map = target.build_coupling_map()
     if (coupling_map and not coupling_map.is_symmetric) or (
         target is not None and target.get_non_global_operation_names(strict_direction=True)
     ):
