@@ -1130,6 +1130,9 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 Rust lint and formatting checks are included in the `tox -elint` command. For CI to pass you will need both checks to pass without any warnings or errors. Note that this command checks the code but won't apply any modifications, if you need to update formatting, you'll need to run `cargo fmt`.
 
+Additionally, CI runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) to validate the Rust dependencies comply with project policies. You can run this locally with `cargo deny check bans licenses sources` which may
+require installing cargo deny if you haven't already with `cargo install --locked cargo-deny`. Typically running this will only be necessary if you are modifying the Rust dependencies in a change.
+
 ### C style and lint
 
 Qiskit uses [clang-format](https://clang.llvm.org/docs/ClangFormat.html) to format C code.
