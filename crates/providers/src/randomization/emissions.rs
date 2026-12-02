@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::ToPythonOperation;
 use qiskit_circuit::operations::{CustomOperation, Operation};
 use qiskit_circuit::packed_instruction::PackedInstruction;
 
@@ -216,6 +218,9 @@ impl CustomOperation for Emit {
     }
 }
 
+#[cfg(feature = "py")]
+impl ToPythonOperation for Emit {}
+
 /// Why an instruction could not be collected.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CollectError {
@@ -375,6 +380,9 @@ impl CustomOperation for Collect {
         false
     }
 }
+
+#[cfg(feature = "py")]
+impl ToPythonOperation for Collect {}
 
 #[cfg(test)]
 mod tests {
