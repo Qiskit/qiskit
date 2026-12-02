@@ -33,7 +33,7 @@ use thiserror::Error;
 
 use super::{ProgramOp, QISKIT};
 use crate::tensor::{
-    DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType, broadcast_dims,
+    BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType, broadcast_dims,
     broadcast_shape, dim_shape,
 };
 
@@ -245,6 +245,27 @@ impl Layout {
     /// Return how many values are in the output.
     fn len(&self) -> usize {
         self.shape.iter().product()
+    }
+
+    /// Return where each row starts if every row is a run of consecutive values from one key.
+    ///
+    /// A row is the whole last axis at one index of the leading axes. This returns `None` if the
+    /// key changes along the last axis, if the last axis has length one, or if there is no last
+    /// axis.
+    ///
+    /// The returned layout is this one with the last axis removed and the same strides. Its
+    /// [`sources`](Self::sources) yields the key and payload index of the first output of each
+    /// row. The row that starts at `(key, start)` holds values `start..start + n` of that key,
+    /// where `n` is the length of the last axis. For one key and a payload of shape `[3, 20]`, it
+    /// yields `(0, 0)`, `(0, 20)` and `(0, 40)`.
+    fn row_starts(&self) -> Option<Layout> {
+        let (&key_stride, key_strides) = self.key_strides.split_last()?;
+        let (&payload_stride, payload_strides) = self.payload_strides.split_last()?;
+        (key_stride == 0 && payload_stride == 1).then(|| Layout {
+            shape: self.shape[..self.shape.len() - 1].to_vec(),
+            key_strides: key_strides.to_vec(),
+            payload_strides: payload_strides.to_vec(),
+        })
     }
 
     /// Return which key and corresponding value each output reads in row-major order.
@@ -493,9 +514,7 @@ impl ProgramOp for RandomBits {
             DType::U8 => Tensor::U8(draw_values(keys, &layout, bits, |b, i| {
                 (b[i / 4] >> (8 * (i % 4))) as u8
             })),
-            DType::Bit => Tensor::Bit(draw_values(keys, &layout, bits, |b, i| {
-                ((b[i / 32] >> (i % 32)) & 1) as u8
-            })),
+            DType::Bit => Tensor::Bit(draw_bits(keys, &layout)),
             dtype => unreachable!("the constructor refuses {dtype}"),
         }])
     }
@@ -590,27 +609,99 @@ fn draw_values<T: Clone>(
     bits: usize,
     value: impl Fn(&[u32], usize) -> T,
 ) -> ArcArrayD<T> {
+    let values: Vec<T> = values_in_order(keys, layout, bits, value).collect();
+    ndarray::ArrayD::from_shape_vec(IxDyn(&layout.shape), values)
+        .expect("one value per output position")
+        .into_shared()
+}
+
+/// Return each key's values in output order.
+fn values_in_order<'a, T>(
+    keys: &'a KeyTensor,
+    layout: &'a Layout,
+    bits: usize,
+    value: impl Fn(&[u32], usize) -> T + 'a,
+) -> impl ExactSizeIterator<Item = T> + 'a {
     let kind = keys.kind();
     let width = kind.key_words();
     let source = flat_key_words(keys);
     let per_block = (32 * kind.block_words()) / bits;
     let mut block = vec![0u32; kind.block_words()];
     let mut cached: Option<(usize, usize)> = None;
-    let values: Vec<T> = layout
+    layout.sources().map(move |(key, payload)| {
+        let wanted = (key, payload / per_block);
+        if cached != Some(wanted) {
+            let words = &source[key * width..][..width];
+            Stream::at_block(kind, words, wanted.1).fill(&mut block);
+            cached = Some(wanted);
+        }
+        value(&block, payload % per_block)
+    })
+}
+
+/// Draw one bit per output position, packed into a [`BitTensor`].
+///
+/// Bit `i` of a key's stream is bit `i % 8` of byte `i / 8` of its words read little-endian. This
+/// is the byte format of a [`BitTensor`] row. When every row reads consecutive values of one key,
+/// each row is copied from the stream a byte at a time. Otherwise, each bit is drawn separately.
+fn draw_bits(keys: &KeyTensor, layout: &Layout) -> BitTensor {
+    let Some(row_starts) = layout.row_starts() else {
+        let bits = values_in_order(keys, layout, 1, |b, i| (b[i / 32] >> (i % 32)) & 1 == 1);
+        return BitTensor::from_bools(bits, &layout.shape).expect("one bit per output position");
+    };
+    let kind = keys.kind();
+    let width = kind.key_words();
+    let source = flat_key_words(keys);
+    let block_bits = 32 * kind.block_words();
+    let num_bits = *layout
+        .shape
+        .last()
+        .expect("a layout with rows has a last axis");
+    let bytes_per_row = num_bits.div_ceil(8);
+    let mut packed = vec![0u8; row_starts.len() * bytes_per_row];
+    if bytes_per_row == 0 {
+        return BitTensor::new(packed, layout.shape.clone());
+    }
+
+    // A row may start anywhere in a block, so this many whole blocks always cover it.
+    let capacity = (block_bits - 1 + num_bits)
+        .div_ceil(32)
+        .next_multiple_of(kind.block_words());
+    let mut words = vec![0u32; capacity];
+    // The words as little-endian bytes, plus a spare byte so that every output byte reads a pair.
+    let mut stream_bytes = vec![0u8; 4 * capacity + 1];
+    // The (key, block) the buffers start at, and how many words they hold.
+    let mut held: Option<(usize, usize)> = None;
+    let mut filled = 0;
+    // The bits of a row's final byte past the end of the row are padding, and are zero.
+    let final_byte_mask = match num_bits % 8 {
+        0 => u8::MAX,
+        used => (1u8 << used) - 1,
+    };
+    for ((key, start), row) in row_starts
         .sources()
-        .map(|(key, payload)| {
-            let wanted = (key, payload / per_block);
-            if cached != Some(wanted) {
-                let words = &source[key * width..][..width];
-                Stream::at_block(kind, words, wanted.1).fill(&mut block);
-                cached = Some(wanted);
+        .zip(packed.chunks_exact_mut(bytes_per_row))
+    {
+        let (block, offset) = (start / block_bits, start % block_bits);
+        let wanted = (offset + num_bits).div_ceil(32);
+        if held != Some((key, block)) || filled < wanted {
+            filled = wanted.next_multiple_of(kind.block_words());
+            let key_words = &source[key * width..][..width];
+            Stream::at_block(kind, key_words, block).fill(&mut words[..filled]);
+            for (chunk, word) in stream_bytes.chunks_exact_mut(4).zip(&words[..filled]) {
+                chunk.copy_from_slice(&word.to_le_bytes());
             }
-            value(&block, payload % per_block)
-        })
-        .collect();
-    ndarray::ArrayD::from_shape_vec(IxDyn(&layout.shape), values)
-        .expect("one value per output position")
-        .into_shared()
+            held = Some((key, block));
+        }
+        // Output byte `j` is the eight stream bits from `offset + 8 * j`.
+        let (first, shift) = (offset / 8, offset % 8);
+        let pairs = stream_bytes[first..=first + bytes_per_row].windows(2);
+        for (byte, pair) in row.iter_mut().zip(pairs) {
+            *byte = (u16::from_le_bytes([pair[0], pair[1]]) >> shift) as u8;
+        }
+        row[bytes_per_row - 1] &= final_byte_mask;
+    }
+    BitTensor::new(packed, layout.shape.clone())
 }
 
 /// Draw one value per output position by sampling `distribution` from a stretch of the key's
@@ -989,10 +1080,9 @@ mod test {
         let Tensor::Bit(bits) = draw(DType::Bit, 64) else {
             panic!("expected Bit")
         };
-        for (i, &value) in bits.iter().enumerate() {
-            let expected = ((words[i / 32] >> (i % 32)) & 1) as u8;
+        for (i, value) in bits.to_bool_vec().into_iter().enumerate() {
+            let expected = (words[i / 32] >> (i % 32)) & 1 == 1;
             assert_eq!(value, expected, "bit {i} is LSB-first within a word");
-            assert!(value <= 1, "a Bit holds 0 or 1");
         }
     }
 
@@ -1171,6 +1261,61 @@ mod test {
                 assert_eq!(
                     word,
                     rand_philox::philox4x32_10(counter, key)[payload_index % 4],
+                    "B={batch:?} S={payload:?} at output {position}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_bit_draw_configurations() {
+        // Bit `p` of a key's stream is bit `p % 32` of word `p / 32`. The rows here start mid-byte,
+        // span several blocks, share a block, cross a block boundary and switch keys. The third
+        // entry is whether every row reads consecutive values of one key, which `draw_bits` copies
+        // a byte at a time rather than a bit at a time.
+        let kind = PrngKind::Philox4x32;
+        for (batch, payload, consecutive) in [
+            (vec![], vec![], false),
+            (vec![], vec![64], true),
+            (vec![], vec![5, 11], true),
+            (vec![], vec![3, 300], true),
+            (vec![], vec![4, 100], true),
+            (vec![], vec![200, 3], true),
+            (vec![4, 1], vec![6], true),
+            (vec![2, 1], vec![3, 1, 20], true),
+            (vec![3], vec![3], false),
+            (vec![4], vec![1], false),
+            (vec![], vec![0, 5], true),
+            (vec![], vec![5, 0], true),
+        ] {
+            let count = batch.iter().product::<usize>();
+            let words: Vec<u32> = (0..(2 * count) as u32).map(|w| w + 100).collect();
+            let keys = KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap();
+            assert_eq!(
+                Layout::new(&keys, &payload).unwrap().row_starts().is_some(),
+                consecutive,
+                "B={batch:?} S={payload:?}"
+            );
+
+            let Tensor::Bit(drawn) = RandomBits::new(DType::Bit, payload.clone())
+                .unwrap()
+                .eval(&[Tensor::Key(keys)])
+                .unwrap()
+                .remove(0)
+            else {
+                panic!("expected Bit")
+            };
+            let out = broadcast_shape(&batch, &payload).unwrap();
+            assert_eq!(drawn.shape(), out);
+            for (position, bit) in drawn.to_bool_vec().into_iter().enumerate() {
+                let key_index = project(&out, position, &batch);
+                let payload_index = project(&out, position, &payload);
+                let key = [words[key_index * 2], words[key_index * 2 + 1]];
+                let counter = [(payload_index / 128) as u32, 0, 0, 0];
+                let word = rand_philox::philox4x32_10(counter, key)[payload_index % 128 / 32];
+                assert_eq!(
+                    bit,
+                    (word >> (payload_index % 32)) & 1 == 1,
                     "B={batch:?} S={payload:?} at output {position}"
                 );
             }
@@ -1633,7 +1778,10 @@ mod test {
             panic!("expected Bit")
         };
         assert_eq!(
-            bits.iter().copied().collect::<Vec<u8>>(),
+            bits.to_bool_vec()
+                .into_iter()
+                .map(u8::from)
+                .collect::<Vec<u8>>(),
             [1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
             "the low 16 bits of 0xd8830217, least significant first"
         );
