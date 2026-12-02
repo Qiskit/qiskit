@@ -10,7 +10,11 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+<<<<<<< HEAD
 //! The operations a lowered circuit is written in.
+=======
+//! Emit and collect operations.
+>>>>>>> upstream/main
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -31,9 +35,12 @@ pub const EMIT_NAME: &str = "emit";
 /// The name of the collect operation.
 pub const COLLECT_NAME: &str = "collect";
 
+<<<<<<< HEAD
 /// The name of the hem operation.
 pub const HEM_NAME: &str = "hem";
 
+=======
+>>>>>>> upstream/main
 /// Why an emit could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EmitError {
