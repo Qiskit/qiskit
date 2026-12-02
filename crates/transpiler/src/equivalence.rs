@@ -22,8 +22,9 @@ use rustworkx_core::petgraph::visit::IntoEdgeReferences;
 
 use smallvec::{SmallVec, smallvec};
 use std::collections::hash_map::DefaultHasher;
+use std::fmt::Display;
 use std::hash::{Hash, Hasher};
-use std::{error::Error, fmt::Display};
+use thiserror::Error;
 
 use exceptions::CircuitError;
 
@@ -38,7 +39,7 @@ use rustworkx_core::petgraph::{
 };
 
 use qiskit_circuit::NoBlocks;
-use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 use qiskit_circuit::imports::QUANTUM_CIRCUIT;
 use qiskit_circuit::instruction::Parameters;
@@ -460,9 +461,9 @@ impl PyEquivalenceLibrary {
         gate: GateOper,
         equivalent_circuit: CircuitFromPython,
     ) -> PyResult<()> {
-        self.inner_mut()
-            .add_equivalence(&gate.operation, &gate.params, equivalent_circuit.0)
-            .map_err(|e| CircuitError::new_err(e.message))
+        Ok(self
+            .inner_mut()
+            .add_equivalence(&gate.operation, &gate.params, equivalent_circuit.0)?)
     }
 
     /// Check if a library contains any decompositions for gate.
@@ -491,13 +492,11 @@ impl PyEquivalenceLibrary {
     ///         equivalently implementing the given Gate.
     #[pyo3(name = "set_entry")]
     fn py_set_entry(&mut self, gate: GateOper, entry: Vec<CircuitFromPython>) -> PyResult<()> {
-        self.inner_mut()
-            .set_entry(
-                &gate.operation,
-                &gate.params,
-                entry.into_iter().map(|circ| circ.0).collect(),
-            )
-            .map_err(|err| CircuitError::new_err(err.message))
+        Ok(self.inner_mut().set_entry(
+            &gate.operation,
+            &gate.params,
+            entry.into_iter().map(|circ| circ.0).collect(),
+        )?)
     }
 
     /// Gets the set of :class:`.QuantumCircuit` instances circuits from the
@@ -525,7 +524,7 @@ impl PyEquivalenceLibrary {
             .inner
             .get_equivalences(&key)
             .iter()
-            .filter_map(|equivalence| rebind_equiv(equivalence.clone(), &query_params).ok());
+            .filter_map(|equivalence| rebind_equiv(equivalence, &query_params).ok());
         let return_list = PyList::empty(py);
         for equiv in bound_equivalencies {
             return_list.append(CircuitFromPython(equiv))?;
@@ -795,12 +794,10 @@ fn raise_if_param_mismatch(
     if circuit.iter_parameters().enumerate().any(|(idx, symbol)| {
         idx >= parsed_gate_params.len() || !parsed_gate_params.contains(symbol)
     }) {
-        return Err(EquivalenceError::new_err(format!(
-            "Cannot add equivalence between circuit and gate \
-        of different parameters. Gate params: {gate_params:?}. \
-        Circuit params: {:?}.",
-            circuit.iter_parameters().collect::<Vec<_>>(),
-        )));
+        return Err(EquivalenceError::ParameterMismatch {
+            gate_params: gate_params.to_vec(),
+            circuit_params: circuit.iter_parameters().cloned().collect(),
+        });
     }
     Ok(())
 }
@@ -813,59 +810,74 @@ fn raise_if_shape_mismatch(
     if op_ref.num_qubits() != circuit.num_qubits() as u32
         || op_ref.num_clbits() != circuit.num_clbits() as u32
     {
-        return Err(EquivalenceError::new_err(format!(
-            "Cannot add equivalence between circuit and gate \
-            of different shapes. Gate: {} qubits and {} clbits. \
-            Circuit: {} qubits and {} clbits.",
-            op_ref.num_qubits(),
-            op_ref.num_clbits(),
-            circuit.num_qubits(),
-            circuit.num_clbits()
-        )));
+        return Err(EquivalenceError::ShapeMismatch {
+            gate_qubits: op_ref.num_qubits(),
+            gate_clbits: op_ref.num_clbits(),
+            circuit_qubits: circuit.num_qubits() as u32,
+            circuit_clbits: circuit.num_clbits() as u32,
+        });
     }
     Ok(())
 }
 
-fn rebind_equiv(equiv: Equivalence, query_params: &[Param]) -> PyResult<CircuitData> {
-    let (equiv_params, mut equiv_circuit) = (equiv.params, equiv.circuit);
-    let param_mapping: PyResult<IndexMap<ParameterUuid, &Param>> = equiv_params
+fn rebind_equiv(
+    equiv: &Equivalence,
+    query_params: &[Param],
+) -> Result<CircuitData, EquivalenceError> {
+    let param_mapping = equiv
+        .params
         .iter()
-        .zip(query_params.iter())
+        .zip(query_params)
         .filter_map(|(param_x, param_y)| match param_x {
-            Param::ParameterExpression(param) => {
-                // we know this expression represents a symbol
-                let symbol = match param.try_to_symbol() {
-                    Ok(symbol) => symbol,
-                    Err(e) => return Some(Err(PyErr::from(e))),
-                };
-                let uuid = ParameterUuid::from_symbol(&symbol);
-                Some(Ok((uuid, param_y)))
-            }
+            // we know this expression represents a symbol
+            Param::ParameterExpression(param) => Some(
+                param
+                    .try_to_symbol_ref()
+                    .map(|symbol| (ParameterUuid::from_symbol(symbol), param_y)),
+            ),
             _ => None,
         })
-        .collect();
-    equiv_circuit.assign_parameters_from_mapping(param_mapping?)?;
+        .collect::<Result<IndexMap<ParameterUuid, &Param>, _>>()
+        .map_err(CircuitDataError::from)?;
+    let mut equiv_circuit = equiv.circuit.clone();
+    equiv_circuit.assign_parameters_from_mapping(param_mapping)?;
     Ok(equiv_circuit)
 }
 
 // Errors
 
-#[derive(Debug, Clone)]
-pub struct EquivalenceError {
-    pub message: String,
+#[derive(Debug, Error)]
+pub enum EquivalenceError {
+    #[error(
+        "Cannot add equivalence between circuit and gate of different shapes. \
+        Gate: {gate_qubits} qubits and {gate_clbits} clbits. \
+        Circuit: {circuit_qubits} qubits and {circuit_clbits} clbits."
+    )]
+    ShapeMismatch {
+        gate_qubits: u32,
+        gate_clbits: u32,
+        circuit_qubits: u32,
+        circuit_clbits: u32,
+    },
+    #[error(
+        "Cannot add equivalence between circuit and gate of different parameters. \
+        Gate params: {gate_params:?}. Circuit params: {circuit_params:?}."
+    )]
+    ParameterMismatch {
+        gate_params: Vec<Param>,
+        circuit_params: Vec<Symbol>,
+    },
+    #[error(transparent)]
+    CircuitData(#[from] CircuitDataError),
 }
 
-impl EquivalenceError {
-    pub fn new_err(message: String) -> Self {
-        Self { message }
-    }
-}
-
-impl Error for EquivalenceError {}
-
-impl Display for EquivalenceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
+impl From<EquivalenceError> for PyErr {
+    fn from(error: EquivalenceError) -> Self {
+        match error {
+            EquivalenceError::CircuitData(err) => err.into(),
+            err @ (EquivalenceError::ShapeMismatch { .. }
+            | EquivalenceError::ParameterMismatch { .. }) => CircuitError::new_err(err.to_string()),
+        }
     }
 }
 

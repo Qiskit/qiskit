@@ -90,9 +90,7 @@ where
     let qreg = QuantumRegister::new_owning("q", gate.num_qubits());
     circuit.add_qreg(qreg, true).unwrap();
     for (operation, qargs, eq_params) in eq_instructions {
-        circuit
-            .push_standard_gate(*operation, eq_params, qargs)
-            .map_err(|e| EquivalenceError::new_err(format!("{}", e)))?;
+        circuit.push_standard_gate(*operation, eq_params, qargs)?;
     }
     eq_library.add_equivalence(&gate.into(), params, circuit)
 }
