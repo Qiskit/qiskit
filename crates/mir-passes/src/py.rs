@@ -11,6 +11,7 @@
 // that they have been altered from the originals.
 
 use crate::dag_to_mir::lower_dag;
+use pyo3::PyTypeInfo;
 use pyo3::prelude::*;
 use qiskit_mir::py::PyMir;
 
@@ -54,9 +55,11 @@ impl PyDagToMirPass {
     }
 }
 
-/// Registers the qiskit._accelerate.mir_passes Python submodule.
-#[pymodule(name = "mir_passes")]
-pub fn mir_passes_mod(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyDagToMirPass>()?;
-    Ok(())
+/// The classes in this crate that implement the Python `Pass` interface.
+pub static _PASS_TYPES: &[fn(Python<'_>) -> Bound<'_, PyType>] = &[PyDagToMirPass::type_object];
+
+#[pymodule(submodule, module = "qiskit._accelerate", name = "mir_passes")]
+pub mod mir_passes_mod {
+    #[pymodule_export]
+    use super::PyDagToMirPass;
 }

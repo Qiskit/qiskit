@@ -28,10 +28,15 @@ rustworkx-core.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+fixedbitset.workspace = true
 itertools.workspace = true
+rayon.workspace = true
 
-[[test]]
+[[example]]
 name = "memory_report"
 required-features = ["mem_dbg"]
-# Prints a report from `main` rather than running `#[test]` functions.
 harness = false
+
+[[test]]
+name = "validate_mem_dbg"
+required-features = ["mem_dbg"]
