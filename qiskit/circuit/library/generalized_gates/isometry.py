@@ -45,12 +45,6 @@ class Isometry(Instruction):
 
     """
 
-    # Notation: In the following decomposition we label the qubit by
-    # 0 -> most significant one
-    # ...
-    # n -> least significant one
-    # finally, we convert the labels back to the qubit numbering used in Qiskit
-
     def __init__(
         self,
         isometry: np.ndarray,
