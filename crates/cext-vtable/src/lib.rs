@@ -161,6 +161,11 @@ mod circuit {
             export_fn!(qk_circuit_delay_unit),
             export_fn!(qk_circuit_custom_operation),
             export_fn!(qk_control_flow_condition_reg_cond_biguint),
+            export_fn!(qk_circuit_box),
+            export_fn!(qk_circuit_box_duration_info),
+            export_fn!(qk_circuit_box_duration_expr),
+            export_fn!(qk_circuit_for_loop_range),
+            export_fn!(qk_circuit_for_loop_elements),
         ]
     });
 }
@@ -593,6 +598,9 @@ mod classical_expr {
             export_fn!(qk_value_new_uint),
             export_fn!(qk_value_new_biguint),
             export_fn!(qk_value_free),
+            export_fn!(qk_var_kind),
+            export_fn!(qk_var_clbit),
+            export_fn!(qk_var_register),
         ]
     });
 }
