@@ -56,28 +56,27 @@ mod custom_traits {
 
 /// Trait that defines the interface for custom operations in Qiskit MIR.
 pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
-    /// Dialect/namespace of the operation (e.g., "bicycle", "surface")
+    /// Namespace of the operation (e.g., "bicycle", "surface")
     fn namespace(&self) -> &str;
 
-    /// Operation name within the dialect (e.g., "automorphism", "measure")
-    fn name(&self) -> &str;
-
-    /// Fully qualified name: "dialect.name"
-    fn full_name(&self) -> String {
-        format!("{}.{}", self.namespace(), self.name())
-    }
+    /// Operation name within the namespace (e.g., "automorphism", "measure")
+    fn name(&self) -> &str;    
 
     /// Total width of the Qids this operation acts on
     fn qid_width(&self) -> u32;
-
-    /// Number of classical arguments consumed (SymbolIds)
-    fn num_args(&self) -> u32 {
-        0
-    }
-
-    /// Number of classical results produced (SymbolIds)
-    fn num_returns(&self) -> u32 {
-        0
+    
+    /// Op-specific validation of code parameters, layout constraints, etc.
+    /// Called by MirInstruction::verify after the generic checks have passed.
+    fn verify(
+        &self,
+        instruction: &MirInstruction,
+        resources: &ResourceTable,
+        symbols: &SymbolTable,
+    ) -> Result<(), InstructionVerificationError>;
+    
+    /// Fully qualified name: "namespace.name"
+    fn full_name(&self) -> String {
+        format!("{}.{}", self.namespace(), self.name())
     }
 
     /// Computes the Clifford action on a Pauli string: P |-> U P U^dagger
@@ -109,17 +108,7 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
     /// Memory footprint of the op in bytes, used by `mem_dbg`; override if the op owns heap data
     fn mem_size_bytes(&self) -> usize {
         std::mem::size_of_val(self)
-    }
-
-    /// Op-specific validation of code parameters, layout constraints, etc.
-    fn verify(
-        &self,
-        _instruction: &MirInstruction,
-        _resources: &ResourceTable,
-        _symbols: &SymbolTable,
-    ) -> Result<(), InstructionVerificationError> {
-        Ok(())
-    }
+    }    
 }
 
 impl PartialEq for dyn MirCustomOp {
@@ -174,15 +163,18 @@ pub enum MirOp {
     // Quantum operations
     PauliRotation(PauliRotation),
     PauliMeasure(PauliMeasure),
-    CustomOperation(Box<dyn MirCustomOp>),
 
-    // Classical Operations
+    // Classical operations
     /// Logical NOT of a classical bit.
     ///
     /// This instruction has a single arg (a boolean symbol) - the source clbit.
     /// It has a single return with (a boolean symbol) - the destination bit.
     /// Semantics: returns[0] = NOT(args[0]).
     BoolNot,
+
+    // Custom operations
+    /// A user-defined operation, implemented through the MirCustomOp trait.    
+    CustomOperation(Box<dyn MirCustomOp>),
 }
 
 impl fmt::Display for MirOp {
@@ -245,6 +237,15 @@ pub(crate) mod test_custom_operations {
         fn qid_width(&self) -> u32 {
             self.0.paulis().len() as u32
         }
+
+        fn verify(
+            &self,
+            _instruction: &MirInstruction,
+            _resources: &ResourceTable,
+            _symbols: &SymbolTable,
+        ) -> Result<(), InstructionVerificationError> {
+            Ok(())
+        }
     }
 
     #[derive(Debug, Clone, PartialEq)]
@@ -266,9 +267,22 @@ pub(crate) mod test_custom_operations {
         fn qid_width(&self) -> u32 {
             self.0.paulis().len() as u32
         }
-
-        fn num_returns(&self) -> u32 {
-            1
+        
+        fn verify(
+            &self,
+            instruction: &MirInstruction,
+            _resources: &ResourceTable,
+            _symbols: &SymbolTable,
+        ) -> Result<(), InstructionVerificationError> {
+            if !instruction.args().is_empty() || instruction.returns().len() != 1 {
+                return Err(InstructionVerificationError::OperandCountMismatch {
+                    expected_args: 0,
+                    expected_returns: 1,
+                    found_args: instruction.args().len() as u32,
+                    found_returns: instruction.returns().len() as u32,
+                });
+            }
+            Ok(())
         }
 
         fn decompose(
@@ -283,7 +297,7 @@ pub(crate) mod test_custom_operations {
                 SymbolIdList::default(),
                 instruction.returns().clone(),
             )])
-        }
+        }        
     }
 
     #[derive(Debug, Clone, PartialEq)]
@@ -302,12 +316,21 @@ pub(crate) mod test_custom_operations {
             0
         }
 
-        fn num_args(&self) -> u32 {
-            1
-        }
-
-        fn num_returns(&self) -> u32 {
-            1
+        fn verify(
+            &self,
+            instruction: &MirInstruction,
+            _resources: &ResourceTable,
+            _symbols: &SymbolTable,
+        ) -> Result<(), InstructionVerificationError> {
+            if instruction.args().len() != 1 || instruction.returns().len() != 1 {
+                return Err(InstructionVerificationError::OperandCountMismatch {
+                    expected_args: 1,
+                    expected_returns: 1,
+                    found_args: instruction.args().len() as u32,
+                    found_returns: instruction.returns().len() as u32,
+                });
+            }
+            Ok(())
         }
     }
 

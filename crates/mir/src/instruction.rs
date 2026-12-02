@@ -184,26 +184,14 @@ impl MirInstruction {
             });
         }
 
-        // 2. Verify operand counts match
-        if self.returns.len() as u32 != custom_op.num_returns()
-            || self.args.len() as u32 != custom_op.num_args()
-        {
-            return Err(InstructionVerificationError::OperandCountMismatch {
-                expected_args: custom_op.num_args(),
-                expected_returns: custom_op.num_returns(),
-                found_args: self.args.len() as u32,
-                found_returns: self.returns.len() as u32,
-            });
-        }
-
-        // 3. Verify all classical symbols (args and returns) exist in the SymbolTable
+        // 2. Verify all classical symbols (args and returns) exist in the SymbolTable
         for &sym_id in self.args.inner().iter().chain(self.returns.inner()) {
             symbol_table
                 .get(sym_id)
                 .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?;
         }
 
-        // 4. Delegate to op-specific verification
+        // 3. Delegate to op-specific verification
         custom_op.verify(self, resource_table, symbol_table)?;
 
         Ok(())
