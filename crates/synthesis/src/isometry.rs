@@ -31,7 +31,7 @@ use qiskit_circuit::operations::Param;
 use qiskit_util::complex::C_ZERO;
 
 use crate::diagonal::diagonal_gate_circuit;
-use crate::mcg_up_to_diagonal::mcg_up_to_diagonal_inner;
+use crate::mcg_up_to_diagonal::{MCGupDiagError, mcg_up_to_diagonal_inner};
 use crate::uc_gate::dec_ucg_inner;
 use crate::utils::append_with_qubit_map;
 
@@ -170,7 +170,7 @@ fn append_mcg_up_to_diagonal(
     gate: &Array2<Complex64>,
     target_qubit: Qubit,
     control_qubits: &[Qubit],
-) -> Result<Vec<Complex64>, CircuitDataError> {
+) -> Result<Vec<Complex64>, IsometryError> {
     let (sub_circuit, diag) =
         mcg_up_to_diagonal_inner(array2_to_matrix2(gate), control_qubits.len() as u32)?;
     append_on_target_and_controls(circuit, sub_circuit, target_qubit, control_qubits)?;
@@ -371,7 +371,7 @@ fn disentangle(
     s: usize,
     n: usize,
     epsilon: f64,
-) -> Result<(Array2<Complex64>, Vec<Complex64>), CircuitDataError> {
+) -> Result<(Array2<Complex64>, Vec<Complex64>), IsometryError> {
     let k_prime = 0;
     let pow2s = 2_usize.pow(s as u32);
     let index1 = 2 * a(k, s + 1) * pow2s + b(k, s + 1);
@@ -430,7 +430,7 @@ fn decompose_column(
     column_index: usize,
     n: usize,
     epsilon: f64,
-) -> Result<(Array2<Complex64>, Vec<Complex64>), CircuitDataError> {
+) -> Result<(Array2<Complex64>, Vec<Complex64>), IsometryError> {
     for s in 0..n {
         (v, diag) = disentangle(circuit, v, diag, column_index, s, n, epsilon)?;
     }
@@ -450,12 +450,15 @@ pub(crate) enum IsometryError {
     TooManyQubits,
     #[error(transparent)]
     CircuitData(#[from] CircuitDataError),
+    #[error(transparent)]
+    MCGupDiag(#[from] MCGupDiagError),
 }
 
 impl From<IsometryError> for PyErr {
     fn from(error: IsometryError) -> Self {
         match error {
             IsometryError::CircuitData(err) => err.into(),
+            IsometryError::MCGupDiag(err) => err.into(),
             other => PyValueError::new_err(other.to_string()),
         }
     }
