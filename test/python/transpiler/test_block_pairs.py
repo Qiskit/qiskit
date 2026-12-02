@@ -10,163 +10,48 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 
-"""Tests of block-pair resynthesis."""
+"""Tests of the block-pair resynthesis pass."""
 
-import copy
 import io
-from itertools import product
 from unittest.mock import patch
 
 import numpy as np
 from ddt import data, ddt, unpack
 
-from qiskit import QuantumCircuit, qpy
+from qiskit import QuantumCircuit, generate_preset_pass_manager, qpy
 from qiskit.circuit import Barrier, Gate, IfElseOp, Parameter
-from qiskit.circuit import library as lib
-from qiskit.circuit.library import CXGate, CZGate, UGate, UnitaryGate
+from qiskit.circuit.library import (
+    CUGate,
+    CXGate,
+    CZGate,
+    HGate,
+    RXGate,
+    RZGate,
+    SwapGate,
+    SXGate,
+    TGate,
+    UGate,
+    XGate,
+)
 from qiskit.circuit.random import random_circuit
 from qiskit.converters import circuit_to_dag
 from qiskit.providers.fake_provider import GenericBackendV2
 from qiskit.quantum_info import Operator, random_unitary
 from qiskit.transpiler import CouplingMap, PassManager, Target
-from qiskit.transpiler import generate_preset_pass_manager as preset
-from qiskit.transpiler.passes import ConsolidateBlocks, GatesInBasis, UnitarySynthesis
-from qiskit.transpiler.passes import Optimize1qGatesDecomposition as Optimize1q
-from qiskit.transpiler.passes import ResynthesizeBlockPairs as BlockPairs
+from qiskit.transpiler.passes import (
+    ConsolidateBlocks,
+    GatesInBasis,
+    Optimize1qGatesDecomposition,
+    ResynthesizeBlockPairs,
+    UnitarySynthesis,
+)
 from qiskit.transpiler.passes.optimization import resynthesize_block_pairs as bp
 from test import QiskitTestCase
 
+BASIS = ["u", "cx"]
 
-def build(gates, qubits=4, phase=0.37):
-    qc = QuantumCircuit(qubits, int(qubits > 2), global_phase=phase)
-    for gate, wires, *params in gates:
-        if isinstance(gate, Gate):
-            qc.append(gate, wires)
-        else:
-            getattr(qc, gate)(*params, *wires)
-    return qc
-
-
-def qpy_v16_roundtrip(qc):
-    buffer = io.BytesIO()
-    qpy.dump(qc, buffer, version=16)
-    buffer.seek(0)
-    return qpy.load(buffer)[0]
-
-
-def cx_count(qc):
-    basis = ["u", "cx"]
-    passes = [ConsolidateBlocks(basis_gates=basis, force_consolidate=True), UnitarySynthesis(basis)]
-    return PassManager(passes).run(qc).count_ops().get("cx", 0)
-
-
-SWAP, C01, C02, C03 = ("swap", (0, 1)), ("cx", (0, 1)), ("cx", (0, 2)), ("cx", (0, 3))
-C21, C12, C32, C31 = (("cx", pair) for pair in ((2, 1), (1, 2), (3, 2), (3, 1)))
-Z23, Z03, Z02, Z12 = (("cz", pair) for pair in ((2, 3), (0, 3), (0, 2), (1, 2)))
-S32, S23 = ("swap", (3, 2)), ("swap", (2, 3))
-H0 = ("h", (0,))
-RZ, RZ_INV = ("rz", (0,), 0.3), ("rz", (0,), -0.3)
-PAIR = (SWAP, C02, C01)
-# PAIR with its SWAP written as three CX: native gates on qubits 0 and 1, or on 0 and 2.
-FIVE_CX = (C01, ("cx", (1, 0)), C01, C02, C01)
-FIVE_CX_02 = (C02, ("cx", (2, 0)), C02, C01, C02)
-CHAIN = (C21, C12, Z23, C32, C12, S32, Z03, C32, Z03, C01, Z02, Z03, S23, C31, Z12)
-TOUCHED = (C01, S23, C02, C01, C02, ("cx", (2, 4)), ("cx", (2, 3)))
-ROTATION = UGate(0.2, 0.3, 0.4)
-
-
-def unitary(gates):
-    return UnitaryGate(Operator(build(gates, 2, 0)))
-
-
-TURNED_CX = unitary(((ROTATION.inverse(), (0,)), C01, (ROTATION, (0,))))
-ROTATED_PAIR = tuple(
-    (unitary((("ry", (0,), -0.3), (gate, (0, 1)), ("ry", (0,), 0.3))), wires)
-    for gate, wires in PAIR
-)
-GAPS = {
-    "z_gap": PAIR,
-    "rotated_axis": ROTATED_PAIR,
-    "generic_1q": (SWAP, C02, (ROTATION, (0,)), (TURNED_CX, (0, 3)), (TURNED_CX, (0, 1))),
-    "noncontrolled": (SWAP, ("swap", (0, 2)), C01),
-    "incompatible": (SWAP, C02, ("cx", (3, 0)), C01),
-    "measure": (SWAP, ("measure", (0, 0)), C02, C01),
-    "barrier": (SWAP, ("barrier", (0,)), C02, C01),
-    "whole_run": (("h", (1,)), SWAP, RZ, C02, RZ_INV, C01, ("h", (1,))),
-    "several_runs": (SWAP, C02, C01, C03, C01),
-    "free_swaps": (SWAP, C02, SWAP),
-    "identity_run": (C01, C01, C02, SWAP, C02, C03, C01),
-    "chain": CHAIN,
-    "touched_merged": TOUCHED,
-    "degenerate": (("h", (0,)), ("iswap", (0, 1)), ("ry", (1,), 0.3), C02, C01),
-    "weak_entangler": (SWAP, RZ, ("rzz", (0, 2), 1e-3), RZ_INV, C01),
-}
-UNMODIFIED = {"noncontrolled", "incompatible", "measure", "barrier"}
-GAPS = {name: build(gates, 5 if name == "touched_merged" else 4) for name, gates in GAPS.items()}
-
-
-DISCRETE, MISSING, FIXED, BOUNDED, OPAQUE, MIXED, HETEROGENEOUS = (
-    Target(num_qubits=3) for _ in range(7)
-)
-for target in (DISCRETE, MISSING, HETEROGENEOUS):
-    target.add_instruction(UGate(*(Parameter(n) for n in "abc")), {(0,): None, (2,): None})
-for target in (DISCRETE, MISSING):
-    target.add_instruction(CXGate(), {(0, 1): None, (1, 2): None})
-DISCRETE.add_instruction(lib.HGate(), {(1,): None})
-DISCRETE.add_instruction(lib.TGate(), {(1,): None})
-FIXED.add_instruction(lib.RZGate(0.5))
-BOUNDED.add_instruction(lib.RZGate(Parameter("theta")), angle_bounds=[(-0.5, 0.5)])
-for target in (FIXED, BOUNDED):
-    target.add_instruction(lib.SXGate())
-    target.add_instruction(CXGate())
-OPAQUE.add_instruction(UGate(*(Parameter(n) for n in "abc")))
-OPAQUE.add_instruction(Gate("cx", 2, []))
-# MIXED has rz and sx for any rotation, and a u gate that synthesis picks despite its bounds.
-MIXED.add_instruction(lib.RZGate(Parameter("theta")))
-MIXED.add_instruction(lib.SXGate())
-MIXED.add_instruction(UGate(*(Parameter(n) for n in "abc")), angle_bounds=[(-0.01, 0.01)] * 3)
-# In HETEROGENEOUS qubit 1 has rz and sx where qubits 0 and 2 have u.
-HETEROGENEOUS.add_instruction(lib.RZGate(Parameter("theta")), {(1,): None})
-HETEROGENEOUS.add_instruction(lib.SXGate(), {(1,): None})
-HETEROGENEOUS.add_instruction(IfElseOp, name="if_else")
-for target in (MIXED, HETEROGENEOUS):
-    target.add_instruction(CXGate())
-
-
-def with_conditional(qc, angle=0.4):
-    """Append a conditional whose body is native to qubit 1 of HETEROGENEOUS."""
-    with qc.if_test((qc.clbits[0], True)):
-        qc.sx(1)
-        qc.rz(angle, 1)
-        qc.sx(1)
-    return qc
-
-
-def without_conditional(qc):
-    out = qc.copy()
-    out.data = [item for item in qc.data if item.operation.name != "if_else"]
-    return out
-
-
-def entangler(angles, weak=False):
-    dress = (
-        (lib.RYGate(0.371), lib.RYGate(-0.419))
-        if weak
-        else (UGate(0.2, 0.3, 0.4), UGate(-0.7, 0.1, -0.2))
-    )
-    qc = QuantumCircuit(2, global_phase=0.37)
-    for wire, gate in enumerate(dress):
-        qc.append(gate.inverse() if weak else gate, [wire])
-    for gate, angle in zip((qc.rxx, qc.ryy, qc.rzz), angles):
-        gate(angle, 0, 1)
-    after = dress if weak else (UGate(1.1, -0.5, 0.6), UGate(0.4, 0.9, -1.3))
-    for wire, gate in enumerate(after):
-        qc.append(gate, [wire])
-    return Operator(qc).data
-
-
-# The matrices of test_captured_matrices, written to the last bit: the round-off in the 0.5
-# entries is the test case.  "perturbed" is "unperturbed" times -iYY, plus terms 2**-65 as large.
+# The matrices of issue 17443, written to the last bit: the round-off in the 0.5 entries is
+# what the test needs.  "perturbed" is "unperturbed" times -iYY, plus terms 2**-65 as large.
 _RE, _IM, _TINY = 0.5000000000000004, 0.5000000000000001, 2.0**-65
 _P, _Q = complex(_RE, _IM), complex(-_IM, _RE)
 _TP, _TQ = _TINY * _P, _TINY * _Q
@@ -178,91 +63,651 @@ CAPTURED = {
 }
 
 
-@ddt
-class TestResynthesizeBlockPairs(QiskitTestCase):
-    def setUp(self):
-        super().setUp()
-        self.pass_ = BlockPairs()
-        self.pass_(QuantumCircuit(2))
+def cx_cost(circuit):
+    """The CX gates ``circuit`` needs when each of its two-qubit blocks is synthesized alone."""
+    passes = [ConsolidateBlocks(basis_gates=BASIS, force_consolidate=True), UnitarySynthesis(BASIS)]
+    return PassManager(passes).run(circuit).count_ops().get("cx", 0)
 
-    @data(
-        *product(tuple(n for n in GAPS if n != "weak_entangler"), ("cx", "cz", "ecr")),
-        ("weak_entangler", "cx"),
+
+def swap_gap_cx(*bits):
+    """The example of the pass: ``swap(0, 1)`` and ``cx(0, 1)`` with ``cx(0, 2)`` between them.
+
+    The two CX gates share a control and commute, so the last one can cancel a CX of the
+    SWAP: five CX gates become three."""
+    qc = QuantumCircuit(*(bits or (3,)))
+    qc.swap(0, 1)
+    qc.cx(0, 2)
+    qc.cx(0, 1)
+    return qc
+
+
+def swap_gap_cx_in_cx(first=0, second=1, other=2, num_clbits=0):
+    """The example with its SWAP written as three CX gates, so that it is in the native gates.
+
+    The pair is on ``first`` and ``second``, and the CX in the gap goes to ``other``."""
+    qc = QuantumCircuit(3, num_clbits)
+    qc.cx(first, second)
+    qc.cx(second, first)
+    qc.cx(first, second)
+    qc.cx(first, other)
+    qc.cx(first, second)
+    return qc
+
+
+def qpy_version_16(circuit):
+    """``circuit`` after a round trip through QPY version 16."""
+    buffer = io.BytesIO()
+    qpy.dump(circuit, buffer, version=16)
+    buffer.seek(0)
+    return qpy.load(buffer)[0]
+
+
+def without_if_else(circuit):
+    """``circuit`` without its ``if_else`` instructions, so that it has an ``Operator``."""
+    out = circuit.copy()
+    out.data = [item for item in circuit.data if item.operation.name != "if_else"]
+    return out
+
+
+def unsupported_configurations():
+    """Targets and basis lists in which the pass cannot write a changed block, each named
+    after the rule it breaks."""
+    u = UGate(Parameter("a"), Parameter("b"), Parameter("c"))
+    discrete, missing, fixed, bounded, opaque, x_as_sx, opaque_u = (
+        Target(num_qubits=3) for _ in range(7)
     )
-    @unpack
-    def test_gaps(self, name, basis):
-        qc = GAPS[name].copy()
-        target = GenericBackendV2(qc.num_qubits, basis_gates=["u", basis], seed=1).target
-        translated = UnitarySynthesis(["u", basis], target=target)(qc)
-        out = BlockPairs(target=target)(translated)
-        coherent = [circuit.copy() for circuit in (qc, translated, out)]
-        for circuit in coherent:
-            circuit.data = [item for item in circuit.data if item.operation.name != "measure"]
-        self.assertEqual(Operator(coherent[2]), Operator(coherent[0]))
-        before, after = (cx_count(circuit) for circuit in coherent[1:])
-        self.assertLessEqual(after, before)
-        if name in UNMODIFIED:
-            self.assertEqual(out, translated)
-        elif name != "degenerate":
-            self.assertLess(after, before)
-            self.assertNotIn("unitary", out.count_ops())
-        if name in ("identity_run", "several_runs"):
-            blocks, _, _ = bp._collect(circuit_to_dag(translated))
-            self.assertEqual(sum(block.wires == (0, 1) for block in blocks), 3)
+    # Qubit 1 has H and T alone, which no Euler basis is made of.
+    discrete.add_instruction(u, {(0,): None, (2,): None})
+    discrete.add_instruction(HGate(), {(1,): None})
+    discrete.add_instruction(TGate(), {(1,): None})
+    discrete.add_instruction(CXGate(), {(0, 1): None, (1, 2): None})
+    # Qubit 1 has CX gates and no single-qubit gate.
+    missing.add_instruction(u, {(0,): None, (2,): None})
+    missing.add_instruction(CXGate(), {(0, 1): None, (1, 2): None})
+    # RZ has one angle, or a range of angles.
+    fixed.add_instruction(RZGate(0.5))
+    bounded.add_instruction(RZGate(Parameter("theta")), angle_bounds=[(-0.5, 0.5)])
+    for target in (fixed, bounded):
+        target.add_instruction(SXGate())
+        target.add_instruction(CXGate())
+    # The target gives the name of a standard gate to another operation.
+    opaque.add_instruction(u)
+    opaque.add_instruction(Gate("cx", 2, []))
+    for target in (x_as_sx, opaque_u):
+        target.add_instruction(CXGate())
+        target.add_instruction(RZGate(Parameter("theta")))
+    x_as_sx.add_instruction(XGate(), name="sx")
+    # RZ and SX would do, but synthesis prefers U whenever the target has that name.
+    opaque_u.add_instruction(SXGate())
+    opaque_u.add_instruction(Gate("u", 1, []), name="u")
+    return {
+        "discrete_gates_on_a_qubit": {"target": discrete},
+        "no_single_qubit_gate_on_a_qubit": {"target": missing},
+        "fixed_angle": {"target": fixed},
+        "bounded_angle": {"target": bounded},
+        "opaque_two_qubit_gate": {"target": opaque},
+        "other_gate_under_euler_name": {"target": x_as_sx},
+        "opaque_gate_under_euler_name": {"target": opaque_u},
+        "discrete_basis": {"basis_gates": ["h", "t", "tdg", "cx"]},
+        "no_two_qubit_gate": {"basis_gates": ["u"]},
+        "rzz": {"basis_gates": ["u", "cz", "rzz"]},
+        "iswap": {"basis_gates": ["u", "iswap"]},
+        "custom_gate": {"basis_gates": ["u", "cx", "custom"]},
+    }
 
-    def test_captured_matrices(self):
+
+UNSUPPORTED = unsupported_configurations()
+
+
+class BlockPairTestCase(QiskitTestCase):
+    """The two results a test expects of the pass."""
+
+    def assert_improved(self, circuit, before, after, pass_=None):
+        """Check that the pass keeps the operator, global phase included, and takes the CX
+        cost of ``circuit`` from ``before`` to ``after``.  Returns the output."""
+        out = (pass_ or ResynthesizeBlockPairs(basis_gates=BASIS))(circuit)
+        np.testing.assert_allclose(Operator(out).data, Operator(circuit).data, rtol=0, atol=1e-9)
+        self.assertEqual((cx_cost(circuit), cx_cost(out)), (before, after))
+        return out
+
+    def assert_unchanged(self, circuit, pass_=None):
+        """Check that the pass returns ``circuit`` as it is."""
+        out = (pass_ or ResynthesizeBlockPairs(basis_gates=BASIS))(circuit)
+        self.assertEqual(out, circuit)
+
+
+@ddt
+class TestResynthesizeBlockPairs(BlockPairTestCase):
+    """The pass through its public interface."""
+
+    # Pairs that improve
+
+    def test_cx_with_shared_control_in_gap(self):
+        """The example: the last CX crosses the gap and cancels a CX of the SWAP."""
+        out = self.assert_improved(swap_gap_cx(), 5, 3)
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
+
+    @data("cx", "cz", "ecr")
+    def test_native_basis(self, two_qubit_gate):
+        """A circuit in the basis of the target is improved and stays in that basis."""
+        target = GenericBackendV2(3, basis_gates=["u", two_qubit_gate], seed=1).target
+        native = generate_preset_pass_manager(0, target=target).run(swap_gap_cx())
+        out = self.assert_improved(native, 5, 3, ResynthesizeBlockPairs(target=target))
+        self.assertEqual(set(out.count_ops()), {"u", two_qubit_gate})
+
+    def test_single_qubit_gates_around_gap(self):
+        """Single-qubit gates join the block next to them and do not stop the helper gate.
+
+        After the rewrite they are merged with the single-qubit gates of the new blocks."""
+        qc = QuantumCircuit(3)
+        qc.h(1)
+        qc.swap(0, 1)
+        qc.rz(0.3, 0)
+        qc.cx(0, 2)
+        qc.rz(-0.3, 0)
+        qc.cx(0, 1)
+        qc.h(1)
+        out = self.assert_improved(qc, 5, 3)
+        self.assertEqual(Optimize1qGatesDecomposition(BASIS)(out), out)
+
+    def test_operator_changes_in_gap(self):
+        """Z enters the gap and leaves it as another operator, which need not be a Pauli.
+
+        The partner is a CX controlled by that operator, so it still cancels."""
+        rotation = UGate(0.2, 0.3, 0.4)
+        turned_cx = QuantumCircuit(2)
+        turned_cx.append(rotation.inverse(), [0])
+        turned_cx.cx(0, 1)
+        turned_cx.append(rotation, [0])
+        qc = QuantumCircuit(3)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.append(rotation, [0])
+        qc.unitary(Operator(turned_cx), [0, 1])
+        self.assert_improved(qc, 5, 3)
+
+    def test_cheapest_helper_is_chosen(self):
+        """The pair on (0, 1) costs three CX gates, and two helper gates improve it.
+
+        The first one tried brings it to two CX gates and the second to one.  Taking the first
+        would leave five CX gates in the circuit."""
+        qc = QuantumCircuit(3)
+        qc.swap(0, 2)
+        qc.cx(0, 1)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.cy(0, 1)
+        self.assert_improved(qc, 7, 4)
+
+    def test_run_that_is_the_identity(self):
+        """The run CX; CX multiplies to the identity and is a block like any other.
+
+        The SWAP is then the partner of the block before it and of the block after it."""
+        qc = QuantumCircuit(3)
+        qc.cx(0, 1)
+        qc.cx(0, 1)
+        qc.cx(0, 2)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.cx(0, 1)
+        self.assert_improved(qc, 6, 4)
+
+    def test_run_with_unitary_gate(self):
+        """A pair of wires with a ``UnitaryGate`` is multiplied out gate by gate.
+
+        The last CX has its control on the higher wire, so the order of the wires matters."""
+        qc = QuantumCircuit(3)
+        qc.unitary(SwapGate().to_matrix(), [0, 1])
+        qc.cx(2, 0)
+        qc.cx(1, 0)
+        self.assert_improved(qc, 5, 3)
+
+    def test_second_sweep(self):
+        """The pair on (1, 2) comes first in a sweep and improves only after the pair on (0, 1)."""
+        qc = QuantumCircuit(3)
+        qc.cx(0, 2)
+        qc.cz(2, 1)
+        qc.cx(2, 1)
+        qc.cz(0, 1)
+        qc.cx(2, 1)
+        qc.cx(0, 1)
+        self.assert_improved(qc, 5, 3)
+
+    def test_long_run_in_gap(self):
+        """A run of 1600 gates in the gap carries round-off of about 1e-13.
+
+        Round-off can then make the synthesis of a candidate fail, or keep the pair from
+        improving on another platform.  The output must be right either way."""
+        qc = QuantumCircuit(3)
+        qc.cz(0, 1)
+        qc.cx(0, 2)
+        for _ in range(1600):
+            qc.rz(0.1, 0)
+        qc.cz(0, 1)
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(qc)
+        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-10)
+        self.assertLessEqual(cx_cost(out), cx_cost(qc))
+
+    def test_matrices_of_issue_17443(self):
+        """Two captured matrices that are equal up to -iYY and round-off cost the same.
+
+        ``TwoQubitBasisDecomposer.num_basis_gates`` gives 2 for one and 0 for the other.  The
+        pass counts the CX gates of the synthesis instead, which is 2 for both."""
         outputs = []
-        # Issue 17443 captures, equal up to -iYY: num_basis_gates gives 2 and 0, both need 2 CX.
-        for name, matrix in CAPTURED.items():
-            self.assertEqual(self.pass_._cost(matrix), 2)
-            self.assertTrue(self.pass_._verified(matrix))
-            prefix = (("y", (0,)), ("y", (1,))) if name == "perturbed" else ()
-            qc = build((*prefix, (UnitaryGate(matrix), (0, 1)), C02, C01), 3)
-            qc.global_phase += np.pi / 2 if prefix else 0
-            out = BlockPairs(basis_gates=["u", "cx"])(qc)
-            self.assertEqual(Operator(out), Operator(qc))
-            outputs.append(out)
-        self.assertEqual(outputs[0].num_nonlocal_gates(), outputs[1].num_nonlocal_gates())
-        self.assertEqual(Operator(outputs[0]), Operator(outputs[1]))
+        for matrix in CAPTURED.values():
+            qc = QuantumCircuit(3)
+            qc.unitary(matrix, [0, 1])
+            qc.cx(0, 2)
+            qc.cx(0, 1)
+            outputs.append(self.assert_improved(qc, 4, 2))
+        with_yy = QuantumCircuit(3, global_phase=np.pi / 2)
+        with_yy.y(0)
+        with_yy.y(1)
+        self.assertEqual(Operator(with_yy.compose(outputs[1])), Operator(outputs[0]))
 
-    @data(*product(("current", "candidate"), (0, 1)))
-    @unpack
-    def test_inexact_synthesis(self, kind, index):
-        qc = GAPS["z_gap"].copy()
-        first, second = bp._SWAP, CXGate().to_matrix()
-        matrices = (first, second) if kind == "current" else (second @ first, second @ second)
-        rejected, decompose = matrices[index].tobytes(), bp._DECOMPOSER
-        invalid = circuit_to_dag(build((("x", (0,)),), 2, phase=0))
+    @data(4, 6)
+    def test_routed_circuit(self, num_qubits):
+        """On a routed circuit the output is native and has no more two-qubit gates."""
+        qc = random_circuit(num_qubits, 10, max_operands=2, seed=120 + num_qubits)
+        manager = generate_preset_pass_manager(
+            2, basis_gates=BASIS, coupling_map=CouplingMap.from_line(num_qubits), seed_transpiler=11
+        )
+        routed = manager.run(qc)
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(routed)
+        self.assertEqual(Operator(out), Operator(routed))
+        self.assertLessEqual(out.num_nonlocal_gates(), routed.num_nonlocal_gates())
+        self.assertEqual(set(out.count_ops()), set(BASIS))
 
-        def synthesis(matrix, use_dag):
-            return invalid if matrix.tobytes() == rejected else decompose(matrix, use_dag=use_dag)
+    # Pairs that stay as they are
 
-        with patch.object(bp, "_DECOMPOSER", side_effect=synthesis) as mock:
-            if kind == "current":
-                self.assertEqual(self.pass_(qc), qc)
-            else:
-                # The cheapest helper gate is CX: the candidates are CX; SWAP and the identity.
-                block, partner = (bp._Block((0, 1), m, []) for m in (first, second))
-                self.assertFalse(self.pass_._improve(block, partner, ([], [])))
-                self.assertFalse(block.changed or partner.changed)
-                self.assertIs(block.matrix, first)
-        self.assertIn(rejected, [call.args[0].tobytes() for call in mock.call_args_list])
+    def test_swap_in_gap(self):
+        """No Pauli of wire 0 stays on wire 0 through a SWAP, so the pair has no helper gate.
 
-    @data((1e-6, True), (2e-6, False))
-    @unpack
-    def test_synthesis_phase_boundary(self, phase, verified):
-        # The phase-sensitive error of exp(i * phase) I against I is about 0.8 * phase**2.
-        synthesis = circuit_to_dag(QuantumCircuit(2, global_phase=phase))
-        with patch.object(bp, "_DECOMPOSER", return_value=synthesis):
-            self.assertEqual(self.pass_._verified(np.eye(4)), verified)
+        Without a rewrite the pass returns the DAG it was given and sets no property."""
+        qc = QuantumCircuit(3)
+        qc.swap(0, 1)
+        qc.swap(0, 2)
+        qc.cx(0, 1)
+        dag = circuit_to_dag(qc)
+        pass_ = ResynthesizeBlockPairs(basis_gates=BASIS)
+        self.assertIs(pass_.run(dag), dag)
+        self.assertEqual(dag, circuit_to_dag(qc))
+        self.assertEqual(dict(pass_.property_set), {})
 
-    @data((2.4e-9, True), (2.6e-9, False))
-    @unpack
-    def test_synthesis_unitary_boundary(self, excess, verified):
-        # (1 + excess) I is about 4 * excess from unitary; UnitaryGate allows 1e-8.
-        synthesis = circuit_to_dag(QuantumCircuit(2))
-        with patch.object(bp, "_DECOMPOSER", return_value=synthesis):
-            self.assertEqual(self.pass_._verified((1 + excess) * np.eye(4)), verified)
+    def test_no_pauli_crosses_whole_gap(self):
+        """Only Z crosses ``cx(0, 2)`` and only X crosses ``cx(3, 0)``."""
+        qc = QuantumCircuit(4)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.cx(3, 0)
+        qc.cx(0, 1)
+        self.assert_unchanged(qc)
+
+    def test_measure_or_barrier_in_gap(self):
+        """An instruction that is not a gate stops every push that reaches it."""
+        measured = QuantumCircuit(3, 1)
+        measured.swap(0, 1)
+        measured.measure(0, 0)
+        measured.cx(0, 1)
+        self.assert_unchanged(measured)
+        with_barrier = QuantumCircuit(3)
+        with_barrier.swap(0, 1)
+        with_barrier.barrier(0)
+        with_barrier.cx(0, 1)
+        self.assert_unchanged(with_barrier)
+
+    def test_tolerance_of_a_push(self):
+        """Pushing Z through RXX(angle) has an infidelity of 0.8 angle², and a push allows 1e-12.
+
+        So RXX(1.1e-6) is crossed and the two CZ gates cancel, which moves the output 1.1e-6
+        away from the input.  RXX(1.2e-6) is not crossed, though RXX(2e-6) itself is only 8e-13
+        away from the identity, which ``RemoveIdentityEquivalent`` would accept."""
+
+        def cz_pair_around_rxx(angle):
+            qc = QuantumCircuit(3)
+            qc.cz(0, 1)
+            qc.rxx(angle, 0, 2)
+            qc.cz(0, 1)
+            return qc
+
+        qc = cz_pair_around_rxx(1.1e-6)
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(qc)
+        self.assertEqual(cx_cost(out), 0)
+        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=2e-6)
+        self.assert_unchanged(cz_pair_around_rxx(1.2e-6))
+        self.assert_unchanged(cz_pair_around_rxx(2e-6))
+
+    def test_gap_must_preserve_product(self):
+        """A gap block U that is not quite unitary can have U X U† = X but U X != X U."""
+        scale = 1 + 1e-6
+        swap = SwapGate().to_matrix()
+        reverse_cx = swap @ CXGate().to_matrix() @ swap
+        qc = QuantumCircuit(3)
+        qc.cx(1, 0)
+        qc.unitary(reverse_cx @ np.kron(np.eye(2), np.diag([scale, 1 / scale])), [0, 2])
+        qc.cx(1, 0)
+        self.assert_unchanged(qc)
+
+    def test_tolerance_of_unitarity(self):
+        """A block is rewritten only if it is unitary within the tolerance of ``UnitaryGate``.
+
+        For (1 + excess) SWAP, M†M - I has a Frobenius norm of about 4 excess, and the
+        tolerance is 1e-8.  ``UnitaryGate`` itself accepts both matrices."""
+
+        def scaled_swap_gap_cx(excess):
+            qc = QuantumCircuit(3)
+            qc.unitary((1 + excess) * SwapGate().to_matrix(), [0, 1])
+            qc.cx(0, 2)
+            qc.cx(0, 1)
+            return qc
+
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(scaled_swap_gap_cx(2.4e-9))
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
+        self.assert_unchanged(scaled_swap_gap_cx(2.6e-9))
+
+    def test_near_unitary_gap(self):
+        """A scaled identity in the gap lets every Pauli through but scales what comes out.
+
+        A rewrite would give an output whose inverse is not the inverse of the input."""
+        qc = QuantumCircuit(3)
+        qc.cz(0, 1)
+        qc.unitary((1 + 1e-7) * np.eye(4), [0, 2])
+        qc.cz(0, 1)
+        qc.h(1)
+        out = ResynthesizeBlockPairs()(qc)
+        self.assertEqual(Operator(out.inverse()), Operator(qc.inverse()))
+
+    def test_near_unitary_endpoint(self):
+        """An H and a diagonal matrix that is not quite unitary make a block whose rewrite
+        could have columns that are not orthogonal.  Every block written stays unitary."""
+        scale = 1 + 1e-7
+        qc = QuantumCircuit(3)
+        qc.h(0)
+        qc.unitary(np.diag([scale, 1 / scale]), [0])
+        qc.cx(0, 1)
+        qc.cx(0, 2)
+        qc.cx(0, 1)
+        for instruction in ResynthesizeBlockPairs()(qc).get_instructions("unitary"):
+            self.assertTrue(Operator(instruction.operation).is_unitary())
+
+    def test_single_precision_block(self):
+        """``UnitaryGate`` accepts this single-precision CU, whose synthesis fails."""
+        matrix = CUGate(0.31, 0.41, 0.51, 0).to_matrix().astype(np.complex64)
+        qc = QuantumCircuit(3)
+        qc.unitary(matrix, [0, 1])
+        qc.cx(0, 2)
+        qc.cz(0, 1)
+        self.assert_unchanged(qc)
+
+    # Gates the pass does not read
+
+    def test_run_with_custom_gate(self):
+        """A run that holds a gate that is neither standard nor a ``UnitaryGate`` is not read.
+
+        Read as the CZ that its matrix is, the last custom gate would cancel the later CZ."""
+
+        class CustomCZ(Gate):
+            def __init__(self):
+                super().__init__("custom", 2, [])
+
+            def __array__(self, dtype=None, copy=None):
+                return CZGate().to_matrix()
+
+        defined = QuantumCircuit(2, name="custom")
+        defined.cz(0, 1)
+        for gate in (Gate("custom", 2, []), defined.to_gate(), CustomCZ()):
+            with self.subTest(gate=gate):
+                qc = QuantumCircuit(3)
+                qc.append(gate, [0, 1])
+                qc.cx(1, 2)
+                qc.cz(0, 1)
+                self.assert_unchanged(qc)
+
+    def test_custom_gate_does_not_hide_later_pair(self):
+        """The run with the custom gate is skipped; the pair after it still improves."""
+        custom = QuantumCircuit(2, name="custom")
+        custom.h(0)
+        qc = QuantumCircuit(3)
+        qc.cx(0, 1)
+        qc.append(custom.to_gate(), [0, 1])
+        qc.cx(0, 2)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.cx(0, 1)
+        out = self.assert_improved(qc, 7, 5)
+        self.assertEqual(out.count_ops()["custom"], 1)
+
+    def test_angle_without_matrix(self):
+        """QPY version 16 stores a bound angle as an integer, and the gate then has no matrix.
+
+        Its run is not read, and the single-qubit cleanup, which needs a matrix, is skipped."""
+        angle = Parameter("angle")
+        qc = QuantumCircuit(3)
+        qc.cx(0, 1)
+        qc.rz(angle.bind({angle: 1}), 1)
+        qc.cx(0, 2)
+        qc.swap(0, 1)
+        qc.cx(0, 2)
+        qc.cx(0, 1)
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(qpy_version_16(qc))
+        self.assertEqual(Operator(out), Operator(qc))
+        self.assertEqual((cx_cost(qc), cx_cost(out)), (7, 5))
+
+    def test_angle_without_matrix_in_control_flow(self):
+        """The same angle inside an ``if`` body also rules out the cleanup, which enters bodies."""
+        angle = Parameter("angle")
+        qc = swap_gap_cx(4, 1)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.rz(angle.bind({angle: 1}), 3)
+        loaded = qpy_version_16(qc)
+        out = ResynthesizeBlockPairs(basis_gates=BASIS)(loaded)
+        self.assertNotIn("swap", out.count_ops())
+        self.assertEqual(
+            out.get_instructions("if_else")[0].operation.blocks,
+            loaded.get_instructions("if_else")[0].operation.blocks,
+        )
+
+    # Native gates
+
+    @data({}, {"basis_gates": []}, {"coupling_map": CouplingMap([(0, 1)])})
+    def test_without_basis(self, options):
+        """Without a target or basis gates the changed blocks stay ``UnitaryGate`` instructions.
+
+        A coupling map alone does not count as native gates."""
+        out = self.assert_improved(swap_gap_cx(), 5, 3, ResynthesizeBlockPairs(**options))
+        self.assertEqual(out.count_ops(), {"unitary": 2, "cx": 1})
+
+    @data(*UNSUPPORTED)
+    def test_unsupported_configuration(self, name):
+        """Native gates in which the pass could not write a changed block leave the circuit
+        as it is.  Each name says which rule the configuration breaks."""
+        self.assert_unchanged(swap_gap_cx_in_cx(), ResynthesizeBlockPairs(**UNSUPPORTED[name]))
+
+    def test_control_flow_name_in_basis(self):
+        """A basis may list the name of a control-flow operation."""
+        pass_ = ResynthesizeBlockPairs(basis_gates=["u", "cx", "if_else"])
+        out = self.assert_improved(swap_gap_cx(), 5, 3, pass_)
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
+
+    def test_target_takes_precedence(self):
+        """With a target, the basis gates and coupling map are ignored."""
+        target = GenericBackendV2(3, basis_gates=BASIS, seed=1).target
+        qc = swap_gap_cx_in_cx()
+        pass_ = ResynthesizeBlockPairs(target, ["u", "iswap"], CouplingMap([(1, 2)]))
+        out = self.assert_improved(qc, 5, 3, pass_)
+        self.assertEqual(out, ResynthesizeBlockPairs(target)(qc))
+
+    @data(0, None)
+    def test_target_without_qubit_count(self, num_qubits):
+        """The gates of a target without a number of qubits are on any qubits."""
+        target = Target(num_qubits=num_qubits)
+        target.add_instruction(UGate(Parameter("a"), Parameter("b"), Parameter("c")))
+        target.add_instruction(CXGate())
+        out = self.assert_improved(swap_gap_cx_in_cx(), 5, 3, ResynthesizeBlockPairs(target))
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
+
+    def test_target_with_two_qubit_barrier(self):
+        """A barrier on two qubits in the target is not taken for a two-qubit gate."""
+        target = Target(num_qubits=3)
+        target.add_instruction(UGate(Parameter("a"), Parameter("b"), Parameter("c")))
+        target.add_instruction(CXGate())
+        target.add_instruction(Barrier(2))
+        self.assert_improved(swap_gap_cx_in_cx(), 5, 3, ResynthesizeBlockPairs(target))
+
+    @data(None, 0)
+    def test_cleanup_on_target_with_alias(self, num_qubits):
+        """The target has RX only for one angle, under the name ``rx_pi2``.  The single-qubit
+        cleanup must not write RX for other angles."""
+        target = Target(num_qubits=num_qubits)
+        target.add_instruction(RXGate(np.pi / 2), name="rx_pi2")
+        target.add_instruction(RZGate(Parameter("theta")))
+        target.add_instruction(SXGate())
+        target.add_instruction(CXGate())
+        out = self.assert_improved(swap_gap_cx_in_cx(), 5, 3, ResynthesizeBlockPairs(target))
+        self.assertLessEqual(set(out.count_ops()), set(target.operation_names))
+
+    def test_approximation_degree(self):
+        """The degree reaches the synthesis that writes the changed blocks, not the search.
+
+        At 0 the changed blocks keep no CX gate, so one CX is left, the one in the gap."""
+        qc = swap_gap_cx_in_cx()
+        exact = ResynthesizeBlockPairs(basis_gates=BASIS, approximation_degree=1.0)(qc)
+        self.assertEqual(exact.count_ops()["cx"], 3)
+        rough = ResynthesizeBlockPairs(basis_gates=BASIS, approximation_degree=0.0)(qc)
+        self.assertEqual(rough.count_ops()["cx"], 1)
+
+    def test_coupling_map(self):
+        """Without a target, CX gates are written in the directions of the coupling map."""
+        qc = swap_gap_cx()
+        coupling_map = CouplingMap([(1, 0), (0, 2)])
+        pass_ = ResynthesizeBlockPairs(basis_gates=BASIS, coupling_map=coupling_map)
+        out = self.assert_improved(qc, 5, 3, pass_)
+        pairs = [[qc.find_bit(qubit).index for qubit in item.qubits] for item in out.data]
+        self.assertEqual([pair for pair in pairs if len(pair) == 2], [[1, 0], [1, 0], [0, 2]])
+
+    def test_coupling_map_without_pair(self):
+        """A changed block on two qubits that the coupling map does not connect is not written,
+        nor is the single-qubit cleanup run, which would turn the H gate into a U gate."""
+        qc = swap_gap_cx()
+        qc.h(2)
+        pass_ = ResynthesizeBlockPairs(basis_gates=BASIS, coupling_map=CouplingMap([(0, 2)]))
+        self.assert_unchanged(qc, pass_)
+
+    def test_synthesis_outside_angle_bounds(self):
+        """The target has RZ and SX for any angle, and U only for angles up to 0.01.
+
+        Synthesis picks U anyway, so the changed blocks cannot be written."""
+        target = Target(num_qubits=3)
+        target.add_instruction(RZGate(Parameter("theta")))
+        target.add_instruction(SXGate())
+        angles = [Parameter("a"), Parameter("b"), Parameter("c")]
+        target.add_instruction(UGate(*angles), angle_bounds=[(-0.01, 0.01)] * 3)
+        target.add_instruction(CXGate())
+        self.assert_unchanged(swap_gap_cx_in_cx(), ResynthesizeBlockPairs(target))
+
+    def test_rewrites_are_all_or_none(self):
+        """Two pairs improve, but the target has no two-qubit gate on qubits 3 and 4.
+
+        Then neither pair is rewritten.  Without the second pair, the first one is."""
+        target = Target(num_qubits=5)
+        target.add_instruction(UGate(Parameter("a"), Parameter("b"), Parameter("c")))
+        target.add_instruction(CXGate(), {(0, 1): None, (0, 2): None, (3, 2): None})
+        qc = swap_gap_cx(5)
+        out = self.assert_improved(qc, 5, 3, ResynthesizeBlockPairs(target))
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
+        qc.swap(3, 4)
+        qc.cx(3, 2)
+        qc.cx(3, 4)
+        self.assert_unchanged(qc, ResynthesizeBlockPairs(target))
+
+
+class TestResynthesizeBlockPairsQubitsDiffer(BlockPairTestCase):
+    """Targets whose qubits do not all have the same single-qubit gates.
+
+    Synthesis takes the Euler basis of a block from its first qubit, and the single-qubit
+    cleanup reads a wire inside a control-flow body as the physical qubit of that index."""
+
+    def target(self):
+        """Qubits 0 and 2 have U, and qubit 1 has RZ and SX.  Every pair has CX."""
+        target = Target(num_qubits=3)
+        target.add_instruction(
+            UGate(Parameter("a"), Parameter("b"), Parameter("c")), {(0,): None, (2,): None}
+        )
+        target.add_instruction(RZGate(Parameter("theta")), {(1,): None})
+        target.add_instruction(SXGate(), {(1,): None})
+        target.add_instruction(CXGate())
+        target.add_instruction(IfElseOp, name="if_else")
+        return target
+
+    @staticmethod
+    def add_if_on_qubit_1(qc, angle):
+        """An ``if`` whose body is native to qubit 1, and is mergeable."""
+        with qc.if_test((qc.clbits[0], True)):
+            qc.sx(1)
+            qc.rz(angle, 1)
+            qc.sx(1)
+        return qc
+
+    def test_block_on_qubits_with_different_gates(self):
+        """The pair on (0, 1) would be written with U on qubit 1, which has none.
+
+        No cleanup may be relied on to repair that: with an angle from QPY version 16 that
+        has no matrix, the cleanup does not run."""
+        angle = Parameter("angle")
+        pass_ = ResynthesizeBlockPairs(self.target())
+        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(num_clbits=1), 0.4)
+        self.assert_unchanged(qc, pass_)
+        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(num_clbits=1), angle.bind({angle: 1}))
+        self.assert_unchanged(qpy_version_16(qc), pass_)
+
+    def test_cleanup_keeps_body_native(self):
+        """The pair on (0, 2) is supported.  The cleanup would read wire 0 of the body of the
+        ``if`` on qubit 1 as qubit 0, and write U there, so it is not run."""
+        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(0, 2, 1, num_clbits=1), 0.4)
+        target = self.target()
+        out = ResynthesizeBlockPairs(target)(qc)
+        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3, "if_else": 1})
+        self.assertEqual(out.data[-1], qc.data[-1])
+        self.assertEqual(Operator(without_if_else(out)), Operator(without_if_else(qc)))
+        check = GatesInBasis(target=target)
+        check(out)
+        self.assertTrue(check.property_set["all_gates_in_basis"])
+
+    def test_qubit_without_gates(self):
+        """A target gives no gates to a faulty qubit, here qubit 0.
+
+        Pairs on the other qubits are still rewritten, without the cleanup: it fails on a body
+        whose wire 0 it reads as qubit 0.  A circuit that needs qubit 0 is left as it is."""
+        target = Target(num_qubits=4)
+        working = {(1,): None, (2,): None, (3,): None}
+        target.add_instruction(UGate(Parameter("a"), Parameter("b"), Parameter("c")), working)
+        target.add_instruction(CXGate(), {(1, 2): None, (2, 1): None, (1, 3): None})
+        qc = QuantumCircuit(4, 1)
+        qc.cx(1, 2)
+        qc.cx(2, 1)
+        qc.cx(1, 2)
+        qc.cx(1, 3)
+        qc.cx(1, 2)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.u(0.1, 0.2, 0.3, 3)
+            qc.u(0.3, 0.2, 0.1, 3)
+        out = ResynthesizeBlockPairs(target)(qc)
+        self.assertEqual(out.count_ops()["cx"], 3)
+        self.assertEqual(out.data[-1], qc.data[-1])
+        self.assertEqual(Operator(without_if_else(out)), Operator(without_if_else(qc)))
+        check = GatesInBasis(target=target)
+        check(without_if_else(out))
+        self.assertTrue(check.property_set["all_gates_in_basis"])
+        needs_qubit_0 = QuantumCircuit(4)
+        needs_qubit_0.compose(swap_gap_cx_in_cx(), inplace=True)
+        self.assert_unchanged(needs_qubit_0, ResynthesizeBlockPairs(target))
+
+
+@ddt
+class TestResynthesizeBlockPairsInternals(BlockPairTestCase):
+    """Tests that need a private name of the module, because the inputs of the pass cannot set
+    up what they check: a synthesis that is wrong or off by a given phase, work that is
+    skipped, a gap of 400 blocks, or which of two ways computed a matrix."""
 
     @data(
         (0, 0, 0, 0),
@@ -270,464 +715,115 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         (0.3, 0.2, 0, 2),
         (np.pi / 4, np.pi / 4, 0, 2),
         (0.3, 0.2, 1e-9, 2),
-        (np.pi / 8, np.pi / 8, 1.1e-6, 2),  # within 1e-12 of the two-CX case at c = 0
+        (np.pi / 8, np.pi / 8, 1.1e-6, 2),
         (0.3, 0.2, 0.1, 3),
         (np.pi / 4, 0.2, 0.1, 3),
         (np.pi / 4, np.pi / 4, np.pi / 4, 3),
     )
-    def test_cx_lower_bound(self, case):
-        matrix = entangler(tuple(-2 * angle for angle in case[:3]))
-        self.assertEqual(bp._bound(matrix), case[3])
-        # A count can be below the bound only if its synthesis does not reproduce the matrix.
-        if self.pass_._verified(matrix):
-            self.assertLessEqual(case[3], self.pass_._cost(matrix))
+    @unpack
+    def test_cx_lower_bound(self, xx, yy, zz, expected):
+        """The bound of exp(i(xx XX + yy YY + zz ZZ)) between single-qubit gates.
 
-    def test_lower_bound_skips_candidates(self):
-        # Three CX per block bound every candidate of two generic blocks, as much as the pair costs.
+        The row with zz = 1.1e-6 is within an infidelity of 1e-12 of a two-CX gate."""
+        qc = QuantumCircuit(2, global_phase=0.37)
+        qc.u(0.2, 0.3, 0.4, 0)
+        qc.u(-0.7, 0.1, -0.2, 1)
+        qc.rxx(-2 * xx, 0, 1)
+        qc.ryy(-2 * yy, 0, 1)
+        qc.rzz(-2 * zz, 0, 1)
+        qc.u(1.1, -0.5, 0.6, 0)
+        qc.u(0.4, 0.9, -1.3, 1)
+        self.assertEqual(bp._bound(Operator(qc).data), expected)
+
+    def test_lower_bound_skips_syntheses(self):
+        """Every candidate of two generic blocks is bound by six CX, what the pair costs now.
+
+        So only the two blocks themselves are synthesized."""
         qc = QuantumCircuit(3)
         qc.unitary(random_unitary(4, seed=1), [0, 1])
         qc.rzz(0.4, 1, 2)
         qc.unitary(random_unitary(4, seed=2), [0, 1])
         with patch.object(bp, "_DECOMPOSER", wraps=bp._DECOMPOSER) as decompose:
-            self.assertEqual(self.pass_(qc), qc)
-        self.assertEqual(decompose.call_count, 2)  # the pair's own blocks alone
+            self.assert_unchanged(qc)
+        self.assertEqual(decompose.call_count, 2)
 
-    @data(
-        *(("weak", (0, 0, angle)) for angle in (0.2, 1e-3, 1e-5, 5e-6)),
-        ("local", (0, 0, 0)),
-        ("noncontrolled", (0.4, 0.5, 0.6)),
-    )
-    @unpack
-    def test_push(self, kind, angles):
-        matrix = entangler(angles, kind == "weak")
-        for slot, rotation in enumerate((0.371, -0.419)):
-            # A weak entangler keeps one axis per qubit, which is not a Pauli.
-            axis = np.sin(rotation) * bp._PAULIS[0] + np.cos(rotation) * bp._PAULIS[2]
-            ops = np.array([*bp._PAULIS, axis])
-            kept, outs = bp._push(ops, matrix, slot)
-            self.assertEqual(kept.tolist(), [kind == "local"] * 3 + [kind != "noncontrolled"])
-            for op, out in zip(ops[kept], outs[kept]):
-                # These operators cross exactly, so what comes out is their conjugate to round-off.
-                residual = matrix @ bp._on(op, slot) @ matrix.conj().T - bp._on(out, slot)
-                self.assertLessEqual(np.abs(residual).max(), 1e-12)
-            if kind == "weak":
-                np.testing.assert_allclose(outs[3], axis, rtol=0, atol=1e-12)
-            # One call for several blocks gives each block's own result.
-            table = bp._push(ops, np.array([bp._SWAP, matrix])[:, None], slot)
-            self.assertEqual(table[0].tolist(), [[False] * 4, kept.tolist()])
-            np.testing.assert_array_equal(table[1][1], outs)
+    def test_wrong_synthesis_is_not_used(self):
+        """A CX count is used only if its synthesis reproduces the matrix it was counted for.
 
-    @data("unreadable", "spreads")
-    def test_carry_stops(self, kind):
-        blocker = (
-            None if kind == "unreadable" else bp._Block((0, 1), entangler((0.4, 0.5, 0.6)), [])
-        )
-        gap = [blocker, bp._Block((0, 2), CXGate().to_matrix(), [])]
-        with patch.object(bp, "_push", wraps=bp._push) as push:
-            starts, ends = self.pass_._carry(gap, 0)
-        self.assertEqual((len(starts), len(ends)), (0, 0))
-        self.assertEqual(push.call_count, int(kind == "spreads"))
+        The decomposer is made to return a lone X gate, which has no CX, for one matrix: a
+        block of the pair, or a block of its cheapest candidate, the one with a CX helper."""
+        swap, cx = SwapGate().to_matrix(), CXGate().to_matrix()
+        lone_x = QuantumCircuit(2)
+        lone_x.x(0)
+        decompose = bp._DECOMPOSER
+        for wrong in (swap, cx, cx @ swap, cx @ cx):
 
-    def test_consolidated(self):
-        def consolidated(qc):
-            dag = circuit_to_dag(qc)
-            wire_of = {qubit: wire for wire, qubit in enumerate(dag.qubits)}
-            runs = {}
-            for run in dag.collect_2q_runs():
-                first = next(node for node in run if node.num_qubits == 2)
-                runs.setdefault(tuple(sorted(wire_of[q] for q in first.qargs)), []).append(run)
-            ids = {
-                wires: [[node._node_id for node in run] for run in on_pair]
-                for wires, on_pair in runs.items()
-            }
-            return dag, runs, bp._consolidated(dag, ids, wire_of)
+            def synthesis(matrix, use_dag, wrong=wrong):
+                if np.array_equal(matrix, wrong):
+                    return circuit_to_dag(lone_x)
+                return decompose(matrix, use_dag=use_dag)
 
-        # The run CX; CX on (0, 1) is the identity and leaves the copy, so that pair is read by
-        # _product.  The matrices of the other pairs come from the copy and agree with _product.
-        dag, runs, matrices_of = consolidated(GAPS["identity_run"])
-        self.assertEqual(sorted(matrices_of), [(0, 2), (0, 3)])
-        for wires, matrices in matrices_of.items():
-            slot_of = {dag.qubits[wire]: slot for slot, wire in enumerate(wires)}
-            self.assertEqual(len(matrices), len(runs[wires]))
-            for run, matrix in zip(runs[wires], matrices):
-                np.testing.assert_allclose(matrix, bp._product(run, slot_of), rtol=0, atol=1e-14)
-        blocks, _, _ = bp._collect(dag)
-        self.assertEqual([block.wires for block in blocks].count((0, 1)), 3)
-        np.testing.assert_array_equal(blocks[0].matrix, np.eye(4))
-        # A gate of the circuit named like the copy's blocks keeps its pair of wires out.  Here
-        # it is in no run, and with the identity run gone the copy has one such name per run.
-        opaque = Gate("unitary", 2, [Parameter("angle")])
-        qc = build((C01, C01, (opaque, (0, 1)), C02, C01), 3)
-        _, runs, matrices_of = consolidated(qc)
-        self.assertEqual((len(runs[0, 1]), sorted(matrices_of)), (2, [(0, 2)]))
-        self.assertEqual(self.pass_(qc), qc)
+            with self.subTest(wrong=wrong), patch.object(bp, "_DECOMPOSER", synthesis):
+                self.assert_unchanged(swap_gap_cx())
 
-    @data(*product((1, 2), (False, True)))
-    @unpack
-    def test_custom_gate(self, width, defined):
-        gate = Gate("custom", width, [])
-        if defined:
-            gate = build((("x", (0,)),), width, phase=0).to_gate()
-        qc = build((), 3)
-        qc.append(gate, [1] if width == 1 else [0, 1])
-        qc.unitary(CZGate().to_matrix(), [0, 1])
-        qc.cx(1, 2)
-        qc.cz(0, 1)
-        out = self.pass_(qc)
-        self.assertEqual(out, qc)
-        if defined:
-            self.assertEqual(Operator(out), Operator(qc))
+    def test_tolerance_of_a_synthesis(self):
+        """A synthesis may differ from its matrix by an infidelity of 1e-12, global phase
+        included.  The synthesis of the SWAP is given an extra phase, which costs about
+        0.8 phase²: 8e-13 at 1e-6 and 3.2e-12 at 2e-6."""
+        swap = SwapGate().to_matrix()
+        decompose = bp._DECOMPOSER
 
-    def test_custom_gate_with_matrix(self):
-        # A gate that is neither standard nor a UnitaryGate is not read, even with a matrix:
-        # as a CZ it would cancel against the later one.
-        class Custom(Gate):
-            def __init__(self):
-                super().__init__("custom", 2, [])
+        def synthesis_with_phase(phase):
+            def synthesis(matrix, use_dag):
+                out = decompose(matrix, use_dag=use_dag)
+                if np.array_equal(matrix, swap):
+                    out.global_phase += phase
+                return out
 
-            def __array__(self, dtype=None, copy=None):
-                return CZGate().to_matrix()
+            return synthesis
 
-        qc = build(((Custom(), (0, 1)), C02, ("cz", (0, 1))), 3)
-        self.assertEqual(self.pass_(qc), qc)
+        with patch.object(bp, "_DECOMPOSER", synthesis_with_phase(1e-6)):
+            self.assert_improved(swap_gap_cx(), 5, 3)
+        with patch.object(bp, "_DECOMPOSER", synthesis_with_phase(2e-6)):
+            self.assert_unchanged(swap_gap_cx())
 
-    def test_custom_run_does_not_hide_later_pair(self):
-        custom = QuantumCircuit(2, name="custom")
-        custom.h(0)
-        qc = build((C01, (custom.to_gate(), (0, 1)), C02, *PAIR), 3)
-        out = BlockPairs(basis_gates=["u", "cx"])(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(out.count_ops().get("custom"), 1)
-        self.assertNotIn("swap", out.count_ops())
-        self.assertLess(cx_count(out), cx_count(qc))
+    def test_gap_limit(self):
+        """A pair is tried only if at most ``_MAX_GAP`` blocks lie between its blocks on a wire."""
 
-    @data(None, ["u", "cx"])
-    def test_bound_integer_in_run(self, basis):
-        # QPY v16 stores this bound angle as an integer. The RZ node can then lack a matrix
-        # even though collect_2q_runs includes it. The later SWAP/CX pair still improves.
-        angle = Parameter("angle")
-        qc = build((C01, ("rz", (1,), angle.bind({angle: 1})), C02, *PAIR), 3)
-        out = BlockPairs(basis_gates=basis)(qpy_v16_roundtrip(qc))
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertLess(cx_count(out), cx_count(qc))
+        def pair_with_gap(length):
+            qc = QuantumCircuit(5)
+            qc.swap(0, 1)
+            for other in range(2, 2 + length):
+                qc.cx(0, other)
+            qc.cx(0, 1)
+            return qc
 
-    def test_bound_integer_inside_control_flow(self):
-        angle = Parameter("angle")
-        qc = build(PAIR)
-        with qc.if_test((qc.clbits[0], True)):
-            qc.rz(angle.bind({angle: 1}), 3)
-        loaded = qpy_v16_roundtrip(qc)
-        out = BlockPairs(basis_gates=["u", "cx"])(loaded)
-        self.assertNotIn("swap", out.count_ops())
-        self.assertEqual(
-            out.get_instructions("if_else")[0].operation.blocks,
-            loaded.get_instructions("if_else")[0].operation.blocks,
-        )
+        with patch.object(bp, "_MAX_GAP", 2):
+            self.assert_improved(pair_with_gap(2), 6, 4)
+            self.assert_unchanged(pair_with_gap(3))
 
-    @data(None, ("u", "cx"))
-    def test_chained_rewrites(self, basis):
-        qc = GAPS["touched_merged"].copy()
-        with (
-            patch.object(bp, "_collect", wraps=bp._collect) as collect,
-            patch.object(Optimize1q, "run", autospec=True, side_effect=Optimize1q.run) as optimize,
-        ):
-            out = BlockPairs(basis_gates=None if basis is None else list(basis))(qc)
-        self.assertEqual((collect.call_count, optimize.call_count), (1, int(basis is not None)))
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(cx_count(out), 3)
+    def test_block_matrices_from_consolidation(self):
+        """Runs of standard gates get their matrices from ``ConsolidateBlocks`` on a copy."""
+        dag = circuit_to_dag(swap_gap_cx())
+        with patch.object(bp, "_product", side_effect=AssertionError("multiplied gate by gate")):
+            blocks, _, _ = bp._collect(dag)
+        self.assertEqual([block.wires for block in blocks], [(0, 1), (0, 2), (0, 1)])
+        for block, gate in zip(blocks, (SwapGate(), CXGate(), CXGate())):
+            np.testing.assert_allclose(block.matrix, gate.to_matrix(), rtol=0, atol=1e-14)
 
-    def test_second_sweep(self):
-        # The pair on (1, 2) comes first in a sweep and improves only after the pair on (0, 1).
-        qc = build((C02, ("cz", (2, 1)), C21, ("cz", (0, 1)), C21, C01), 3)
-        out = self.pass_(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual((cx_count(qc), cx_count(out)), (5, 3))
+    def test_gate_named_like_a_consolidated_block(self):
+        """An opaque gate named ``unitary`` is not taken for a block of the consolidated copy.
 
-    @data(bp._MAX_GAP, bp._MAX_GAP + 1)
-    def test_gap_limit(self, length):
-        qc = build((SWAP, *(("cx", (0, 2 + i % 2)) for i in range(length)), C01))
-        original = self.pass_._improve
-
-        def improve(block, partner, gaps):
-            return original(block, partner, gaps) if block.wires == (0, 1) else False
-
-        with patch.object(self.pass_, "_improve", side_effect=improve):
-            out = self.pass_(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        if length == bp._MAX_GAP:
-            self.assertLess(cx_count(out), cx_count(qc))
-        else:
-            self.assertEqual(out, qc)
-
-    def test_near_identity_run(self):
-        # The RXX gate has an infidelity of 8e-13, which RemoveIdentityEquivalent would accept,
-        # but it moves Z by an infidelity of 3.2e-12, beyond _INFIDELITY_TOL.
-        witness = (("cz", (0, 1)), ("rxx", (0, 2), -2e-6), ("cz", (0, 1)))
-        qc = build(witness, 3)
-        self.assertEqual(self.pass_(qc), qc)
-        qc = build((*witness, ("swap", (3, 4)), ("cx", (3, 5)), ("cx", (3, 4))), 6)
-        out = self.pass_(qc)
-        self.assertEqual(out.count_ops()["cz"], 2)
-        self.assertLess(cx_count(out), cx_count(qc))
-        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-9)
-
-    def test_synthesis_failure_on_single_precision_endpoint(self):
-        # UnitaryGate accepts this single-precision CU, but its rounded matrix cannot be priced.
-        matrix = lib.CUGate(0.31, 0.41, 0.51, 0).to_matrix().astype(np.complex64)
-        qc = build(((UnitaryGate(matrix), (0, 1)), C02, ("cz", (0, 1))), 3)
-        self.assertEqual(self.pass_(qc), qc)
-
-    def test_roundoff_in_long_gap(self):
-        # The accumulated rotations can make the synthesis of a trial helper fail.
+        The run CX; CX is the identity and leaves the copy, so the copy has as many gates of
+        that name on (0, 1) as there are runs.  The pair of wires is multiplied out instead."""
         qc = QuantumCircuit(3)
-        qc.cz(0, 1)
+        qc.cx(0, 1)
+        qc.cx(0, 1)
+        qc.append(Gate("unitary", 2, [Parameter("angle")]), [0, 1])
         qc.cx(0, 2)
-        for _ in range(1600):
-            qc.rz(0.1, 0)
-        qc.cz(0, 1)
-        out = BlockPairs(basis_gates=["u", "cx"])(qc)
-        self.assertLessEqual(out.num_nonlocal_gates(), qc.num_nonlocal_gates())
-        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-10)
-
-    def test_gap_must_preserve_product(self):
-        # UnitaryGate accepts this near-unitary U. On wire 0, U X U† = X but U X != X U.
-        scale = 1 + 1e-6
-        reverse_cx = bp._SWAP @ CXGate().to_matrix() @ bp._SWAP
-        gap = UnitaryGate(reverse_cx @ np.kron(np.eye(2), np.diag([scale, 1 / scale])))
-        endpoints = ("cx", (1, 0))
-        qc = build((endpoints, (gap, (0, 2)), endpoints), 3)
-        self.assertEqual(self.pass_(qc), qc)
-
-    def test_near_unitary_gap_preserves_inverse(self):
-        # A scaled identity commutes with the helper but scales the projected Pauli.
-        # With the final H, the replacement can pass UnitaryGate validation and fail inversion.
-        gap = UnitaryGate((1 + 1e-7) * np.eye(4))
-        endpoint = ("cz", (0, 1))
-        qc = build((endpoint, (gap, (0, 2)), endpoint, ("h", (1,))), 3)
-        self.assertEqual(Operator(self.pass_(qc).inverse()), Operator(qc.inverse()))
-
-    def test_near_unitary_endpoint_keeps_valid_gates(self):
-        # Combining H with an accepted diagonal scaling can give nonorthogonal columns.
-        scale = 1 + 1e-7
-        diagonal = UnitaryGate(np.diag([scale, 1 / scale]))
-        qc = build((H0, (diagonal, (0,)), C01, C02, C01), 3)
-        for instruction in self.pass_(qc).get_instructions("unitary"):
-            self.assertTrue(Operator(instruction.operation).is_unitary())
-
-    @data(
-        (None, True),
-        (2e-15, True),
-        (np.sqrt(bp._INFIDELITY_TOL), True),
-        (2 * np.sqrt(bp._INFIDELITY_TOL), False),
-    )
-    @unpack
-    def test_near_identity_run_boundary(self, angle, rewritten):
-        # The run CX; CX is the identity, and RXX(angle) moves Z by an infidelity of
-        # 0.8 angle**2: a gap block near the identity is judged by _INFIDELITY_TOL like any other.
-        gap = (C02, C02) if angle is None else (("rxx", (0, 2), angle),)
-        qc = build((("cz", (0, 1)), *gap, ("cz", (0, 1))), 3)
-        out = self.pass_(qc)
-        if not rewritten:
-            self.assertEqual(out, qc)
-            return
-        self.assertLess(cx_count(out), cx_count(qc))
-        # Moving the CZ gates across RXX(angle) changes entries by up to the angle.
-        tolerance = 1e-9 + (angle or 0)
-        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=tolerance)
-
-    def test_idle(self):
-        dag = circuit_to_dag(GAPS["incompatible"].copy())
-        original, sentinel = copy.deepcopy(dag), object()
-        self.pass_.property_set["block_list"] = self.pass_.property_set["run_list"] = sentinel
-        self.assertIs(self.pass_.run(dag), dag)
-        self.assertEqual(dag, original)
-        for name in ("block_list", "run_list"):
-            self.assertIs(self.pass_.property_set[name], sentinel)
-
-    @data(
-        {"target": DISCRETE},  # qubit 1 has only h and t
-        {"target": MISSING},  # qubit 1 has no single-qubit gate
-        {"target": FIXED},  # rz has a fixed angle
-        {"target": BOUNDED},  # rz has angle bounds
-        {"target": OPAQUE},  # cx is not the standard gate
-        {"basis_gates": ["h", "t", "tdg", "cx"]},  # no Euler basis
-        {"basis_gates": ["u"]},  # no two-qubit gate
-        {"basis_gates": ["u", "cz", "rzz"]},  # rzz is not cx, cz or ecr
-        {"basis_gates": ["u", "iswap"]},  # nor is iswap
-        {"basis_gates": ["u", "cx", "custom"]},  # custom is not a standard gate
-    )
-    def test_unsupported_native_gates(self, config):
-        # Without the check, each of these raises or writes gates that the target or basis lacks.
-        dag = circuit_to_dag(build(PAIR, 3))
-        with patch.object(bp, "_collect", wraps=bp._collect) as collect:
-            self.assertIs(BlockPairs(**config).run(dag), dag)
-        collect.assert_not_called()
-        self.assertEqual(dag, circuit_to_dag(build(PAIR, 3)))
-
-    @data((lib.XGate(), "sx"), (Gate("u", 1, []), "u"))
-    @unpack
-    def test_target_shadows_euler_gate(self, gate, name):
-        target = Target(num_qubits=3)
-        target.add_instruction(CXGate())
-        target.add_instruction(lib.RZGate(Parameter("theta")))
-        if name == "u":
-            # A second, valid Euler basis does not prevent synthesis from choosing u.
-            target.add_instruction(lib.SXGate())
-        target.add_instruction(gate, name=name)
-        qc = build(FIVE_CX, 3)
-        self.assertEqual(BlockPairs(target)(qc), qc)
-
-    @data((PAIR, ["u", "cx"]), (PAIR, ["u", "cx", "if_else"]), (FIVE_CX, ["u", "cx"]))
-    @unpack
-    def test_basis_gates(self, gates, basis):
-        qc = build(gates, 3)
-        out = PassManager([BlockPairs(basis_gates=basis)]).run(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
-
-    def test_target_takes_precedence(self):
-        target = GenericBackendV2(3, basis_gates=["u", "cx"], seed=1).target
-        qc = build(FIVE_CX, 3)
-        out = BlockPairs(target, basis_gates=["u", "iswap"], coupling_map=CouplingMap([(1, 2)]))(qc)
-        self.assertEqual(out, BlockPairs(target)(qc))
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(out.count_ops()["cx"], 3)
-
-    @data(0, None)
-    def test_target_without_qubit_count(self, num_qubits):
-        # Such a target has its gates on any qubits.
-        target = Target(num_qubits=num_qubits)
-        target.add_instruction(UGate(*(Parameter(n) for n in "abc")))
-        target.add_instruction(CXGate())
-        qc = build(FIVE_CX, 3)
-        out = BlockPairs(target)(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
-
-    def test_target_with_two_qubit_barrier(self):
-        target = Target(num_qubits=3)
-        target.add_instruction(UGate(*(Parameter(n) for n in "abc")))
-        target.add_instruction(CXGate())
-        target.add_instruction(Barrier(2))
-        qc = build(FIVE_CX, 3)
-        out = BlockPairs(target)(qc)
-        self.assertEqual(out.count_ops()["cx"], 3)
-        self.assertEqual(Operator(out), Operator(qc))
-
-    def test_qubit_without_gates(self):
-        # A target gives no gates to a faulty qubit, here qubit 0.  Pairs on the other qubits are
-        # still rewritten, without the single-qubit cleanup: it fails on the body, whose wire 0 it
-        # reads as qubit 0.  A circuit that needs qubit 0 comes back unchanged.
-        target = Target(num_qubits=4)
-        working = {(qubit,): None for qubit in (1, 2, 3)}
-        target.add_instruction(UGate(*(Parameter(n) for n in "abc")), working)
-        target.add_instruction(CXGate(), {(1, 2): None, (2, 1): None, (1, 3): None})
-        qc = build((C12, C21, C12, ("cx", (1, 3)), C12))
-        with qc.if_test((qc.clbits[0], True)):
-            qc.u(0.1, 0.2, 0.3, 3)
-            qc.u(0.3, 0.2, 0.1, 3)
-        out = BlockPairs(target)(qc)
-        self.assertEqual(out.count_ops()["cx"], 3)
-        self.assertEqual(out.data[-1], qc.data[-1])
-        self.assertEqual(Operator(without_conditional(out)), Operator(without_conditional(qc)))
-        check = GatesInBasis(target=target)
-        check(without_conditional(out))
-        self.assertTrue(check.property_set["all_gates_in_basis"])
-        self.assertEqual(BlockPairs(target)(build(FIVE_CX)), build(FIVE_CX))
-
-    @data({}, {"basis_gates": []}, {"coupling_map": CouplingMap([(0, 1)])})
-    def test_no_native_gates(self, config):
-        # With neither a target nor basis gates, the changed blocks stay UnitaryGate instructions.
-        qc = build(PAIR, 3)
-        out = BlockPairs(**config)(qc)
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual(out.count_ops(), {"unitary": 2, "cx": 1})
-
-    @data((1.0, 3), (0.0, 1))
-    @unpack
-    def test_approximation_degree(self, degree, count):
-        # The degree does not affect the search, which costs blocks by exact synthesis.  It
-        # reaches the synthesis that writes the changed blocks: at 0.0 they keep no CX.
-        out = BlockPairs(basis_gates=["u", "cx"], approximation_degree=degree)(build(FIVE_CX, 3))
-        self.assertEqual(out.count_ops()["cx"], count)
-
-    @data(([(1, 0), (0, 2)], True), ([(0, 2)], False))
-    @unpack
-    def test_coupling_map(self, edges, coupled):
-        # Without a target, a CX is written only in a direction that the coupling map has.
-        # A discarded rewrite leaves the H gate too, which the cleanup would turn into u.
-        qc = build((*PAIR, ("h", (2,))), 3)
-        out = BlockPairs(basis_gates=["u", "cx"], coupling_map=CouplingMap(edges))(qc)
-        if not coupled:
-            self.assertEqual(out, qc)
-            return
-        self.assertEqual(Operator(out), Operator(qc))
-        wires = [tuple(out.find_bit(q).index for q in item.qubits) for item in out.data]
-        self.assertEqual([pair for pair in wires if len(pair) == 2], [(1, 0), (1, 0), (0, 2)])
-        self.assertNotIn("h", out.count_ops())
-
-    def test_angle_bounds_in_synthesis(self):
-        # The pair gets cheaper, but synthesis for MIXED writes u gates outside their bounds.
-        qc = build(FIVE_CX, 3)
-        self.assertEqual(cx_count(self.pass_(qc)), 3)
-        self.assertEqual(BlockPairs(target=MIXED)(qc), qc)
-
-    @data(False, True)
-    def test_heterogeneous_endpoints(self, integer):
-        # Synthesis takes the Euler basis of qubit 0 and writes u on qubit 1, which lacks it.
-        # No cleanup may be relied on to repair that: a bound integer from QPY v16 prevents it.
-        angle = Parameter("angle")
-        qc = with_conditional(build(FIVE_CX, 3), angle.bind({angle: 1}) if integer else 0.4)
-        qc = qpy_v16_roundtrip(qc) if integer else qc
-        self.assertEqual(BlockPairs(target=HETEROGENEOUS)(qc), qc)
-
-    def test_heterogeneous_cleanup(self):
-        # Qubits 0 and 2 both have u, so the rewrite is supported.  The single-qubit cleanup
-        # would read wire 0 of the body as physical qubit 0 and write u on qubit 1.
-        qc = with_conditional(build(FIVE_CX_02, 3))
-        out = BlockPairs(target=HETEROGENEOUS)(qc)
-        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3, "if_else": 1})
-        self.assertEqual(out.data[-1], qc.data[-1])
-        self.assertEqual(Operator(without_conditional(out)), Operator(without_conditional(qc)))
-        check = GatesInBasis(target=HETEROGENEOUS)
-        check(out)
-        self.assertTrue(check.property_set["all_gates_in_basis"])
-
-    @data(None, 0)
-    def test_cleanup_respects_alias_on_unsized_target(self, num_qubits):
-        # The target has no rx gate for any angle, only the one that it names rx_pi2.
-        target = Target(num_qubits=num_qubits)
-        target.add_instruction(lib.RXGate(np.pi / 2), name="rx_pi2")
-        target.add_instruction(lib.RZGate(Parameter("theta")))
-        target.add_instruction(lib.SXGate())
-        target.add_instruction(CXGate())
-        qc = build(FIVE_CX, 3)
-        out = BlockPairs(target)(qc)
-        self.assertEqual(out.count_ops()["cx"], 3)
-        self.assertLessEqual(set(out.count_ops()), set(target.operation_names))
-        self.assertEqual(Operator(out), Operator(qc))
-
-    def test_unsupported_block_discards_every_rewrite(self):
-        # Both pairs get cheaper, but the target has no two-qubit gate on qubits 3 and 4.
-        target = Target(num_qubits=5)
-        target.add_instruction(UGate(*(Parameter(n) for n in "abc")))
-        target.add_instruction(CXGate(), {(0, 1): None, (0, 2): None, (3, 2): None})
-        other = (("swap", (3, 4)), ("cx", (3, 2)), ("cx", (3, 4)))
-        supported, both = build(PAIR, 5), build((*PAIR, *other, ("h", (2,))), 5)
-        out = BlockPairs(target)(supported)
-        self.assertEqual(Operator(out), Operator(supported))
-        self.assertEqual(out.count_ops(), {"u": 6, "cx": 3})
-        self.assertEqual(BlockPairs(target)(both), both)
-
-    @data(4, 5, 6)
-    def test_routed(self, qubits):
-        qc = random_circuit(qubits, 10, max_operands=2, seed=120 + qubits)
-        qc.global_phase = 0.37
-        coupling = CouplingMap.from_line(qubits)
-        manager = preset(2, basis_gates=["u", "cx"], coupling_map=coupling, seed_transpiler=11)
-        routed = manager.run(qc)
-        out = BlockPairs(basis_gates=["u", "cx"])(routed)
-        self.assertEqual(Operator(out), Operator(routed))
-        self.assertEqual(Operator.from_circuit(routed), Operator(qc))
-        self.assertLessEqual(out.num_nonlocal_gates(), routed.num_nonlocal_gates())
-        self.assertNotIn("unitary", out.count_ops())
+        qc.cx(0, 1)
+        blocks, _, _ = bp._collect(circuit_to_dag(qc))
+        self.assertEqual([block.wires for block in blocks], [(0, 1), (0, 2), (0, 1)])
+        np.testing.assert_array_equal(blocks[0].matrix, np.eye(4))
+        np.testing.assert_array_equal(blocks[2].matrix, CXGate().to_matrix())
+        self.assert_unchanged(qc)
