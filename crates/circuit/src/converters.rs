@@ -32,6 +32,11 @@ pub struct QuantumCircuitData<'py> {
 impl<'a, 'py> FromPyObject<'a, 'py> for QuantumCircuitData<'py> {
     type Error = PyErr;
 
+    // Defined in Python space, so it has no PyO3 type object to take the hint from.
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+        ::pyo3::type_hint_identifier!("qiskit.circuit", "QuantumCircuit");
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         let py = ob.py();
         ob.getattr("data")?; // in case _data is lazily generated in python

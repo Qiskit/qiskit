@@ -29,7 +29,13 @@ cache_pygates = ["qiskit-circuit/cache_pygates", "qiskit-accelerate/cache_pygate
 global_mimalloc = ["qiskit-util/global_mimalloc"]
 # Embed PyO3's introspection data in the library, which `maturin --generate-stubs` reads to write
 # the type stubs for `qiskit._accelerate`.
-type_stubs = ["pyo3/experimental-inspect"]
+type_stubs = [
+    "pyo3/experimental-inspect",
+    "qiskit-circuit/type_stubs",
+    "qiskit-quantum-info/type_stubs",
+    "qiskit-synthesis/type_stubs",
+    "qiskit-transpiler/type_stubs",
+]
 
 [build-dependencies]
 anyhow.workspace = true

@@ -53,11 +53,39 @@ use bounds::AngleBound;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
-#[derive(FromPyObject, Debug, Clone, IntoPyObjectRef)]
+#[derive(Debug, Clone, IntoPyObjectRef)]
 pub enum TargetOperation {
     Normal(NormalOperation),
     Variadic(Py<PyAny>),
 }
+
+// Written by hand rather than derived only to give it a type hint: a derived impl would hint
+// `NormalOperation | Any`, and the `Any` from `Py<PyAny>` swallows the rest of the union.  The
+// behavior is the same as the derive: try an operation instance, otherwise keep the object as a
+// variadic operation class (which always succeeds).
+impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
+    type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation"),
+        pyo3::type_hint_subscript!(
+            <pyo3::types::PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+            pyo3::type_hint_identifier!("qiskit.circuit", "Operation")
+        )
+    );
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        Ok(match ob.extract::<NormalOperation>() {
+            Ok(op) => TargetOperation::Normal(op),
+            Err(_) => TargetOperation::Variadic(ob.to_owned().unbind()),
+        })
+    }
+}
+
+// `type_hint_union!` recurses by its bare name (PyO3 0.30), so it must be imported.
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 
 impl TargetOperation {
     /// Get the name of the operation, if any.
