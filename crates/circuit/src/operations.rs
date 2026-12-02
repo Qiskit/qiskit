@@ -2481,7 +2481,7 @@ impl From<Box<dyn CustomOperation>> for BoxedCustomOperation {
 /// `GateFromRust` / `InstructionFromRust` wrapper, which is the single source of truth for
 /// them, and are passed in to the methods that need them.
 #[cfg(feature = "py")]
-#[pyclass(name = "GenericRustOperation", weakref, subclass, from_py_object)]
+#[pyclass(name = "GenericRustOperation", weakref, from_py_object)]
 #[derive(Debug, Clone)]
 pub struct PyCustomOperation {
     inner: Box<dyn CustomOperation>,
