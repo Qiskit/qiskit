@@ -31,9 +31,6 @@ pub const EMIT_NAME: &str = "emit";
 /// The name of the collect operation.
 pub const COLLECT_NAME: &str = "collect";
 
-/// The name of the hem operation.
-pub const HEM_NAME: &str = "hem";
-
 /// Why an emit could not be built.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EmitError {
@@ -376,41 +373,6 @@ impl Operation for Collect {
 }
 
 impl CustomOperation for Collect {
-    fn is_unitary(&self) -> bool {
-        false
-    }
-}
-
-/// The marker standing at a twirl point, on one wire.
-///
-/// A dressing is folded in as far as its hem and no further. One per wire of a twirled box, written
-/// between the halves travelling backward and the halves travelling forward.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hem;
-
-impl Operation for Hem {
-    fn name(&self) -> &str {
-        HEM_NAME
-    }
-
-    fn num_qubits(&self) -> u32 {
-        1
-    }
-
-    fn num_clbits(&self) -> u32 {
-        0
-    }
-
-    fn num_params(&self) -> u32 {
-        0
-    }
-
-    fn directive(&self) -> bool {
-        true
-    }
-}
-
-impl CustomOperation for Hem {
     fn is_unitary(&self) -> bool {
         false
     }

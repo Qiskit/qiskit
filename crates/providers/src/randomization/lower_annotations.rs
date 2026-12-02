@@ -35,14 +35,14 @@ use super::annotations::{
     Dressing, InjectNoise, InjectionSite, InvalidAnnotationError, RandomizationAnnotations, Twirl,
 };
 use super::distributions::Distribution;
-use super::emissions::{Collect, CollectError, Emit, EmitError, Hem};
-use super::navigation::{ContentKind, op_at};
+use super::emissions::{Collect, CollectError, Emit, EmitError};
+use super::navigation::ContentKind;
 use super::partition::Partition;
 use super::synths::{Synth, SynthName, SynthRegistry};
 
 /// Why a circuit could not be lowered.
 #[derive(Debug, Error)]
-pub enum BuildError {
+pub enum LowerAnnotationsError {
     #[error("only `box` control flow can be randomized, not `{0}`")]
     UnsupportedControlFlow(String),
     #[error("qubit {0} is out of its scope")]
@@ -64,15 +64,15 @@ pub enum BuildError {
     DuplicateWire(#[from] DuplicateWireError),
 }
 
-pub type Result<T> = std::result::Result<T, BuildError>;
+pub type Result<T> = std::result::Result<T, LowerAnnotationsError>;
 
 /// Lower an annotated circuit into emits and collects.
-pub fn lower_annotations(dag: &DAGCircuit, synths: &SynthRegistry) -> Result<DAGCircuit> {
+pub fn lower_annotations(dag: &DAGCircuit) -> Result<DAGCircuit> {
     let mut out = dag
         .copy_empty_like_with_capacity(dag.num_ops(), 0, VarsMode::Alike, BlocksMode::Drop)
         .into_builder();
     let scope = Scope::identity(dag.num_qubits(), dag.num_clbits());
-    Build { synths }.walk(dag, &mut out, &scope)?;
+    LowerAnnotations::default().walk(dag, &mut out, &scope)?;
     Ok(out.build())
 }
 
@@ -104,35 +104,15 @@ pub(crate) struct Wired<T> {
 }
 
 /// A box's emits ordered by location.
+#[derive(Default)]
 struct EmitLayout {
-    dressing: Dressing,
     runs: [Vec<Wired<Emit>>; 3],
 }
 
 impl EmitLayout {
-    /// An empty layout for a box with this dressing.
-    fn new(dressing: Dressing) -> Self {
-        EmitLayout {
-            dressing,
-            runs: Default::default(),
-        }
-    }
-
-    /// Take the emits at `location`.
-    fn take(&mut self, location: Location) -> Vec<Wired<Emit>> {
-        std::mem::take(&mut self.runs[location as usize])
-    }
-
-    /// Add an emit at `location`.
-    fn push_inward(&mut self, location: Location, emit: Emit, wires: Vec<u32>) {
-        let dressing = self.dressing;
-        let placed = Wired { op: emit, wires };
-        let run = &mut self.runs[location as usize];
-        if location.outward(dressing) == Direction::Backward {
-            run.push(placed);
-        } else {
-            run.insert(0, placed);
-        }
+    /// Add an emit at `location`, after everything already there.
+    fn push(&mut self, location: Location, emit: Emit, wires: Vec<u32>) {
+        self.runs[location as usize].push(Wired { op: emit, wires });
     }
 }
 
@@ -166,7 +146,7 @@ impl Scope {
                 self.qubits
                     .get(q.index())
                     .map(|&i| Qubit(i as u32))
-                    .ok_or(BuildError::QubitOutOfScope(q.index()))
+                    .ok_or(LowerAnnotationsError::QubitOutOfScope(q.index()))
             })
             .collect()
     }
@@ -178,18 +158,19 @@ impl Scope {
                 self.clbits
                     .get(c.index())
                     .map(|&i| Clbit(i as u32))
-                    .ok_or(BuildError::ClbitOutOfScope(c.index()))
+                    .ok_or(LowerAnnotationsError::ClbitOutOfScope(c.index()))
             })
             .collect()
     }
 }
 
-/// State carried across the whole walk.
-struct Build<'a> {
-    synths: &'a SynthRegistry,
+/// State carried while lowering annotations into emits and collects.
+#[derive(Default)]
+struct LowerAnnotations {
+    synths: SynthRegistry,
 }
 
-impl Build<'_> {
+impl LowerAnnotations {
     /// Lower every operation in `dag` into `out`.
     fn walk(&mut self, dag: &DAGCircuit, out: &mut DAGCircuitBuilder, scope: &Scope) -> Result<()> {
         self.walk_nodes(dag, dag.topological_op_nodes(false), out, scope)
@@ -204,7 +185,7 @@ impl Build<'_> {
         scope: &Scope,
     ) -> Result<()> {
         for node in nodes {
-            let inst = op_at(dag, node);
+            let inst = dag.dag()[node].unwrap_operation();
             match inst.op.view() {
                 OperationRef::ControlFlow(_) => self.walk_box(dag, inst, out, scope)?,
                 _ => copy_instruction(dag, inst, out, scope)?,
@@ -230,14 +211,14 @@ impl Build<'_> {
             body,
         }) = dag.try_view_control_flow(inst)
         else {
-            return Err(BuildError::UnsupportedControlFlow(
+            return Err(LowerAnnotationsError::UnsupportedControlFlow(
                 inst.op.view().name().to_string(),
             ));
         };
         let randomization = RandomizationAnnotations::new(annotations)?;
         let out_qargs = scope.out_qubits(dag.qargs_interner().get(inst.qubits))?;
         let out_cargs = scope.out_clbits(dag.cargs_interner().get(inst.clbits))?;
-        let kept = KeptBox::declared(
+        let mut kept = KeptBox::declared(
             randomization.foreign,
             duration.cloned(),
             &out_qargs,
@@ -255,43 +236,23 @@ impl Build<'_> {
             return kept.append(out, content);
         };
 
-        let width = out_qargs.len();
         let synth = self
             .synths
             .get_shared(&twirl.decomposition)
-            .ok_or_else(|| BuildError::UnknownSynth(twirl.decomposition.clone()))?;
-        let layout = self.build_emits(twirl, randomization.inject_noise, width)?;
-        // A box gets a collect on each side and both start empty, so the second is built rather
-        // than cloned from the first. The synth is shared because it is stateless.
-        append_wired(out, collect_wires(width, &synth)?, &out_qargs)?;
-        self.content(body, layout, out, &inner, &out_qargs, kept)?;
-        append_wired(out, collect_wires(width, &synth)?, &out_qargs)?;
-        Ok(())
-    }
+            .ok_or_else(|| LowerAnnotationsError::UnknownSynth(twirl.decomposition.clone()))?;
+        let span = across(out_qargs.len());
+        let EmitLayout {
+            runs: [start, between, end],
+        } = build_emits(twirl, randomization.inject_noise, &span)?;
+        let [first, second] = classify_body_content(body, twirl.dressing);
 
-    /// Walk a box's body into the circuit while adding emits appropriately.
-    fn content(
-        &mut self,
-        body: &DAGCircuit,
-        mut layout: EmitLayout,
-        out: &mut DAGCircuitBuilder,
-        inner: &Scope,
-        qargs: &[Qubit],
-        mut kept: Option<KeptBox>,
-    ) -> Result<()> {
-        let (easy_nodes, hard_nodes) = classify_body(body, layout.dressing);
-        // The easy content goes on the dressing side of the twirl and the hard content on
-        // the other, so a right dressing is the same walk with the two runs exchanged.
-        let parts: [Content<'_>; 2] = match layout.dressing {
-            Dressing::Left => [Content::Easy(&easy_nodes), Content::Hard(&hard_nodes)],
-            Dressing::Right => [Content::Hard(&hard_nodes), Content::Easy(&easy_nodes)],
-        };
-        append_wired(out, layout.take(Location::Start), qargs)?;
-        // The hard run is written once, so the box it may go in is handed over once.
-        self.write_content(body, parts[0], out, inner, &mut kept)?;
-        append_hem_band(out, layout.take(Location::Between), qargs)?;
-        self.write_content(body, parts[1], out, inner, &mut kept)?;
-        append_wired(out, layout.take(Location::End), qargs)?;
+        append_wired(out, collect_wires(&span, &synth)?, &out_qargs)?;
+        append_wired(out, start, &out_qargs)?;
+        self.write_content(body, &first, out, &inner, &mut kept)?;
+        append_wired(out, between, &out_qargs)?;
+        self.write_content(body, &second, out, &inner, &mut kept)?;
+        append_wired(out, end, &out_qargs)?;
+        append_wired(out, collect_wires(&span, &synth)?, &out_qargs)?;
         Ok(())
     }
 
@@ -299,7 +260,7 @@ impl Build<'_> {
     fn write_content(
         &mut self,
         body: &DAGCircuit,
-        content: Content,
+        content: &Content,
         out: &mut DAGCircuitBuilder,
         inner: &Scope,
         kept: &mut Option<KeptBox>,
@@ -326,72 +287,65 @@ impl Build<'_> {
         self.walk_nodes(body, nodes.iter().copied(), &mut builder, &within)?;
         Ok(builder.build())
     }
-
-    /// Turn a box's annotations into the emits they declare at their corresponding locations.
-    fn build_emits(
-        &mut self,
-        twirl: &Twirl,
-        injection: Option<&InjectNoise>,
-        box_width: usize,
-    ) -> Result<EmitLayout> {
-        let mut layout = EmitLayout::new(twirl.dressing);
-        if let Some(injection) = injection {
-            self.noise_emits(injection, box_width, &mut layout)?;
-        }
-        self.twirl_emits(twirl, box_width, &mut layout)?;
-        Ok(layout)
-    }
-
-    /// The emits corresponding to a twirl.
-    fn twirl_emits(
-        &mut self,
-        twirl: &Twirl,
-        box_width: usize,
-        layout: &mut EmitLayout,
-    ) -> Result<()> {
-        let distribution = twirl
-            .distribution
-            .resolve(across(box_width))
-            .expect("a kind resolves over one factor per qubit");
-        let location = Location::Between;
-        let outward = location.outward(layout.dressing);
-
-        let (near, wires) = place_whole_sample(&distribution, outward, false)?;
-        layout.push_inward(location, near, wires);
-        let (far, wires) = place_whole_sample(&distribution, outward.reverse(), true)?;
-        layout.push_inward(location, far, wires);
-        Ok(())
-    }
-
-    /// The emit corresponding to noise injection.
-    fn noise_emits(
-        &mut self,
-        injection: &InjectNoise,
-        box_width: usize,
-        layout: &mut EmitLayout,
-    ) -> Result<()> {
-        let dressing = layout.dressing;
-        // A site names a side of the hard content. `Between` is the point itself and the
-        // other two are a box end beyond the content, which is the side the dressing decides.
-        let location = match (injection.site, dressing) {
-            (InjectionSite::Between, _) => Location::Between,
-            (InjectionSite::Before, Dressing::Left) => Location::Between,
-            (InjectionSite::Before, Dressing::Right) => Location::Start,
-            (InjectionSite::After, Dressing::Left) => Location::End,
-            (InjectionSite::After, Dressing::Right) => Location::Between,
-        };
-        let distribution = injection
-            .resolve(across(box_width))
-            .expect("a noise map resolves over one factor per qubit");
-        let (emit, wires) = place_whole_sample(&distribution, location.outward(dressing), false)?;
-        layout.push_inward(location, emit, wires);
-        Ok(())
-    }
 }
 
 /// A singleton partition the width of a box.
 fn across(box_width: usize) -> Partition<u32> {
     Partition::singletons(0..box_width as u32).expect("a range of qubits has no repeats")
+}
+
+/// Turn a box's annotations into the emits they declare at their corresponding locations.
+fn build_emits(
+    twirl: &Twirl,
+    injection: Option<&InjectNoise>,
+    span: &Partition<u32>,
+) -> Result<EmitLayout> {
+    let mut layout = EmitLayout::default();
+    if let Some(injection) = injection {
+        noise_emits(injection, twirl.dressing, span, &mut layout)?;
+    }
+    twirl_emits(twirl, span, &mut layout)?;
+    Ok(layout)
+}
+
+/// The emits corresponding to a twirl.
+fn twirl_emits(twirl: &Twirl, span: &Partition<u32>, layout: &mut EmitLayout) -> Result<()> {
+    let distribution = twirl
+        .distribution
+        .resolve(span.clone())
+        .expect("a kind resolves over one factor per qubit");
+    let location = Location::Between;
+    let outward = location.outward(twirl.dressing);
+
+    let (near, wires) = place_whole_sample(&distribution, outward, false)?;
+    layout.push(location, near, wires);
+    let (far, wires) = place_whole_sample(&distribution, outward.reverse(), true)?;
+    layout.push(location, far, wires);
+    Ok(())
+}
+
+/// The emit corresponding to noise injection.
+fn noise_emits(
+    injection: &InjectNoise,
+    dressing: Dressing,
+    span: &Partition<u32>,
+    layout: &mut EmitLayout,
+) -> Result<()> {
+    // A site names a side of the hard content. `Between` is the point itself and the
+    // other two are a box end beyond the content, which is the side the dressing decides.
+    let location = match (injection.site, dressing) {
+        (InjectionSite::Between, _) => Location::Between,
+        (InjectionSite::Before, Dressing::Left) => Location::Between,
+        (InjectionSite::Before, Dressing::Right) => Location::Start,
+        (InjectionSite::After, Dressing::Left) => Location::End,
+        (InjectionSite::After, Dressing::Right) => Location::Between,
+    };
+    let distribution = injection
+        .resolve(span.clone())
+        .expect("a noise map resolves over one factor per qubit");
+    let (emit, wires) = place_whole_sample(&distribution, location.outward(dressing), false)?;
+    layout.push(location, emit, wires);
+    Ok(())
 }
 
 /// An emit placing every factor of a sample.
@@ -423,36 +377,35 @@ fn emit_wires(distribution: &Arc<dyn Distribution>, factors: &[u32]) -> Vec<u32>
 }
 
 /// The collect on either side of a box.
-fn collect_wires(box_width: usize, synth: &Arc<dyn Synth>) -> Result<Vec<Wired<Collect>>> {
+fn collect_wires(span: &Partition<u32>, synth: &Arc<dyn Synth>) -> Result<Vec<Wired<Collect>>> {
     Ok(vec![Wired {
-        op: Collect::new(Arc::clone(synth), across(box_width))?,
-        wires: (0..box_width as u32).collect(),
+        op: Collect::new(Arc::clone(synth), span.clone())?,
+        wires: span.elements().to_vec(),
     }])
 }
 
 /// One of the two parts a box body splits into at its twirl point.
-#[derive(Clone, Copy)]
-enum Content<'a> {
+enum Content {
     /// What a dressing can fold in.
-    Easy(&'a [NodeIndex]),
+    Easy(Vec<NodeIndex>),
     /// What stays where it is.
-    Hard(&'a [NodeIndex]),
+    Hard(Vec<NodeIndex>),
 }
 
-impl<'a> Content<'a> {
+impl Content {
     /// The nodes of this part in the order they are written.
-    fn nodes(self) -> &'a [NodeIndex] {
+    fn nodes(&self) -> &[NodeIndex] {
         match self {
             Content::Easy(nodes) | Content::Hard(nodes) => nodes,
         }
     }
 }
 
-/// Sweep a box body from the dressing edge to split the absorbable run from the rest.
+/// Sweep a box body from the dressing edge to split it in two, in the order they are written.
 ///
-/// Which gates are absorbable depends on the dressing The sweep poisons a wire at the
+/// Which gates are easy depends on the dressing. The sweep poisons a wire at the
 /// first gate it cannot absorb.
-fn classify_body(body: &DAGCircuit, dressing: Dressing) -> (Vec<NodeIndex>, Vec<NodeIndex>) {
+fn classify_body_content(body: &DAGCircuit, dressing: Dressing) -> [Content; 2] {
     let right = matches!(dressing, Dressing::Right);
     let mut order: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
     if right {
@@ -463,7 +416,7 @@ fn classify_body(body: &DAGCircuit, dressing: Dressing) -> (Vec<NodeIndex>, Vec<
     let mut easy_nodes = Vec::new();
     let mut hard_nodes = Vec::new();
     for node in order {
-        let inst = op_at(body, node);
+        let inst = body.dag()[node].unwrap_operation();
         let qargs = body.qargs_interner().get(inst.qubits);
         let absorbable =
             ContentKind::of(inst).is_absorbable() && !poisoned.contains(&qargs[0].index());
@@ -477,8 +430,9 @@ fn classify_body(body: &DAGCircuit, dressing: Dressing) -> (Vec<NodeIndex>, Vec<
     if right {
         easy_nodes.reverse();
         hard_nodes.reverse();
+        return [Content::Hard(hard_nodes), Content::Easy(easy_nodes)];
     }
-    (easy_nodes, hard_nodes)
+    [Content::Easy(easy_nodes), Content::Hard(hard_nodes)]
 }
 
 /// The box the user asked to keep, which the hard content stays in.
@@ -576,31 +530,6 @@ fn append_wired<T: CustomOperation + 'static>(
     Ok(())
 }
 
-/// Append the hem, with the emits standing either side of it.
-///
-/// The hem is placed between the emits heading one way and their inverses the other.
-fn append_hem_band(
-    out: &mut DAGCircuitBuilder,
-    emits: Vec<Wired<Emit>>,
-    qargs: &[Qubit],
-) -> Result<()> {
-    let (backward, forward): (Vec<_>, Vec<_>) = emits
-        .into_iter()
-        .partition(|wired| wired.op.direction == Direction::Backward);
-    append_wired(out, backward, qargs)?;
-    append_hems(out, qargs)?;
-    append_wired(out, forward, qargs)
-}
-
-/// Append one hem per wire of the box.
-fn append_hems(out: &mut DAGCircuitBuilder, qargs: &[Qubit]) -> Result<()> {
-    for wire in qargs {
-        let op = PackedOperation::from_custom_operation(Box::new(Hem));
-        append(out, op, None, &[*wire], &[])?;
-    }
-    Ok(())
-}
-
 /// Append a `box` with this body and these annotations.
 fn append_box(
     out: &mut DAGCircuitBuilder,
@@ -631,12 +560,6 @@ pub(crate) mod tests {
 
     use crate::randomization::distributions::{DistributionKind, Given, Noise};
     use crate::randomization::navigation::as_emit;
-    use crate::randomization::synths::SynthRegistry;
-
-    /// Lower `dag` against the synths Qiskit ships.
-    pub(crate) fn lowered(dag: &DAGCircuit) -> Result<DAGCircuit> {
-        lower_annotations(dag, &SynthRegistry::default())
-    }
 
     pub(crate) fn circuit(width: u32, fill: impl FnOnce(&mut DAGCircuitBuilder)) -> DAGCircuit {
         let mut dag = DAGCircuit::new();
@@ -716,7 +639,7 @@ pub(crate) mod tests {
 
     fn ops_in_order(dag: &DAGCircuit) -> Vec<&PackedInstruction> {
         dag.topological_op_nodes(false)
-            .map(|node| op_at(dag, node))
+            .map(|node| dag.dag()[node].unwrap_operation())
             .collect()
     }
 
@@ -796,7 +719,7 @@ pub(crate) mod tests {
     #[test]
     fn test_a_twirled_box_gets_collects_and_a_pair() {
         let body = circuit(1, |b| gate(b, StandardGate::H, 0));
-        let lowered = lowered(&circuit(1, |b| {
+        let lowered = lower_annotations(&circuit(1, |b| {
             annotated_box(
                 b,
                 &[0],
@@ -819,7 +742,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_the_two_collects_of_a_box_share_one_synthesizer_but_gather_separately() {
-        let lowered = lowered(&circuit(2, |b| {
+        let lowered = lower_annotations(&circuit(2, |b| {
             annotated_box(
                 b,
                 &[0, 1],
@@ -848,7 +771,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_an_injection_is_one_emit_placing_every_factor_of_one_map() {
-        let lowered = lowered(&circuit(3, |b| {
+        let lowered = lower_annotations(&circuit(3, |b| {
             annotated_box(
                 b,
                 &[0, 1, 2],
@@ -876,7 +799,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_an_injection_without_a_twirl_is_refused() {
-        let error = lowered(&circuit(1, |b| {
+        let error = lower_annotations(&circuit(1, |b| {
             annotated_box(
                 b,
                 &[0],
@@ -887,39 +810,8 @@ pub(crate) mod tests {
         .expect_err("an injection has no collect to resolve at without a twirl");
         assert!(matches!(
             error,
-            BuildError::InvalidAnnotation(InvalidAnnotationError::InjectionWithoutTwirl)
+            LowerAnnotationsError::InvalidAnnotation(InvalidAnnotationError::InjectionWithoutTwirl)
         ));
-    }
-
-    #[test]
-    fn test_an_emit_travels_towards_the_collect_it_resolves_at() {
-        for (dressing, outward) in [
-            (Dressing::Left, Direction::Backward),
-            (Dressing::Right, Direction::Forward),
-        ] {
-            let lowered = lowered(&circuit(1, |b| {
-                annotated_box(
-                    b,
-                    &[0],
-                    vec![twirl(DistributionKind::UniformPauli, dressing)],
-                    circuit(1, |b| gate(b, StandardGate::H, 0)),
-                )
-            }))
-            .expect("a twirled box lowers");
-
-            let pair = emits(&lowered);
-            assert_eq!(pair.len(), 2, "{dressing:?}");
-            let near = pair
-                .iter()
-                .find(|wired| !wired.op.adjoint)
-                .expect("the pair has a near half");
-            assert_eq!(near.op.direction, outward, "{dressing:?}");
-            let far = pair
-                .iter()
-                .find(|wired| wired.op.adjoint)
-                .expect("the pair has a far half");
-            assert_eq!(far.op.direction, outward.reverse(), "{dressing:?}");
-        }
     }
 
     #[test]
@@ -928,7 +820,7 @@ pub(crate) mod tests {
             (InjectionSite::Before, Direction::Backward),
             (InjectionSite::After, Direction::Forward),
         ] {
-            let lowered = lowered(&circuit(1, |b| {
+            let lowered = lower_annotations(&circuit(1, |b| {
                 annotated_box(
                     b,
                     &[0],
@@ -950,7 +842,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_a_boxs_emits_sit_together_at_the_twirl_point() {
-        let lowered = lowered(&circuit(2, |b| {
+        let lowered = lower_annotations(&circuit(2, |b| {
             annotated_box(
                 b,
                 &[0, 1],
@@ -974,16 +866,11 @@ pub(crate) mod tests {
             .position(|name| name == "cx")
             .expect("the entangler stays hard");
         assert!(
-            names[..hard]
-                .iter()
-                .all(|name| name == "emit" || name == "hem"),
-            "every emit is at the hem: {names:?}"
+            names[..hard].iter().all(|name| name == "emit"),
+            "every emit is at the twirl point: {names:?}"
         );
         assert_eq!(hard, names.len() - 1, "and the content follows them all");
-        assert_eq!(
-            hard, 5,
-            "a twirl's pair, one noise emit, and a hem on each of the two wires"
-        );
+        assert_eq!(hard, 3, "a twirl's pair and one noise emit");
 
         assert_eq!(
             injections(&lowered).len(),
@@ -1013,7 +900,7 @@ pub(crate) mod tests {
                     gate(b, StandardGate::H, 0);
                     entangler(b, 0, 1);
                 }),
-                vec!["h", "emit", "hem", "emit", "cx"],
+                vec!["h", "emit", "emit", "cx"],
             ),
             (
                 Dressing::Right,
@@ -1021,10 +908,10 @@ pub(crate) mod tests {
                     entangler(b, 0, 1);
                     gate(b, StandardGate::H, 0);
                 }),
-                vec!["cx", "emit", "hem", "emit", "h"],
+                vec!["cx", "emit", "emit", "h"],
             ),
         ] {
-            let lowered = lowered(&circuit(2, |b| {
+            let lowered = lower_annotations(&circuit(2, |b| {
                 annotated_box(
                     b,
                     &[0, 1],
@@ -1043,9 +930,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_a_hem_separates_the_halves_of_every_twirl() {
-        for dressing in [Dressing::Left, Dressing::Right] {
-            let lowered = lowered(&circuit(2, |b| {
+    fn test_a_twirls_near_half_is_written_before_its_far_half() {
+        for (dressing, outward) in [
+            (Dressing::Left, Direction::Backward),
+            (Dressing::Right, Direction::Forward),
+        ] {
+            let lowered = lower_annotations(&circuit(2, |b| {
                 annotated_box(
                     b,
                     &[0, 1],
@@ -1057,46 +947,29 @@ pub(crate) mod tests {
 
             for wire in [Qubit(0), Qubit(1)] {
                 let on_one_wire = on_wire(&lowered, wire);
-                let positions = |wanted: &str| -> Vec<usize> {
-                    on_one_wire
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, inst)| name(inst) == wanted)
-                        .map(|(at, _)| at)
-                        .collect()
-                };
-
-                let markers = positions("hem");
-                assert_eq!(
-                    markers.len(),
-                    1,
-                    "one marker per wire: {dressing:?} {wire:?}"
-                );
-                let marker = markers[0];
-
-                let collects = positions("collect");
+                let collects: Vec<usize> = on_one_wire
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, inst)| name(inst) == "collect")
+                    .map(|(at, _)| at)
+                    .collect();
                 assert_eq!(
                     collects,
                     vec![0, on_one_wire.len() - 1],
-                    "{dressing:?} {wire:?}"
-                );
-                assert!(
-                    collects[0] < marker && marker < collects[1],
-                    "the marker stands between the pair: {dressing:?}"
+                    "a collect on each side: {dressing:?} {wire:?}"
                 );
 
-                for (at, inst) in on_one_wire.iter().enumerate() {
-                    let Some(emit) = as_emit(inst) else { continue };
-                    let heading = if at < marker {
-                        Direction::Backward
-                    } else {
-                        Direction::Forward
-                    };
-                    assert_eq!(
-                        emit.direction, heading,
-                        "an emit at {at} with the marker at {marker}: {dressing:?}"
-                    );
-                }
+                let halves: Vec<(bool, Direction)> = on_one_wire
+                    .iter()
+                    .filter_map(|inst| as_emit(inst))
+                    .map(|emit| (emit.adjoint, emit.direction))
+                    .collect();
+                assert_eq!(
+                    halves,
+                    [(false, outward), (true, outward.reverse())],
+                    "the near half first heading out, then the far half heading in: \
+                     {dressing:?} {wire:?}"
+                );
             }
         }
     }
@@ -1104,7 +977,7 @@ pub(crate) mod tests {
     #[test]
     fn test_a_box_declaring_nothing_is_dissolved() {
         let body = circuit(1, |b| gate(b, StandardGate::H, 0));
-        let lowered = lowered(&circuit(1, |b| annotated_box(b, &[0], Vec::new(), body)))
+        let lowered = lower_annotations(&circuit(1, |b| annotated_box(b, &[0], Vec::new(), body)))
             .expect("an unannotated box lowers");
         assert_eq!(shape(&lowered), vec![("h".to_string(), vec![0])]);
         assert!(emits(&lowered).is_empty() && collects(&lowered).is_empty());
@@ -1146,7 +1019,7 @@ pub(crate) mod tests {
             );
             gate(b, StandardGate::T, 0);
         });
-        let lowered = lowered(&circuit(1, |b| {
+        let lowered = lower_annotations(&circuit(1, |b| {
             annotated_box(b, &[0], vec![foreign()], body)
         }))
         .expect("a box with a foreign annotation lowers");
@@ -1159,7 +1032,6 @@ pub(crate) mod tests {
                 ("collect".to_string(), vec![0]),
                 ("h".to_string(), vec![0]),
                 ("emit".to_string(), vec![0]),
-                ("hem".to_string(), vec![0]),
                 ("emit".to_string(), vec![0]),
                 ("collect".to_string(), vec![0]),
                 ("t".to_string(), vec![0]),
@@ -1171,7 +1043,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_a_box_we_keep_gets_the_hard_content_and_nothing_else() {
-        let lowered = lowered(&circuit(2, |b| {
+        let lowered = lower_annotations(&circuit(2, |b| {
             annotated_box(
                 b,
                 &[0, 1],
@@ -1189,7 +1061,7 @@ pub(crate) mod tests {
 
         assert_eq!(
             names_on_wire(&lowered, Qubit(0)),
-            ["collect", "h", "emit", "hem", "emit", "box", "collect"],
+            ["collect", "h", "emit", "emit", "box", "collect"],
             "the box holds the hard content and sits inside the collects"
         );
 
@@ -1229,8 +1101,11 @@ pub(crate) mod tests {
                 )
                 .expect("a break on a real wire");
         });
-        let error = lowered(&dag).expect_err("only a box can be randomized");
-        assert!(matches!(error, BuildError::UnsupportedControlFlow(_)));
+        let error = lower_annotations(&dag).expect_err("only a box can be randomized");
+        assert!(matches!(
+            error,
+            LowerAnnotationsError::UnsupportedControlFlow(_)
+        ));
     }
 
     #[test]
@@ -1241,10 +1116,10 @@ pub(crate) mod tests {
             dressing: Dressing::Left,
             decomposition: unknown.clone(),
         });
-        let error = lowered(&circuit(1, |b| {
+        let error = lower_annotations(&circuit(1, |b| {
             annotated_box(b, &[0], vec![annotation], circuit(1, |_| {}))
         }))
         .expect_err("a synth has to be registered to be resolved");
-        assert!(matches!(error, BuildError::UnknownSynth(name) if name == unknown));
+        assert!(matches!(error, LowerAnnotationsError::UnknownSynth(name) if name == unknown));
     }
 }

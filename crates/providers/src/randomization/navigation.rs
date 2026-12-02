@@ -13,7 +13,7 @@
 //! Reading a circuit being randomized one wire and one scope at a time.
 //!
 //! Every pass here works within a single scope. A box that survives lowering is opaque, so the only
-//! way into a body is [`in_every_scope`].
+//! way into a body is [`on_every_box`].
 //!
 //! What a walk finds is offered as data rather than as a circuit. A [`ContentKind`] is what one
 //! position looks like to a rule and [`WireContent`] is a wire's worth of them.
@@ -28,7 +28,7 @@ use qiskit_circuit::operations::{Operation, OperationRef};
 use qiskit_circuit::packed_instruction::PackedInstruction;
 
 use super::Direction;
-use super::emissions::{Collect, Emit, Hem};
+use super::emissions::{Collect, Emit};
 
 /// The [`Collect`] this instruction is if it is one.
 pub fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
@@ -46,42 +46,29 @@ pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
     }
 }
 
-/// The [`Hem`] this instruction is if it is one.
-pub fn as_hem(inst: &PackedInstruction) -> Option<&Hem> {
-    match inst.op.view() {
-        OperationRef::CustomOperation(op) => op.downcast_ref::<Hem>(),
-        _ => None,
-    }
-}
-
-/// The instruction at a node.
-pub fn op_at(dag: &DAGCircuit, node: NodeIndex) -> &PackedInstruction {
-    dag.dag()[node].unwrap_operation()
-}
-
 /// The collect at a node.
 ///
 /// Panics if the node is not a collect. Ask [`as_collect`] where that is still the question.
 pub fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
-    as_collect(op_at(dag, node)).expect("only asked of a collect")
+    as_collect(dag.dag()[node].unwrap_operation()).expect("only asked of a collect")
 }
 
 /// Run `pass` on this circuit and on every box body nested in it at any depth.
-pub fn in_every_scope(dag: &mut DAGCircuit, pass: &mut impl FnMut(&mut DAGCircuit)) {
+pub fn on_every_box(dag: &mut DAGCircuit, pass: &mut impl FnMut(&mut DAGCircuit)) {
     pass(dag);
     let blocks: Vec<_> = dag
         .op_nodes(true)
         .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
         .collect();
     for block in blocks {
-        in_every_scope(dag.view_block_mut(block), pass);
+        on_every_box(dag.view_block_mut(block), pass);
     }
 }
 
-/// The fallible twin of [`in_every_scope`], for a pass that can refuse.
+/// The fallible twin of [`on_every_box`].
 ///
 /// The first scope to refuse stops the walk.
-pub fn in_every_scope_result<E>(
+pub fn on_every_box_result<E>(
     dag: &mut DAGCircuit,
     pass: &mut impl FnMut(&mut DAGCircuit) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -91,7 +78,7 @@ pub fn in_every_scope_result<E>(
         .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
         .collect();
     for block in blocks {
-        in_every_scope_result(dag.view_block_mut(block), pass)?;
+        on_every_box_result(dag.view_block_mut(block), pass)?;
     }
     Ok(())
 }
@@ -99,7 +86,7 @@ pub fn in_every_scope_result<E>(
 /// Every collect in this scope in circuit order.
 pub fn collectors(dag: &DAGCircuit) -> Vec<NodeIndex> {
     dag.topological_op_nodes(false)
-        .filter(|node| as_collect(op_at(dag, *node)).is_some())
+        .filter(|node| as_collect(dag.dag()[*node].unwrap_operation()).is_some())
         .collect()
 }
 
@@ -129,7 +116,8 @@ pub fn next_on_wire(
 
 /// The wires an instruction is on.
 pub fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
-    dag.qargs_interner().get(op_at(dag, node).qubits)
+    dag.qargs_interner()
+        .get(dag.dag()[node].unwrap_operation().qubits)
 }
 
 /// The one node every one of `wires` reaches next travelling `direction`.
@@ -162,8 +150,6 @@ pub enum ContentKind {
     Emit,
     /// A collect.
     Collect,
-    /// A hem. Nothing absorbs it and nothing moves across it.
-    Hem,
     /// Hard content. No collect absorbs it and nothing is moved across it.
     Hard,
 }
@@ -175,8 +161,6 @@ impl ContentKind {
             ContentKind::Emit
         } else if as_collect(inst).is_some() {
             ContentKind::Collect
-        } else if as_hem(inst).is_some() {
-            ContentKind::Hem
         } else if matches!(inst.op.view(), OperationRef::StandardGate(gate) if gate.num_qubits() == 1)
         {
             ContentKind::Easy
@@ -228,10 +212,6 @@ mod tests {
 
     use std::sync::Arc;
 
-    use qiskit_circuit::bit::QuantumRegister;
-    use qiskit_circuit::operations::StandardInstruction;
-    use qiskit_circuit::packed_instruction::PackedOperation;
-
     use crate::randomization::distributions::{Distribution, UniformPauli};
     use crate::randomization::partition::Partition;
     use crate::randomization::synths::RzRx;
@@ -263,14 +243,8 @@ mod tests {
         )
     }
 
-    fn hem_instruction() -> PackedInstruction {
-        PackedInstruction::from_custom_operation(Hem, Default::default(), Default::default(), None)
-    }
-
     #[test]
     fn test_what_an_instruction_is() {
-        // An emit is an emit whichever way it travels. Which way is read off the `Emit` by
-        // whatever cares, so the kind does not carry it.
         for direction in [Direction::Forward, Direction::Backward] {
             assert_eq!(
                 ContentKind::of(&emit_instruction(direction)),
@@ -282,29 +256,5 @@ mod tests {
             ContentKind::of(&collect_instruction()),
             ContentKind::Collect
         );
-        assert_eq!(ContentKind::of(&hem_instruction()), ContentKind::Hem);
-    }
-
-    #[test]
-    fn test_a_user_barrier_is_hard_content_rather_than_a_hem() {
-        let mut dag = DAGCircuit::new();
-        dag.add_qreg(QuantumRegister::new_owning("q", 1))
-            .expect("a fresh register");
-        let mut builder = dag.into_builder();
-        builder
-            .apply_operation_back(
-                PackedOperation::from_standard_instruction(StandardInstruction::Barrier(1)),
-                &[Qubit(0)],
-                &[],
-                None,
-                None,
-            )
-            .expect("a barrier on a real wire");
-        let dag = builder.build();
-        let node = dag
-            .topological_op_nodes(false)
-            .next()
-            .expect("the barrier is in there");
-        assert_eq!(ContentKind::of(op_at(&dag, node)), ContentKind::Hard);
     }
 }
