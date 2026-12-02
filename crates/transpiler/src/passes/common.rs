@@ -110,7 +110,10 @@ impl<'a, T> SparsePauliView<'a, T> {
 ///
 /// The qubit indices of each Pauli must be sorted. This allows to check commutation in
 /// linear time, by computing the parity of anti-commuting terms on the common qubits.
-pub(crate) fn sparse_paulis_commute<T: Ord>(p: &SparsePauliView<T>, q: &SparsePauliView<T>) -> bool {
+pub(crate) fn sparse_paulis_commute<T: Ord>(
+    p: &SparsePauliView<T>,
+    q: &SparsePauliView<T>,
+) -> bool {
     let mut parity = false;
     let (np, nq) = (p.qargs.len(), q.qargs.len());
     let (mut ip, mut iq) = (0, 0);
