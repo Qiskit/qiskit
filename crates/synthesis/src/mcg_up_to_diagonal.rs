@@ -19,6 +19,25 @@ use crate::uc_gate::dec_ucg_inner;
 use nalgebra::{Matrix2, MatrixView2};
 use num_complex::Complex64;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
+use thiserror::Error;
+
+/// Errors that can occur while synthesizing a multi-controlled gate up to a diagonal.
+#[derive(Error, Debug)]
+pub(crate) enum MCGupDiagError {
+    #[error("num_ctrls={0} is too large")]
+    TooManyControls(u32),
+    #[error(transparent)]
+    CircuitData(#[from] CircuitDataError),
+}
+
+impl From<MCGupDiagError> for PyErr {
+    fn from(error: MCGupDiagError) -> Self {
+        match error {
+            MCGupDiagError::CircuitData(err) => err.into(),
+            other => PyValueError::new_err(other.to_string()),
+        }
+    }
+}
 
 /// Number of qubits (`num_ctrls + 1`) of the decomposition, or `None`
 /// if the `2^(num_ctrls + 1)` diagonal entries cannot be indexed with a `usize`.
@@ -50,19 +69,19 @@ fn num_qubits_checked(num_ctrls: u32) -> Option<u32> {
 ///
 /// # Errors
 ///
-/// Returns [`CircuitDataError::InvalidNumCtrls`] if `num_ctrls` is so large that the
+/// Returns [`MCGupDiagError::TooManyControls`] if `num_ctrls` is so large that the
 /// `2^(num_ctrls + 1)` diagonal entries cannot be indexed with a `usize`.
 pub(crate) fn mcg_up_to_diagonal_inner(
     gate: Matrix2<Complex64>,
     num_ctrls: u32,
-) -> Result<(CircuitData, Vec<Complex64>), CircuitDataError> {
+) -> Result<(CircuitData, Vec<Complex64>), MCGupDiagError> {
     let num_qubits =
-        num_qubits_checked(num_ctrls).ok_or(CircuitDataError::InvalidNumCtrls(num_ctrls))?;
+        num_qubits_checked(num_ctrls).ok_or(MCGupDiagError::TooManyControls(num_ctrls))?;
 
     let mut gates = vec![Matrix2::identity(); 1usize << num_ctrls];
     let last = gates.len() - 1;
     gates[last] = gate;
-    dec_ucg_inner(gates, num_qubits, true, true)
+    Ok(dec_ucg_inner(gates, num_qubits, true, true)?)
 }
 
 /// Python-exposed entry point for decomposing a multi-controlled single-qubit gate up to diagonal.
@@ -88,7 +107,7 @@ pub fn mcg_up_to_diagonal_synth(
         .map(|m: MatrixView2<Complex64>| m.into_owned())
         .ok_or_else(|| PyValueError::new_err("expected a 2x2 unitary matrix"))?;
 
-    let (circuit, diag) = mcg_up_to_diagonal_inner(gate_rs, num_ctrls).map_err(PyErr::from)?;
+    let (circuit, diag) = mcg_up_to_diagonal_inner(gate_rs, num_ctrls)?;
     Ok((circuit.into(), diag))
 }
 
@@ -100,9 +119,8 @@ pub mod mcg_up_to_diagonal {
 
 #[cfg(test)]
 mod tests {
-    use super::{mcg_up_to_diagonal_inner, num_qubits_checked};
+    use super::{MCGupDiagError, mcg_up_to_diagonal_inner, num_qubits_checked};
     use crate::two_qubit_decompose::common::ry_matrix;
-    use qiskit_circuit::circuit_data::CircuitDataError;
     // Miri reports undefined behavior inside `matrixmultiply`, which `sim_unitary_circuit` reaches
     // through `ndarray`, so the tests that simulate circuits do not run under Miri.
     #[cfg(not(miri))]
@@ -233,7 +251,7 @@ mod tests {
         for num_ctrls in [64, u32::MAX] {
             assert!(matches!(
                 mcg_up_to_diagonal_inner(ry_matrix(0.5), num_ctrls),
-                Err(CircuitDataError::InvalidNumCtrls(n)) if n == num_ctrls
+                Err(MCGupDiagError::TooManyControls(n)) if n == num_ctrls
             ));
         }
     }

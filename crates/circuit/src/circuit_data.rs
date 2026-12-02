@@ -122,8 +122,6 @@ pub enum CircuitDataError {
     ParameterError(#[from] ParameterError),
     #[error("Invalid Parameter")]
     InvalidParameter,
-    #[error("num_ctrls={0} is too large")]
-    InvalidNumCtrls(u32),
     #[error("bad type after binding for gate '{0}': '{1}'")]
     StandardGateParameterIsComplex(String, String),
     #[error(transparent)]
@@ -172,7 +170,6 @@ impl From<CircuitDataError> for PyErr {
             CircuitDataError::InvalidParameter => {
                 PyValueError::new_err("An invalid parameter was provided.")
             }
-            CircuitDataError::InvalidNumCtrls(_) => PyValueError::new_err(error.to_string()),
             CircuitDataError::StandardGateParameterIsComplex(gate_name, expr) => {
                 CircuitError::new_err(format!(
                     "bad type after binding for gate '{gate_name}': '{expr}'"
