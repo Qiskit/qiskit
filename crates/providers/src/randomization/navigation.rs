@@ -10,13 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Reading a circuit being randomized one wire and one scope at a time.
-//!
-//! Every pass here works within a single scope. A box that survives lowering is opaque, so the only
-//! way into a body is [`on_every_box`].
-//!
-//! What a walk finds is offered as data rather than as a circuit. A [`ContentKind`] is what one
-//! position looks like to a rule and [`WireContent`] is a wire's worth of them.
+//! Functions to help passes navigate DAG circuits.
 
 use rustworkx_core::petgraph::Direction as PetDirection;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
@@ -46,9 +40,9 @@ pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
     }
 }
 
-/// The collect at a node.
+/// The collect operation at an index.
 ///
-/// Panics if the node is not a collect. Ask [`as_collect`] where that is still the question.
+/// Panics if the node is not a collect.
 pub fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
     as_collect(dag.dag()[node].unwrap_operation()).expect("only asked of a collect")
 }
@@ -90,9 +84,7 @@ pub fn collectors(dag: &DAGCircuit) -> Vec<NodeIndex> {
         .collect()
 }
 
-/// The next operation node along one wire or `None` at the end of it.
-///
-/// A box is the node reported rather than something stepped into.
+/// The next operation node along a wire or `None` at the end of it.
 pub fn next_on_wire(
     dag: &DAGCircuit,
     from: NodeIndex,
@@ -120,7 +112,7 @@ pub fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
         .get(dag.dag()[node].unwrap_operation().qubits)
 }
 
-/// The one node every one of `wires` reaches next travelling `direction`.
+/// The node every one of `wires` reaches next travelling `direction`.
 ///
 /// `None` unless all of the wires arrive at the same node.
 pub fn common_next(
@@ -165,8 +157,6 @@ impl ContentKind {
         {
             ContentKind::Easy
         } else {
-            // Every other custom operation included and a box above all. One the user asked for
-            // is opaque so it is content nothing reaches into and nothing moves across.
             ContentKind::Hard
         }
     }
@@ -177,7 +167,7 @@ impl ContentKind {
     }
 }
 
-/// The content ahead of a position on one wire in the order that wire meets it.
+/// Iterator of a DAGCircuit along a given wire in the given direction.
 pub struct WireContent<'a> {
     dag: &'a DAGCircuit,
     at: NodeIndex,
