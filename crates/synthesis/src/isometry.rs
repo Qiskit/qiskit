@@ -530,7 +530,7 @@ pub(crate) fn synth_isometry_inner(
         remaining_isometry = v;
         diag = d;
         diag.push(remaining_isometry[[column_index, 0]]);
-        remaining_isometry = remaining_isometry.slice(s![.., 1..]).to_owned();
+        remaining_isometry = remaining_isometry.slice_move(s![.., 1..]);
     }
 
     if diag.len() > 1 && !diag_is_identity_up_to_global_phase(&diag, epsilon) {
@@ -545,6 +545,9 @@ pub(crate) fn synth_isometry_inner(
 }
 
 /// Python entry point for `synth_isometry_inner`; an invalid isometry raises `ValueError`.
+///
+/// `num_ancillas_zero` and `num_ancillas_dirty` only widen the returned circuit with idle qubits;
+/// the decomposition does not use the ancillas.
 #[pyfunction]
 pub fn synth_isometry(
     iso: PyReadonlyArray2<Complex64>,
@@ -921,7 +924,8 @@ mod test {
     #[test]
     fn test_synth_isometry_inner_identity_produces_empty_circuit() {
         // An isometry already equal to (a block of) the identity needs no gates at all.
-        for n in 1..=3_usize {
+        // n = 0 is the 1x1 isometry: no qubits and no gates.
+        for n in 0..=3_usize {
             let iso: Array2<Complex64> = Array2::eye(1 << n);
             let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
             assert_eq!(circuit.num_qubits(), n);

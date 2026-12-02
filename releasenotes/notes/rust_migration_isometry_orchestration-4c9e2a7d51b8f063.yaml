@@ -1,0 +1,15 @@
+---
+performance:
+  - |
+    Building the definition of :class:`.Isometry` is now faster, because its decomposition is
+    implemented in Rust. This also applies to the classes that use :class:`.Isometry` for their
+    definition: :class:`.StatePreparation` (for a general vector of amplitudes), :class:`.Initialize`
+    and :class:`.UnitaryGate` (when its definition falls back to :class:`.Isometry`).
+    See `#17151 <https://github.com/Qiskit/qiskit/pull/17151>`__ for more details.
+upgrade:
+  - |
+    The ``definition`` of :class:`.Isometry` now contains the synthesized single-qubit and ``cx``
+    gates directly, instead of nested gate instructions, so :meth:`~.QuantumCircuit.decompose` shows
+    a different circuit for :class:`.Isometry` and for the classes that use it
+    (:class:`.StatePreparation`, :class:`.Initialize` and :class:`.UnitaryGate`). The implemented
+    operation is unchanged.
