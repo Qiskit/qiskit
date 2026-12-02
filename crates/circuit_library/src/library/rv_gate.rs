@@ -15,7 +15,8 @@ use std::{ops::Div, str::FromStr};
 use ndarray::{Array1, array};
 use numpy::Complex64;
 use pyo3::exceptions::PyTypeError;
-use pyo3::{prelude::*, types::PyList};
+use pyo3::intern;
+use pyo3::{prelude::*, types::PyDict};
 use qiskit_circuit::operations::{PyCustomOperation, ToPythonOperation, multiply_param};
 use qiskit_circuit::{
     operations::{CustomOperation, Operation, Param},
@@ -25,7 +26,7 @@ use qiskit_circuit::{
 use qiskit_quantum_info::QiskitError;
 use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet, unitary_to_circuit};
 use qiskit_util::{complex::c64, py::ImportOnceCell};
-use smallvec::smallvec;
+use smallvec::{SmallVec, smallvec};
 
 static RVGATE: ImportOnceCell =
     ImportOnceCell::new("qiskit.circuit.library.generalized_gates.rv", "RVGate");
@@ -46,7 +47,7 @@ impl RVGate {
         self.basis_set
             .get_bases()
             .next()
-            .expect("The basis set within is alwyas of length 1")
+            .expect("The basis set within is always of length 1")
     }
 }
 
@@ -161,25 +162,24 @@ impl ToPythonOperation for RVGate {
     fn create_py_op<'py>(
         &self,
         py: Python<'py>,
-        params: Option<smallvec::SmallVec<[Param; 3]>>,
+        params: Option<SmallVec<[Param; 3]>>,
         label: Option<&str>,
     ) -> PyResult<Py<PyAny>>
     where
         Self: CustomOperation,
     {
-        let rv = RVGATE.get_bound(py);
-        let param = params.into_pyobject(py)?.cast_into::<PyList>()?;
-        Ok(rv
-            .call_method1(
-                "_init_with_rust",
-                (
-                    param.get_item(0)?,
-                    param.get_item(1)?,
-                    param.get_item(2)?,
-                    PyRVGate::from_rv_gate(py, self.clone())?,
-                    label,
-                ),
-            )?
+        let Some([vx, vy, vz]) = params.as_deref() else {
+            return Err(PyTypeError::new_err(format!(
+                "'{}' expects exactly 3 parameters",
+                self.name()
+            )));
+        };
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "basis"), self.basis().as_str())?;
+        kwargs.set_item(intern!(py, "label"), label)?;
+        Ok(RVGATE
+            .get_bound(py)
+            .call((vx, vy, vz), Some(&kwargs))?
             .unbind())
     }
 
@@ -191,46 +191,14 @@ impl ToPythonOperation for RVGate {
     }
 }
 
-#[pyclass(name="InnerRVGate", extends=PyCustomOperation, module="qiskit.circuit.library.generalized_gates.rv")]
-pub struct PyRVGate;
-
-#[pymethods]
-impl PyRVGate {
-    #[new]
-    #[pyo3(signature = (basis = "U"))]
-    fn new(basis: &str) -> PyResult<PyClassInitializer<PyRVGate>> {
-        let Ok(basis) = EulerBasis::from_str(basis) else {
-            return Err(QiskitError::new_err(format!(
-                "OneQubitEulerDecomposer: unsupported basis {}",
-                basis
-            )));
-        };
-
-        Ok(PyClassInitializer::new(
-            Self,
-            PyCustomOperation::new(Box::new(RVGate::new(basis))).into(),
-        ))
-    }
-
-    fn __getnewargs__<'py>(slf: Bound<'py, Self>) -> PyResult<String> {
-        if let Some(op) = slf.as_super().borrow().op().downcast_ref::<RVGate>() {
-            Ok(op.name().to_string())
-        } else {
-            Err(PyTypeError::new_err(format!(
-                "Operation {} is not of type {} but is stored witin a '{}' object",
-                slf,
-                slf.get_type(),
-                slf.get_type()
-            )))
-        }
-    }
-}
-
-impl PyRVGate {
-    pub fn from_rv_gate<'py>(py: Python<'py>, rv_gate: RVGate) -> PyResult<Bound<'py, PyRVGate>> {
-        Bound::new(
-            py,
-            PyClassInitializer::new(Self, PyCustomOperation::new(Box::new(rv_gate)).into()),
-        )
-    }
+/// Build the native Rust representation of an ``RVGate`` with the given Euler ``basis``.
+#[pyfunction]
+#[pyo3(name = "rv_gate", signature = (basis = "U"))]
+pub fn py_rv_gate(basis: &str) -> PyResult<PyCustomOperation> {
+    let Ok(euler_basis) = EulerBasis::from_str(basis) else {
+        return Err(QiskitError::new_err(format!(
+            "OneQubitEulerDecomposer: unsupported basis {basis}"
+        )));
+    };
+    Ok(PyCustomOperation::new(Box::new(RVGate::new(euler_basis))))
 }
