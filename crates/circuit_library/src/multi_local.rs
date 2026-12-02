@@ -75,13 +75,10 @@ fn rotation_layer<'a>(
                 })
                 .zip(block_params)
                 .map(move |(start_idx, params)| {
-                    #[cfg(feature = "py")]
                     let (bound_op, bound_params) = block
                         .operation
                         .assign_parameters(&params)
                         .expect("Failed to rebind");
-                    #[cfg(not(feature = "py"))]
-                    let (bound_op, bound_params) = block.operation.assign_parameters(&params);
                     Ok((
                         bound_op,
                         bound_params,
@@ -122,13 +119,10 @@ fn entanglement_layer<'a>(
             .iter()
             .zip(block_params)
             .map(move |(indices, params)| {
-                #[cfg(feature = "py")]
                 let (bound_op, bound_params) = block
                     .operation
                     .assign_parameters(&params)
                     .expect("Failed to rebind");
-                #[cfg(not(feature = "py"))]
-                let (bound_op, bound_params) = block.operation.assign_parameters(&params);
 
                 Ok((
                     bound_op,

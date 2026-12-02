@@ -36,27 +36,19 @@ pub enum BlockOperation {
     },
 }
 
-impl BlockOperation {
-    #[cfg(not(feature = "py"))]
-    pub fn assign_parameters(&self, params: &[&Param]) -> (PackedOperation, SmallVec<[Param; 3]>) {
-        match self {
-            Self::Standard { gate } => (
-                (*gate).into(),
-                SmallVec::from_iter(params.iter().map(|&p| p.clone())),
-            ),
-        }
-    }
+#[cfg(feature = "py")]
+type AssignParamsReturn = PyResult<(PackedOperation, SmallVec<[Param; 3]>)>;
+#[cfg(not(feature = "py"))]
+type AssignParamsReturn = Result<(PackedOperation, SmallVec<[Param; 3]>), std::convert::Infallible>;
 
-    #[cfg(feature = "py")]
-    pub fn assign_parameters(
-        &self,
-        params: &[&Param],
-    ) -> PyResult<(PackedOperation, SmallVec<[Param; 3]>)> {
+impl BlockOperation {
+    pub fn assign_parameters(&self, params: &[&Param]) -> AssignParamsReturn {
         match self {
             Self::Standard { gate } => Ok((
                 (*gate).into(),
                 SmallVec::from_iter(params.iter().map(|&p| p.clone())),
             )),
+            #[cfg(feature = "py")]
             Self::PyCustom { builder } => Python::attach(|py| {
                 // the builder returns a Python operation plus the bound parameters
                 let py_params = PyList::new(py, params.iter().map(|&p| p.clone()))?.into_any();
