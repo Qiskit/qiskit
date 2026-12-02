@@ -67,11 +67,6 @@ class MCGupDiag(Gate):
         return np.asarray(self.params[0], dtype=complex, order="f")
 
     def _define(self):
-        # ToDo: We always implement the MCG with a UCGate up to diagonal, whatever the number of
-        # ToDo: controls. Use the best decomposition for MCGs up to diagonal gates here (with all
-        # ToDo: available ancillas), and switch between methods at the number of controls that
-        # ToDo: gives the lowest gate count.
-
         circuit_data, _ = mcg_up_to_diagonal_synth(self._matrix(), self.num_controls)
         synthesized = QuantumCircuit._from_circuit_data(circuit_data)
         synthesized.name = "mcg_up_to_diagonal"
