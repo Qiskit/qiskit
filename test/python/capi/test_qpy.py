@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 from qiskit import QuantumCircuit, capi, qpy
-from qiskit.circuit.library import PermutationGate, SdgGate, MCXGate
+from qiskit.circuit.library import MCXGate, PermutationGate, SdgGate
 from qiskit.circuit.controlflow import IfElseOp
 from qiskit.qpy import dump, common as qpy_common
 from test import QiskitTestCase

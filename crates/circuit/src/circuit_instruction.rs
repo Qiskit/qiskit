@@ -32,12 +32,12 @@ use crate::imports::{CONTROLLED_GATE, WARNINGS_WARN};
 use crate::instruction::{Instruction, Parameters, create_py_op};
 use crate::operations::{
     ArrayType, BoxDuration, ControlFlow, ControlFlowInstruction, ControlFlowType, Operation,
-    OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation, PyInstruction,
-    PyOpKind, StandardGate, StandardInstruction, StandardInstructionType, Store, UnitaryGate,
+    OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation,
+    PyCustomOperation, PyInstruction, PyOpKind, StandardGate, StandardInstruction,
+    StandardInstructionType, Store, UnitaryGate,
 };
 use crate::packed_instruction::PackedOperation;
 use crate::parameter::parameter_expression::ParameterExpression;
-use crate::py_convertible::get_extractor;
 use nalgebra::{Dyn, MatrixView2, MatrixView4};
 use num_complex::Complex64;
 use smallvec::{SmallVec, smallvec};
@@ -834,6 +834,37 @@ impl<'a, 'py, T: CircuitBlock> FromPyObject<'a, 'py> for OperationFromPython<T> 
             });
         }
 
+        'custom_op: {
+            // Operations implemented in Rust (`GateFromRust` / `InstructionFromRust`) carry the
+            // native `dyn CustomOperation` in the hidden `_rust_operation` attribute. Only the
+            // operation itself comes from the carrier: the params and label are read from the
+            // Python object, which is their source of truth (they may have been modified
+            // from Python).
+            //
+            // This runs for every non-standard Python operation, so use `getattr_opt` to avoid
+            // raising an `AttributeError` on every miss.
+            let Some(rust_op) = ob.getattr_opt(intern!(py, "_rust_operation"))? else {
+                break 'custom_op;
+            };
+            let Ok(rust_op) = rust_op.cast::<PyCustomOperation>() else {
+                break 'custom_op;
+            };
+            let rust_op = rust_op.borrow();
+            // Only take the Rust route if converting back to Python recreates an object of the
+            // same class. Otherwise (e.g. a Python subclass of a Rust-backed gate, which may
+            // override methods or carry extra state) the object is kept as a Python operation.
+            if !ob.get_type().is(rust_op.op().py_type(py)?.bind(py)) {
+                break 'custom_op;
+            }
+            let operation = PackedOperation::from_custom_operation(rust_op.op().clone_dyn());
+            let params = extract_params(operation.view(), &get_params()?)?;
+            return Ok(OperationFromPython {
+                operation,
+                params,
+                label: extract_label()?,
+            });
+        }
+
         // We need to check by name here to avoid a circular import during initial loading
         let ob_name = ob.getattr(intern!(py, "name"))?.extract::<String>()?;
         if ob_name == "unitary" {
@@ -944,19 +975,6 @@ impl<'a, 'py, T: CircuitBlock> FromPyObject<'a, 'py> for OperationFromPython<T> 
                 params: None,
                 label: extract_label()?,
             });
-        } else if let Some(extract_custom) = get_extractor(&ob_name) {
-            // Finds the Python-to-Rust extractor registered for `ob_name`.
-            // If an extractor declines the object or if there is a label, the operation
-            // is handled by the generic `PyInstruction` handling below.
-            if extract_label()?.is_none()
-                && let Some(custom) = extract_custom(ob)?
-            {
-                return Ok(OperationFromPython {
-                    operation: PackedOperation::from_custom_operation(custom),
-                    params: None,
-                    label: None,
-                });
-            }
         }
 
         let Some(kind) = PyOpKind::from_type(ob_type.as_borrowed())? else {

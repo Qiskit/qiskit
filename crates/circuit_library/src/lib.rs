@@ -14,7 +14,6 @@ use pyo3::import_exception;
 use pyo3::prelude::*;
 
 pub mod blocks;
-pub mod custom_operations;
 pub mod entanglement;
 pub mod iqp;
 pub mod multi_local;
@@ -24,7 +23,7 @@ mod pauli_feature_map;
 pub mod quantum_volume;
 pub mod suzuki_trotter;
 
-pub mod custom_operation;
+pub mod library;
 
 import_exception!(qiskit.exceptions, QiskitError);
 import_exception!(qiskit.circuit.exceptions, CircuitError);
@@ -36,11 +35,10 @@ pub mod circuit_library {
         blocks::Block,
         entanglement::get_entangler_map,
         iqp::{py_iqp, py_random_iqp},
+        library::library,
         multi_local::py_n_local,
         pauli_evolution::py_pauli_evolution,
         pauli_feature_map::pauli_feature_map,
         quantum_volume::quantum_volume,
     };
 }
-
-//  m.add_class::<custom_operations::qft::PyQftGate>()?;

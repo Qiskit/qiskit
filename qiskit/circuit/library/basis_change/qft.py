@@ -13,9 +13,9 @@
 """Define a Quantum Fourier Transform circuit (QFT) and a native gate (QFTGate)."""
 
 from __future__ import annotations
-from qiskit._accelerate.circuit_library import PyQftGate as _RustQFTGate
 
-from qiskit.circuit.quantumcircuit import QuantumCircuit, QuantumRegister, CircuitInstruction, Gate
+from qiskit._accelerate.circuit_library.library import InnerQFTGate
+from qiskit.circuit.quantumcircuit import QuantumRegister, CircuitInstruction, Gate
 from qiskit.utils.deprecation import deprecate_func
 from ..blueprintcircuit import BlueprintCircuit
 
@@ -280,7 +280,7 @@ class QFT(BlueprintCircuit):
 
 
 class QFTGate(Gate):
-    r"""Quantum Fourier Transform gate.
+    r"""Quantum Fourier Transform Gate.
 
     The Quantum Fourier Transform (QFT) on :math:`n` qubits is the operation
 
@@ -290,44 +290,46 @@ class QFTGate(Gate):
 
     """
 
+    # Native instance of the gate originating from Rust
+    _rust_operation: InnerQFTGate = None
+
     def __init__(
         self,
         num_qubits: int,
     ):
         """
         Args:
-            num_qubits: The number of qubits this gate acts on.
+            num_qubits: The number of qubits on which the QFT acts.
         """
-        self._inner = _RustQFTGate(num_qubits)
         super().__init__(name="qft", num_qubits=num_qubits, params=[])
+        self._rust_operation = InnerQFTGate(num_qubits)
 
     @classmethod
-    def _from_inner(cls, inner: _RustQFTGate) -> QFTGate:
-        """Create a ``QFTGate`` from an existing Rust gate."""
-        self = cls.__new__(cls)
-        self._inner = inner
-        Gate.__init__(self, name="qft", num_qubits=inner.num_qubits, params=[])
-        return self
+    def _init_with_rust(cls, op: InnerQFTGate, label: str | None = None) -> QFTGate:
+        """Create a ``QFTGate`` around an existing Rust gate."""
+        gate = cls.__new__(cls)
+        Gate.__init__(gate, name=op.name, num_qubits=op.num_qubits, params=[], label=label)
+        gate._rust_operation = op
+        return gate
 
     @property
     def num_qubits(self) -> int:
         """The number of qubits on which the QFT acts."""
-        # The Rust inner object is the single source of truth.
-        return self._inner.num_qubits
+        return self._num_qubits
 
     @num_qubits.setter
     def num_qubits(self, num_qubits: int) -> None:
-        # Keep the Python and Rust representations in sync by preventing mutation.
+        # The Rust operation also stores the number of qubits, so prevent the two from diverging.
         raise AttributeError(
             "'num_qubits' cannot be set on a QFTGate; construct a new QFTGate instead"
         )
 
-    def __array__(self, dtype=None, copy=None):
-        """Return the QFT unitary matrix as a NumPy array."""
-        return self._inner.__array__(dtype=dtype, copy=copy)
+    def __array__(self, dtype=complex, copy=None):
+        """Return a numpy array for the QFTGate."""
+        if copy is False:
+            raise ValueError("unable to avoid copy while creating an array as requested")
+        return self._rust_operation.to_matrix(self.params, dtype)
 
     def _define(self):
-        """Define the QFT gate using its standard circuit decomposition."""
-        self._definition = QuantumCircuit._from_circuit_data(
-            self._inner.definition(), legacy_qubits=True
-        )
+        """Provide a specific decomposition of the QFTGate into a quantum circuit."""
+        self.definition = self._rust_operation.definition(self.params)

@@ -24,7 +24,6 @@ use qiskit_circuit::converters::QuantumCircuitData;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
 use qiskit_circuit::gate_matrix::CX_GATE;
 use qiskit_circuit::imports::HLS_SYNTHESIZE_OP_USING_PLUGINS;
-use qiskit_circuit::instruction::create_py_op;
 use qiskit_circuit::operations::{
     Operation, OperationRef, Param, StandardGate, StandardInstruction, radd_param,
 };
@@ -45,7 +44,7 @@ use qiskit_synthesis::euler_one_qubit_decomposer::angles_from_unitary;
 use qiskit_synthesis::qsd::quantum_shannon_decomposition;
 use qiskit_synthesis::two_qubit_decompose::TwoQubitBasisDecomposer;
 
-use qiskit_circuit::instruction::{Instruction, Parameters};
+use qiskit_circuit::instruction::{Instruction, Parameters, create_py_op};
 
 /// Track global qubits by their state.
 /// The global qubits are numbered by consecutive integers starting at `0`,
@@ -870,8 +869,15 @@ fn synthesize_operation(
 
     // Try to synthesize using plugins.
     if borrowed_data.hls_op_names.iter().any(|s| s == op.name()) {
-        output_circuit_and_qubits =
-            synthesize_op_using_plugins(py, data, tracker, input_qubits, op.view(), params, label)?;
+        output_circuit_and_qubits = synthesize_op_using_plugins(
+            py,
+            data,
+            tracker,
+            input_qubits,
+            op.view(),
+            params,
+            label,
+        )?;
     }
 
     // Check if present in the equivalent library.
@@ -946,13 +952,15 @@ fn synthesize_op_using_plugins(
 ) -> PyResult<Option<(CircuitData, Vec<Qubit>)>> {
     let mut output_circuit_and_qubits: Option<(CircuitData, Vec<Qubit>)> = None;
 
-    let op_py = create_py_op(
-        py,
-        op,
-        Some(Parameters::Params(params.iter().cloned().collect())),
-        label,
-    )?
-    .into_any();
+    let op_py = match op {
+        OperationRef::ControlFlow(_) => panic!("control flow should not be present"),
+        _ => create_py_op(
+            py,
+            op,
+            Some(Parameters::Params(params.iter().cloned().collect())),
+            label,
+        )?,
+    };
 
     let res = HLS_SYNTHESIZE_OP_USING_PLUGINS
         .get_bound(py)

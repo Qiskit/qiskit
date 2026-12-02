@@ -13,7 +13,6 @@
 #[cfg(feature = "py")]
 use crate::circuit_data::CircuitData;
 use crate::operations::{OperationRef, Param};
-use crate::py_convertible::create_py_op as create_custom_py_op;
 use ndarray::Array2;
 use num_complex::Complex64;
 #[cfg(feature = "py")]
@@ -198,8 +197,8 @@ pub fn create_py_op(
         }
         OperationRef::PyCustom(inst) => Ok(inst.ob.clone_ref(py)),
         OperationRef::Unitary(unitary) => unitary.create_py_op(py, label),
-        OperationRef::CustomOperation(custom) => {
-            create_custom_py_op(py, custom, params.map(|p| p.unwrap_params()), label)
+        OperationRef::CustomOperation(op) => {
+            op.create_py_op(py, params.map(|params| params.unwrap_params()), label)
         }
         OperationRef::Store(store) => store.create_py_op(py, label),
     }

@@ -15,7 +15,6 @@ use binrw::Endian;
 use hashbrown::HashMap;
 use numpy::Complex64;
 use pyo3::IntoPyObjectExt;
-use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{
@@ -311,9 +310,13 @@ pub(crate) fn gate_class_name(py: Python, op: &PackedOperation) -> Result<String
         }
         OperationRef::ControlFlow(inst) => Ok(inst.name().to_string()),
         OperationRef::Store(_store) => Ok(STORE_INSTR_CLASS_NAME.to_string()),
-        OperationRef::CustomOperation(_) => {
-            Err(PyTypeError::new_err("Custom gates from rust are not classes.").into())
-        }
+        // Rust operations are written under the name of the Python class they are exposed as,
+        // so that they are read back through that Python class.
+        OperationRef::CustomOperation(op) => Ok(op
+            .py_type(py)?
+            .bind(py)
+            .getattr(intern!(py, "__name__"))?
+            .extract()?),
     }
 }
 
