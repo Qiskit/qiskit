@@ -1017,7 +1017,7 @@ impl Clifford {
             .filter_map(|(i, (&z, &x))| (z || x).then_some(i))
             .collect();
 
-        // Pauli evolution is implemented by by appending the initial part of the PPR (PPM) to the
+        // Pauli evolution is implemented by appending the initial part of the PPR (PPM) to the
         // Clifford tableau in-place, evolving the internal RZ gate, and appending the final part of
         // the PPR (PPM), which restores the Clifford.
         if let Some(&idx) = active_indices.first() {
