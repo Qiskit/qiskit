@@ -11,7 +11,7 @@
 // that they have been altered from the originals.
 
 use crate::TranspilerError;
-use crate::target::{Target, TargetError};
+use crate::target::Target;
 use hashbrown::HashSet;
 use pyo3::prelude::*;
 use qiskit_circuit::bit::{QuantumRegister, Register};
@@ -57,8 +57,6 @@ pub enum GateDirectionError {
     },
     #[error(transparent)]
     DAGCircuit(#[from] DAGError),
-    #[error(transparent)]
-    Target(#[from] TargetError),
 }
 
 impl From<GateDirectionError> for PyErr {
@@ -66,7 +64,6 @@ impl From<GateDirectionError> for PyErr {
         use GateDirectionError::*;
         match value {
             DAGCircuit(dag) => dag.into(),
-            Target(target) => target.into(),
             _ => TranspilerError::new_err(value.to_string()),
         }
     }
@@ -104,7 +101,7 @@ pub fn check_direction_coupling_map(
     let coupling_map_check =
         |_: &PackedInstruction, op_args: &[Qubit]| -> bool { coupling_edges.contains(op_args) };
 
-    check_gate_direction(dag, &coupling_map_check, None)
+    Ok(check_gate_direction(dag, &coupling_map_check, None))
 }
 
 /// Check if the two-qubit gates follow the right direction with respect to instructions supported in the given target.
@@ -119,7 +116,7 @@ pub fn check_direction_coupling_map(
 #[pyfunction]
 #[pyo3(name = "check_gate_direction_target")]
 fn py_check_direction_target(dag: &PyDAGCircuit, target: &Target) -> PyResult<bool> {
-    Ok(check_direction_target(dag.try_read()?, target)?)
+    Ok(check_direction_target(dag.try_read()?, target))
 }
 
 /// Check if the two-qubit gates follow the right direction with respect to instructions supported in the given target.
@@ -130,10 +127,7 @@ fn py_check_direction_target(dag: &PyDAGCircuit, target: &Target) -> PyResult<bo
 ///
 /// # Returns:
 /// `true` iff all two-qubit gates comply with the target's coupling constraints
-pub fn check_direction_target(
-    dag: &DAGCircuit,
-    target: &Target,
-) -> Result<bool, GateDirectionError> {
+pub fn check_direction_target(dag: &DAGCircuit, target: &Target) -> bool {
     let target_check = |inst: &PackedInstruction, op_args: &[Qubit]| -> bool {
         let qargs = [
             PhysicalQubit::new(op_args[0].0),
@@ -159,7 +153,7 @@ fn check_gate_direction<T>(
     dag: &DAGCircuit,
     gate_complies: &T,
     qubit_mapping: Option<&[Qubit]>,
-) -> Result<bool, GateDirectionError>
+) -> bool
 where
     T: Fn(&PackedInstruction, &[Qubit]) -> bool,
 {
@@ -174,13 +168,13 @@ where
                         .map(|q| mapping[q.index()])
                         .collect::<Vec<Qubit>>();
 
-                    check_gate_direction(block, gate_complies, Some(&mapping))?
+                    check_gate_direction(block, gate_complies, Some(&mapping))
                 } else {
-                    check_gate_direction(block, gate_complies, Some(inst_qargs))?
+                    check_gate_direction(block, gate_complies, Some(inst_qargs))
                 };
 
                 if !block_ok {
-                    return Ok(false);
+                    return false;
                 }
             }
             continue;
@@ -199,11 +193,11 @@ where
                 None => gate_complies(packed_inst, inst_qargs),
             }
         {
-            return Ok(false);
+            return false;
         }
     }
 
-    Ok(true)
+    true
 }
 
 //#########################################################################
