@@ -146,8 +146,8 @@ mod inner {
     /// |    D   | Discriminant |    1        |       0      |
     /// |    S   | Size         |    5        |      1-5     |
     /// |    P   | Phase        |    2        |      6-7     |
-    /// |    X   | X Component  |    23       |      8-35    |
-    /// |    Z   | Z Component  |    23       |     36-63    |
+    /// |    X   | X Component  |    28       |      8-35    |
+    /// |    Z   | Z Component  |    28       |     36-63    |
     #[bitfield(u64)]
     #[derive(PartialEq, Eq)]
     #[cfg_attr(
