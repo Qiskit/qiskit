@@ -94,8 +94,8 @@ class LitinskiTransformation(TransformationPass):
 
         qc = QuantumCircuit(2)
         qc.cx(0, 1)
-        qc.t(1)
-        qc.h(0)
+        qc.t(0)
+        qc.swap(0, 1)
         qc.t(1)
 
         litinski = LitinskiTransformation(use_ppr=True, combine_paulis=True, insert_barrier=True)
