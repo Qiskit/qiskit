@@ -22,6 +22,7 @@ use num_complex::{Complex64, ComplexFloat};
 use numpy::PyReadonlyArray2;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use thiserror::Error;
 
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
@@ -436,6 +437,30 @@ fn decompose_column(
     Ok((v, diag))
 }
 
+/// Errors that can occur while synthesizing an isometry.
+#[derive(Error, Debug)]
+pub(crate) enum IsometryError {
+    #[error("the number of rows ({0}) is not a power of 2")]
+    RowsNotPowerOfTwo(usize),
+    #[error("the number of columns ({0}) is not a power of 2")]
+    ColumnsNotPowerOfTwo(usize),
+    #[error("the isometry has more columns ({columns}) than rows ({rows})")]
+    MoreColumnsThanRows { rows: usize, columns: usize },
+    #[error("the number of qubits is too large")]
+    TooManyQubits,
+    #[error(transparent)]
+    CircuitData(#[from] CircuitDataError),
+}
+
+impl From<IsometryError> for PyErr {
+    fn from(error: IsometryError) -> Self {
+        match error {
+            IsometryError::CircuitData(err) => err.into(),
+            other => PyValueError::new_err(other.to_string()),
+        }
+    }
+}
+
 /// Total number of qubits (the `n` qubits of the isometry plus the ancillas), or `None` if it does
 /// not fit in a `u32`.
 fn num_qubits_checked(
@@ -459,24 +484,33 @@ fn num_qubits_checked(
 /// `epsilon` is the tolerance below which amplitudes are treated as zero. The ancillas are not
 /// used by the decomposition: they only add idle qubits to the returned circuit.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Callers must ensure that `iso` has a power-of-2 number of rows and columns, at most as many
-/// columns as rows, and that `num_qubits_checked` is `Some`; otherwise the shift and cast below are
-/// wrong. This is only checked by `debug_assert!`s.
+/// Returns an [`IsometryError`] if the number of rows or columns of `iso` is not a power of 2, if it
+/// has more columns than rows, or if the total number of qubits does not fit in a `u32`.
 pub(crate) fn synth_isometry_inner(
     iso: ArrayView2<Complex64>,
     num_ancillas_zero: usize,
     num_ancillas_dirty: usize,
     epsilon: f64,
-) -> Result<CircuitData, CircuitDataError> {
+) -> Result<CircuitData, IsometryError> {
     let (rows, cols) = (iso.nrows(), iso.ncols());
-    // The Python wrapper `synth_isometry` rejects invalid shapes and qubit counts.
-    debug_assert!(rows.is_power_of_two() && cols.is_power_of_two() && cols <= rows);
+    if !rows.is_power_of_two() {
+        return Err(IsometryError::RowsNotPowerOfTwo(rows));
+    }
+    if !cols.is_power_of_two() {
+        return Err(IsometryError::ColumnsNotPowerOfTwo(cols));
+    }
+    if cols > rows {
+        return Err(IsometryError::MoreColumnsThanRows {
+            rows,
+            columns: cols,
+        });
+    }
     let n = rows.ilog2() as usize;
     let m = cols.ilog2() as usize;
-    debug_assert!(num_qubits_checked(n, num_ancillas_zero, num_ancillas_dirty).is_some());
-    let num_qubits = (n + num_ancillas_zero + num_ancillas_dirty) as u32;
+    let num_qubits = num_qubits_checked(n, num_ancillas_zero, num_ancillas_dirty)
+        .ok_or(IsometryError::TooManyQubits)?;
 
     // The instruction count is not pre-allocated: it depends on which multi-controlled and
     // uniformly controlled steps each column needs, so there is no simple exact bound.
@@ -510,7 +544,7 @@ pub(crate) fn synth_isometry_inner(
     Ok(circuit)
 }
 
-/// Python entry point for `synth_isometry_inner`; invalid shapes raise `ValueError`.
+/// Python entry point for `synth_isometry_inner`; an invalid isometry raises `ValueError`.
 #[pyfunction]
 pub fn synth_isometry(
     iso: PyReadonlyArray2<Complex64>,
@@ -519,25 +553,6 @@ pub fn synth_isometry(
     epsilon: f64,
 ) -> PyResult<PyCircuitData> {
     let iso = iso.as_array();
-    let (rows, cols) = (iso.nrows(), iso.ncols());
-    if !rows.is_power_of_two() {
-        return Err(PyValueError::new_err(format!(
-            "the number of rows ({rows}) is not a power of 2"
-        )));
-    }
-    if !cols.is_power_of_two() {
-        return Err(PyValueError::new_err(format!(
-            "the number of columns ({cols}) is not a power of 2"
-        )));
-    }
-    if cols > rows {
-        return Err(PyValueError::new_err(format!(
-            "the isometry has more columns ({cols}) than rows ({rows})"
-        )));
-    }
-    if num_qubits_checked(rows.ilog2() as usize, num_ancillas_zero, num_ancillas_dirty).is_none() {
-        return Err(PyValueError::new_err("the number of qubits is too large"));
-    }
     let circuit = synth_isometry_inner(iso, num_ancillas_zero, num_ancillas_dirty, epsilon)?;
     Ok(circuit.into())
 }
@@ -866,6 +881,41 @@ mod test {
         assert_eq!(num_qubits_checked(2, u32::MAX as usize, 0), None);
         assert_eq!(num_qubits_checked(2, 0, u32::MAX as usize), None);
         assert_eq!(num_qubits_checked(1, usize::MAX, 1), None);
+    }
+
+    #[test]
+    fn test_synth_isometry_inner_rejects_invalid_shapes() {
+        let reject = |rows: usize, cols: usize| {
+            let iso: Array2<Complex64> = Array2::zeros((rows, cols));
+            synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap_err()
+        };
+        assert!(matches!(reject(3, 2), IsometryError::RowsNotPowerOfTwo(3)));
+        assert!(matches!(
+            reject(4, 3),
+            IsometryError::ColumnsNotPowerOfTwo(3)
+        ));
+        assert!(matches!(
+            reject(2, 4),
+            IsometryError::MoreColumnsThanRows {
+                rows: 2,
+                columns: 4
+            }
+        ));
+    }
+
+    #[test]
+    fn test_synth_isometry_inner_rejects_too_many_qubits() {
+        let iso: Array2<Complex64> = Array2::eye(2);
+        for (zero, dirty) in [
+            (u32::MAX as usize, 0),
+            (0, u32::MAX as usize),
+            (usize::MAX, 1),
+        ] {
+            assert!(matches!(
+                synth_isometry_inner(iso.view(), zero, dirty, 1e-10),
+                Err(IsometryError::TooManyQubits)
+            ));
+        }
     }
 
     #[test]
