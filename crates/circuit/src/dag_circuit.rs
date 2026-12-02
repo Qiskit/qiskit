@@ -2402,6 +2402,23 @@ impl PyDAGCircuit {
                                 [OperationRef::PyCustom(op1), OperationRef::PyCustom(op2)] => {
                                     Ok(op1.ob.bind(py).eq(&op2.ob)? && check_args())
                                 }
+                                [
+                                    OperationRef::CustomOperation(op1),
+                                    OperationRef::CustomOperation(op2),
+                                ] => {
+                                    let (params1, params2) =
+                                        (inst1.params_view(), inst2.params_view());
+                                    if op1 != op2 || params1.len() != params2.len() || !check_args()
+                                    {
+                                        return Ok(false);
+                                    }
+                                    for (a, b) in params1.iter().zip(params2) {
+                                        if !a.is_close(b, 1e-10)? {
+                                            return Ok(false);
+                                        }
+                                    }
+                                    Ok(true)
+                                }
                                 // Handle the edge case where we end up with a Python object and a standard
                                 // gate/instruction.
                                 // This typically only happens if we have a ControlledGate in Python
