@@ -39,8 +39,8 @@ use qiskit_circuit::imports;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{
     BoxDuration, CaseSpecifier, Condition, ControlFlow, ControlFlowInstruction, CustomOperation,
-    LoopParam, Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation, PyInstruction,
-    PyOpKind, StandardGate, StandardInstruction, Store, SwitchTarget, UnitaryGate,
+    LoopParam, Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation,
+    PyInstruction, PyOpKind, StandardGate, StandardInstruction, Store, SwitchTarget, UnitaryGate,
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 
@@ -679,11 +679,9 @@ fn pack_custom_operation(
     instruction: &PackedInstruction,
     qpy_data: &mut QPYWriteData,
 ) -> Result<formats::CircuitInstructionV2Pack, QpyError> {
-    let gate_class_name = qpy_data
-        .caller
-        .attach("Rust custom operations", |py| {
-            gate_class_name(py, &instruction.op)
-        })?;
+    let gate_class_name = qpy_data.caller.attach("Rust custom operations", |py| {
+        gate_class_name(py, &instruction.op)
+    })?;
     let params = pack_instruction_params(instruction, qpy_data)?;
     Ok(formats::CircuitInstructionV2Pack {
         num_qargs: op.num_qubits(),

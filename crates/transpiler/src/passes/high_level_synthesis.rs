@@ -869,15 +869,8 @@ fn synthesize_operation(
 
     // Try to synthesize using plugins.
     if borrowed_data.hls_op_names.iter().any(|s| s == op.name()) {
-        output_circuit_and_qubits = synthesize_op_using_plugins(
-            py,
-            data,
-            tracker,
-            input_qubits,
-            op.view(),
-            params,
-            label,
-        )?;
+        output_circuit_and_qubits =
+            synthesize_op_using_plugins(py, data, tracker, input_qubits, op.view(), params, label)?;
     }
 
     // Check if present in the equivalent library.
