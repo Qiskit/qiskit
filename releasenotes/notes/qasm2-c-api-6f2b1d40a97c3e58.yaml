@@ -1,0 +1,6 @@
+---
+features_c:
+  - |
+    The OpenQASM 2 importer is now accessible through the C-API function :c:func:`qk_openqasm2_load`,
+    producing a :c:type:`QkCircuit`.  There is more detail on examples and configuration at
+    :ref:`capi-openqasm2`.
