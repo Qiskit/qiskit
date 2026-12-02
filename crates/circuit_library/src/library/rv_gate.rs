@@ -17,7 +17,7 @@ use numpy::Complex64;
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::{prelude::*, types::PyDict};
-use qiskit_circuit::operations::{PyCustomOperation, ToPythonOperation, multiply_param};
+use qiskit_circuit::operations::{PyCustomOperation, multiply_param};
 use qiskit_circuit::{
     operations::{CustomOperation, Operation, Param},
     packed_instruction::PackedOperation,
@@ -156,18 +156,15 @@ impl CustomOperation for RVGate {
         unitary_to_circuit(matrix.view(), &self.basis_set, 0, None, true, None)
             .expect("Circuit building should not fail")
     }
-}
 
-impl ToPythonOperation for RVGate {
+    // Feature not hidden because `qiskit-circuit-library` still depends on PyO3
+    // Will be flagged after #17455 merges.
     fn create_py_op<'py>(
         &self,
         py: Python<'py>,
         params: Option<SmallVec<[Param; 3]>>,
         label: Option<&str>,
-    ) -> PyResult<Py<PyAny>>
-    where
-        Self: CustomOperation,
-    {
+    ) -> PyResult<Py<PyAny>> {
         let Some([vx, vy, vz]) = params.as_deref() else {
             return Err(PyTypeError::new_err(format!(
                 "'{}' expects exactly 3 parameters",
@@ -183,15 +180,17 @@ impl ToPythonOperation for RVGate {
             .unbind())
     }
 
-    fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>>
-    where
-        Self: CustomOperation,
-    {
+    // Feature not hidden because `qiskit-circuit-library` still depends on PyO3
+    // Will be flagged after #17455 merges.
+    fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>> {
         Ok(RVGATE.get_bound(py).clone().unbind())
     }
 }
 
 /// Build the native Rust representation of an ``RVGate`` with the given Euler ``basis``.
+///
+/// The parameters aren't part of the native operation: they're owned by the Python gate and
+/// passed separately.
 #[pyfunction]
 #[pyo3(name = "rv_gate", signature = (basis = "U"))]
 pub fn py_rv_gate(basis: &str) -> PyResult<PyCustomOperation> {
