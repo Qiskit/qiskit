@@ -49,9 +49,10 @@ const _: () = unsafe { expose_by_box!(Target) };
 ///
 #[unsafe(no_mangle)]
 pub extern "C" fn qk_target_new(num_qubits: u32) -> *mut Target {
-    Target::new()
-        .try_with_num_qubits(num_qubits)
-        .unwrap()
+    Target::builder()
+        .num_qubits(num_qubits)
+        .build()
+        .expect("A target with only a number of qubits is always valid.")
         .into_leaked()
 }
 

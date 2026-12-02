@@ -13,11 +13,13 @@
 #![allow(clippy::too_many_arguments)]
 
 mod bounds;
+mod builder;
 mod errors;
 mod instruction_properties;
 mod qargs;
 mod qubit_properties;
 
+pub use builder::TargetBuilder;
 pub use errors::TargetError;
 use foldhash::fast::RandomState;
 pub use instruction_properties::InstructionProperties;
@@ -307,38 +309,19 @@ impl Target {
         qubit_properties: Option<Vec<QubitProperties>>,
         concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
     ) -> PyResult<Self> {
-        let mut target_build = Target::new();
-        if let Some(description) = description {
-            target_build = target_build.with_description(description);
+        TargetBuilder {
+            description,
+            num_qubits,
+            dt,
+            granularity,
+            min_length,
+            pulse_alignment,
+            acquire_alignment,
+            qubit_properties,
+            concurrent_measurements,
         }
-        if let Some(qubit_properties) = qubit_properties {
-            target_build = target_build
-                .try_with_qubit_properties(qubit_properties)
-                .map_err(|err| PyValueError::new_err(err.to_string()))?;
-        } else if let Some(num_qubits) = num_qubits {
-            target_build = target_build
-                .try_with_num_qubits(num_qubits)
-                .map_err(|err| PyValueError::new_err(err.to_string()))?;
-        }
-        if let Some(dt) = dt {
-            target_build = target_build.with_dt(dt);
-        }
-        if let Some(granularity) = granularity {
-            target_build = target_build.with_granularity(granularity);
-        }
-        if let Some(min_length) = min_length {
-            target_build = target_build.with_min_length(min_length);
-        }
-        if let Some(pulse_alignment) = pulse_alignment {
-            target_build = target_build.with_pulse_alignment(pulse_alignment);
-        }
-        if let Some(acquire_alignment) = acquire_alignment {
-            target_build = target_build.with_acquire_alignment(acquire_alignment)
-        }
-        if let Some(concurrent_measurements) = concurrent_measurements {
-            target_build = target_build.with_concurrent_measurements(concurrent_measurements)
-        }
-        Ok(target_build)
+        .build()
+        .map_err(|err| PyValueError::new_err(err.to_string()))
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.
@@ -925,280 +908,23 @@ impl Target {
 
 // Rust native methods
 impl Target {
-    /// Creates a new [`Target`] with default values.
-    pub fn new() -> Self {
-        Target::default()
-    }
-
-    /// Adds a description to a newly constructed [`Target`].
-    ///
-    /// # Arguments
-    ///
-    /// * `description` - An optional string to describe the Target.
-    ///
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined description attribute.
+    /// Returns a [`TargetBuilder`] used to construct a new [`Target`] from its
+    /// specifications.
     ///
     /// # Examples
     ///
     /// ```rust
     /// use qiskit_transpiler::target::Target;
     ///
-    /// let mut target = Target::new().with_description("New Target");
-    /// assert_eq!(target.description, Some("New Target".to_string()))
+    /// let target = Target::builder()
+    ///     .description("New Target")
+    ///     .num_qubits(5)
+    ///     .build()
+    ///     .expect("The specifications should be valid.");
+    /// assert_eq!(target.num_qubits, Some(5));
     /// ```
-    pub fn with_description<S>(mut self, description: S) -> Self
-    where
-        S: Into<String>,
-    {
-        self.description = Some(description.into());
-        self
-    }
-
-    /// Sets the num qubits attribute to a newly constructed [`Target`]
-    ///
-    /// # Arguments
-    ///
-    /// * `num_qubits` - An optional int to specify the number of qubits
-    ///   the backend target has. If not set it will be implicitly set
-    ///   based on the qargs when [`Target::add_instruction`]
-    ///   is called. Note this must be set if the backend target is for a
-    ///   noiseless simulator that doesn't have constraints on the
-    ///   instructions so the transpiler knows how many qubits are
-    ///   available.
-    ///
-    /// # Returns:
-    ///
-    /// * `Ok`: (if the number of qubits was successfully set.) [`Target`]
-    /// * `Err`: (if there was a specified [`Target::qubit_properties`] attribute and the
-    ///   lengths did not match) [`TargetError`].
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().try_with_num_qubits(1);
-    /// assert!(target.is_ok());
-    /// assert_eq!(target.unwrap().num_qubits, Some(1));
-    /// ```
-    pub fn try_with_num_qubits(mut self, num_qubits: u32) -> Result<Self, TargetError> {
-        if let Some(qubit_properties) = self.qubit_properties.as_ref() {
-            if num_qubits as usize != qubit_properties.len() {
-                return Err(TargetError::NumQubitsMismatch(
-                    num_qubits,
-                    qubit_properties.len(),
-                ));
-            } else {
-                self.num_qubits = Some(qubit_properties.len() as u32)
-            }
-        } else {
-            self.num_qubits = Some(num_qubits)
-        }
-        Ok(self)
-    }
-    /// Adds a `dt` value for the system time resulution of input of the [`Target`],
-    /// in seconds.
-    ///
-    /// # Arguments
-    ///
-    /// * `dt` - The system time resolution of input signals in seconds.
-    ///
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined ``dt`` value.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().with_dt(0.02903);
-    /// assert_eq!(target.dt, Some(0.02903))
-    /// ```
-    pub fn with_dt(mut self, dt: f64) -> Self {
-        self.dt = Some(dt);
-        self
-    }
-
-    /// Adds a `granularity` value for the minimum pulse gate resolution in units of ``dt``
-    /// of the [`Target`].
-    ///
-    /// # Arguments
-    ///
-    /// * `granularity` - An integer value representing minimum pulse gate
-    ///   resolution in units of ``dt``. A user-defined pulse gate should
-    ///   have duration of a multiple of this granularity value.
-    ///
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a `granularity` value.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().with_granularity(2);
-    /// assert_eq!(target.granularity, 2)
-    /// ```
-    pub fn with_granularity(mut self, granularity: u32) -> Self {
-        self.granularity = granularity;
-        self
-    }
-
-    /// Adds a minimum pulse gate length value for the [`Target`] in units of ``dt``.
-    ///
-    /// # Arguments
-    ///
-    /// * `min_length` - An integer value representing minimum pulse gate
-    ///   length in units of ``dt``. A user-defined pulse gate should be
-    ///   longer than this length.
-    ///  
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined ``min_length`` attribute.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().with_min_length(3);
-    /// assert_eq!(target.min_length, 3)
-    /// ```
-    pub fn with_min_length(mut self, min_length: u32) -> Self {
-        self.min_length = min_length;
-        self
-    }
-
-    /// Adds a `pulse_alignment` value representing a time resolution of
-    /// gate instruction starting time for the [`Target`].
-    ///
-    /// # Arguments
-    ///
-    /// * `pulse_alignment` - An integer value representing a time
-    ///   resolution of gate instruction starting time. Gate instruction
-    ///   should start at time which is a multiple of the alignment
-    ///   value.
-    ///  
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined ``pulse_alignment`` attribute.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().with_pulse_alignment(4);
-    /// assert_eq!(target.pulse_alignment, 4)
-    /// ```
-    pub fn with_pulse_alignment(mut self, pulse_alignment: u32) -> Self {
-        self.pulse_alignment = pulse_alignment;
-        self
-    }
-
-    /// Adds an `acquire_alignment` value representing a time resolution of
-    /// measure instruction starting time for the [`Target`].
-    ///
-    /// # Arguments
-    ///
-    /// * `acquire_alignment` - An integer value representing a time
-    ///   resolution of measure instruction starting time. Measure
-    ///   instruction should start at time which is a multiple of the
-    ///   alignment value.
-    ///  
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined ``acquire_alignment`` attribute.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().with_acquire_alignment(5);
-    /// assert_eq!(target.acquire_alignment, 5)
-    /// ```
-    pub fn with_acquire_alignment(mut self, acquire_alignment: u32) -> Self {
-        self.acquire_alignment = acquire_alignment;
-        self
-    }
-
-    /// Sets a list of the characteristics of each qubit on the [`Target`] device.
-    ///
-    /// # Arguments
-    ///
-    /// * `qubit_properties` - A list of [`QubitProperties`] objects defining
-    ///   the characteristics of each qubit on the target device. If specified
-    ///   the length of this list must match the number of qubits in the target,
-    ///   where the index in the list matches the qubit number the properties
-    ///   are defined for. If some qubits don't have properties available you
-    ///   can set that entry to [`QubitProperties::default`].
-    ///
-    /// # Returns:
-    ///
-    /// * `Ok`: (if the`qubit_properties` were successfully set.) [`Target`]
-    /// * `Err`: (if there was a specified [`Target::num_qubits`] attribute and the
-    ///   lengths did not match) [`TargetError`].
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    ///
-    /// let mut target = Target::new().try_with_qubit_properties(vec![]);
-    /// assert!(target.is_ok());
-    /// // This should change the number of qubits to the length of the list.
-    /// assert_eq!(target.num_qubits, Some(0));
-    /// ```
-    pub fn try_with_qubit_properties(
-        mut self,
-        qubit_properties: Vec<QubitProperties>,
-    ) -> Result<Self, TargetError> {
-        if self.num_qubits.is_some_and(|num_qubits| num_qubits > 0) {
-            if self.num_qubits.unwrap() as usize != qubit_properties.len() {
-                return Err(TargetError::NumQubitsMismatch(
-                    self.num_qubits.unwrap(),
-                    qubit_properties.len(),
-                ));
-            }
-        } else {
-            self.num_qubits = Some(qubit_properties.len() as u32)
-        }
-        self.qubit_properties = Some(qubit_properties);
-        Ok(self)
-    }
-
-    /// Specifies a list of qubits in the [`Target`] that need to be measure together.
-    ///
-    /// # Arguments
-    ///
-    /// * `concurrent_measurements` - A list of sets of qubits that must be
-    ///   measured together. This must be provided
-    ///   as a nested list like ``[[0, 1], [2, 3, 4]]``.
-    ///  
-    /// # Returns:
-    ///
-    /// Initialized [`Target`] with a defined ``concurrent_measurements`` attribute.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use qiskit_transpiler::target::Target;
-    /// use qiskit_circuit::PhysicalQubit::PhysicalQubit;
-    ///
-    /// let mut target = Target::new().with_concurrent_measurements(vec![vec![PhysicalQubit(0), PhysicalQubit(1)], vec![PhysicalQubit(2), PhysicalQubit(3), PhysicalQubit(4)]]);
-    /// assert_eq!(target.concurrent_measurements, Some(vec![vec![PhysicalQubit(0), PhysicalQubit(1)], vec![PhysicalQubit(2), PhysicalQubit(3), PhysicalQubit(4)]]))
-    /// ```
-    pub fn with_concurrent_measurements(
-        mut self,
-        concurrent_measurements: Vec<Vec<PhysicalQubit>>,
-    ) -> Self {
-        self.concurrent_measurements = Some(concurrent_measurements);
-        self
+    pub fn builder() -> TargetBuilder {
+        TargetBuilder::new()
     }
 
     /// Adds a [PackedOperation] to the [`Target`].
@@ -2146,7 +1872,9 @@ mod test {
 
     #[test]
     fn test_empty_target() {
-        let target = Target::new();
+        let target = Target::builder()
+            .build()
+            .expect("An empty builder should always be valid.");
 
         assert_eq!(target.len(), 0);
         assert_eq!(target.num_qubits, None);
@@ -2166,16 +1894,17 @@ mod test {
             vec![PhysicalQubit(0), PhysicalQubit(1)],
             vec![PhysicalQubit(2), PhysicalQubit(3), PhysicalQubit(4)],
         ];
-        let target = Target::new()
-            .with_description("New Target")
-            .try_with_num_qubits(6)
-            .expect("Number of qubits should not be defined.")
-            .with_dt(0.009201)
-            .with_granularity(2)
-            .with_min_length(3)
-            .with_pulse_alignment(4)
-            .with_acquire_alignment(5)
-            .with_concurrent_measurements(concurrent_measurements.clone());
+        let target = Target::builder()
+            .description("New Target")
+            .num_qubits(6)
+            .dt(0.009201)
+            .granularity(2)
+            .min_length(3)
+            .pulse_alignment(4)
+            .acquire_alignment(5)
+            .concurrent_measurements(concurrent_measurements.clone())
+            .build()
+            .expect("The specifications should be valid.");
 
         assert_eq!(target.len(), 0);
         assert_eq!(target.num_qubits, Some(6));
@@ -2194,59 +1923,66 @@ mod test {
 
     #[test]
     fn test_target_construct_with_qubit_properties() {
-        // Because of the limitations we have with using py
-        // tokens in Rust, we're not allowed to add actual
-        // values to `QubitProperties`. So until these are
-        // ported to Rust. An empty vec should suffice.
+        use super::QubitProperties;
+        let props = vec![
+            QubitProperties {
+                t1: Some(10.0),
+                t2: Some(20.0),
+                frequency: Some(5.0),
+            },
+            QubitProperties::default(),
+        ];
 
-        let result = Target::new()
-            .with_description("New Target")
-            // Try and add with num_qubits, since the Target
-            // is empty, this should not panic.
-            .try_with_num_qubits(2)
-            .expect("Number of qubits should not be defined.")
-            // Try and add an empty vec which will not match.
-            .try_with_qubit_properties(vec![]);
+        // A matching number of qubits is accepted.
+        let target = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props.clone())
+            .build()
+            .expect("The number of qubits matches the qubit properties.");
+        assert_eq!(target.num_qubits, Some(2));
+        assert_eq!(target.qubit_properties.as_deref(), Some(props.as_slice()));
 
-        assert!(result.is_err());
+        // Without a number of qubits, it is inferred from the qubit properties.
+        let target = Target::builder()
+            .qubit_properties(props.clone())
+            .build()
+            .expect("The number of qubits should be inferred.");
+        assert_eq!(target.num_qubits, Some(2));
 
-        // Try the opposite
-        let result = Target::new()
-            .with_description("New Target")
-            // Try and add a property list for qubits.
-            // Since there's not a defined num_qubit value,
-            // this should not panic.
-            .try_with_qubit_properties(vec![])
-            .expect("Number of qubits should not be defined.")
-            // Try and set a number of qubits, since it's not zero
-            // it will fail.
-            .try_with_num_qubits(3);
+        // A number of qubits of 0 is treated as unspecified, matching Python.
+        let target = Target::builder()
+            .num_qubits(0)
+            .qubit_properties(props.clone())
+            .build()
+            .expect("A number of qubits of 0 should be treated as unspecified.");
+        assert_eq!(target.num_qubits, Some(2));
 
-        assert!(result.is_err());
+        // Empty qubit properties match a number of qubits of 0.
+        let target = Target::builder()
+            .num_qubits(0)
+            .qubit_properties(vec![])
+            .build()
+            .expect("Empty qubit properties should match 0 qubits.");
+        assert_eq!(target.num_qubits, Some(0));
+    }
 
-        let result = Target::new()
-            .with_description("New Target")
-            // Try and add with num_qubits, since the Target
-            // is empty, this should not panic.
-            .try_with_num_qubits(0)
-            .expect("Number of qubits should not be defined.")
-            // Try and add an empty vec which will match.
-            .try_with_qubit_properties(vec![]);
-        assert!(result.is_ok());
+    #[test]
+    fn test_target_builder_order_independent() {
+        use super::QubitProperties;
+        let props = vec![QubitProperties::default(); 3];
 
-        // Try the opposite
-        let result = Target::new()
-            .with_description("New Target")
-            // Try and add a property list for qubits.
-            // Since there's not a defined num_qubit value,
-            // this should not panic.
-            .try_with_qubit_properties(vec![])
-            .expect("Number of qubits should not be defined.")
-            // Try and set a number of qubits, since it's not zero
-            // it will fail.
-            .try_with_num_qubits(0);
+        let num_qubits_first = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props.clone())
+            .build();
+        let props_first = Target::builder()
+            .qubit_properties(props)
+            .num_qubits(2)
+            .build();
 
-        assert!(result.is_ok());
+        for result in [num_qubits_first, props_first] {
+            assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 3))));
+        }
     }
 
     #[test]
@@ -2439,10 +2175,10 @@ mod test {
             frequency: Some(5.0),
         }];
         // num_qubits is 2, but only 1 qubit_properties
-        let result = Target::new()
-            .try_with_num_qubits(2)
-            .expect("Number of qubits should not be defined yet.")
-            .try_with_qubit_properties(props);
-        assert!(result.is_err());
+        let result = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props)
+            .build();
+        assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 1))));
     }
 }

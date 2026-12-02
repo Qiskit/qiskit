@@ -173,10 +173,11 @@ mod tests {
         qc.push_packed_operation(operation, None, &[Qubit(0), Qubit(2)], &[])
             .unwrap();
 
-        let mut target = Target::new()
-            .with_description("Fake Target".to_string())
-            .try_with_num_qubits(3)
-            .expect("Number of qubits should not be defined."); // num_qubits
+        let mut target = Target::builder()
+            .description("Fake Target")
+            .num_qubits(3)
+            .build()
+            .expect("The specifications should be valid.");
         let params = Some(Parameters::Params(smallvec![
             Param::ParameterExpression(Arc::new(ParameterExpression::from_symbol(
                 Symbol::standalone("ϴ".to_owned(), None)
