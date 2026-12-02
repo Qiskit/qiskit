@@ -60,11 +60,11 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
     fn namespace(&self) -> &str;
 
     /// Operation name within the namespace (e.g., "automorphism", "measure")
-    fn name(&self) -> &str;    
+    fn name(&self) -> &str;
 
     /// Total width of the Qids this operation acts on
     fn qid_width(&self) -> u32;
-    
+
     /// Op-specific validation of code parameters, layout constraints, etc.
     /// Called by MirInstruction::verify after the generic checks have passed.
     fn verify(
@@ -73,7 +73,7 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
         resources: &ResourceTable,
         symbols: &SymbolTable,
     ) -> Result<(), InstructionVerificationError>;
-    
+
     /// Fully qualified name: "namespace.name"
     fn full_name(&self) -> String {
         format!("{}.{}", self.namespace(), self.name())
@@ -108,7 +108,7 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
     /// Memory footprint of the op in bytes, used by `mem_dbg`; override if the op owns heap data
     fn mem_size_bytes(&self) -> usize {
         std::mem::size_of_val(self)
-    }    
+    }
 }
 
 impl PartialEq for dyn MirCustomOp {
@@ -267,7 +267,7 @@ pub(crate) mod test_custom_operations {
         fn qid_width(&self) -> u32 {
             self.0.paulis().len() as u32
         }
-        
+
         fn verify(
             &self,
             instruction: &MirInstruction,
@@ -297,7 +297,7 @@ pub(crate) mod test_custom_operations {
                 SymbolIdList::default(),
                 instruction.returns().clone(),
             )])
-        }        
+        }
     }
 
     #[derive(Debug, Clone, PartialEq)]
