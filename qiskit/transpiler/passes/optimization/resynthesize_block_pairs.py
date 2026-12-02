@@ -43,9 +43,11 @@ room to cost less.  Sweeps over the pairs repeat until none improves; each rewri
 total CX count, so they end.  A sweep tries only the pairs that a rewrite may have affected.
 
 Changed blocks are written with the configured ``approximation_degree``, as ``UnitarySynthesis``
-does. Single-qubit cleanup follows when its runs all supply matrices. Without a target or basis
-gates the changed blocks stay ``UnitaryGate`` instructions. A circuit without a rewrite is returned
-unchanged.
+does, and all of them or none: every synthesis is made and its gates are checked against the target
+or basis before the circuit is modified.  ``_native_support`` decides at construction whether the
+target or basis is one the pass can write in.  Single-qubit cleanup follows where its output is
+legal too and its runs all supply matrices.  Without a target or basis gates the changed blocks
+stay ``UnitaryGate`` instructions.  A circuit without a rewrite is returned unchanged.
 """
 
 from __future__ import annotations
@@ -59,16 +61,21 @@ import numpy as np
 from qiskit._accelerate.consolidate_blocks import consolidate_blocks
 from qiskit._accelerate.two_qubit_decompose import two_qubit_local_invariants
 from qiskit._accelerate.unitary_synthesis import synthesize_unitary_matrix
-from qiskit.circuit.library import UnitaryGate
+from qiskit.circuit import Gate, Parameter
+from qiskit.circuit.controlflow import CONTROL_FLOW_OP_NAMES
+from qiskit.circuit.library import CXGate, UnitaryGate
+from qiskit.circuit.library.standard_gates import get_standard_gate_name_mapping
 from qiskit.converters import circuit_to_dag
 from qiskit.dagcircuit import DAGCircuit, DAGOpNode
 from qiskit.exceptions import QiskitError
 from qiskit.quantum_info.operators.predicates import ATOL_DEFAULT
+from qiskit.synthesis.one_qubit.one_qubit_decompose import ONE_QUBIT_EULER_BASIS_GATES
 from qiskit.synthesis.two_qubit.two_qubit_decompose import two_qubit_cnot_decompose
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.coupling import CouplingMap
-from qiskit.transpiler.passes import Optimize1qGatesDecomposition
 from qiskit.transpiler.target import Target
+
+from .optimize_1q_decomposition import Optimize1qGatesDecomposition
 
 # The largest ``_infidelity`` treated as round-off: the infidelity floor of
 # RemoveIdentityEquivalent, ConsolidateBlocks and the commutation checker.
@@ -81,12 +88,16 @@ _MAX_GAP = 400
 # Blocks per call when the Paulis are pushed through every block at once; this bounds the
 # temporary arrays, which take a few kilobytes per block.
 _PUSH_CHUNK = 4096
-# These gates are locally equivalent to CX, so compare their synthesis costs by CX count.
+# These gates are locally equivalent to CX, so a synthesis into one of them has the CX count that
+# the costs assume.
 _CX_EQUIVALENT = frozenset({"cx", "cz", "ecr"})
+_EULER_GATES = frozenset().union(*ONE_QUBIT_EULER_BASIS_GATES.values())
 _DECOMPOSER = two_qubit_cnot_decompose
 _PAULIS = np.array([[[0, 1], [1, 0]], [[0, -1j], [1j, 0]], [[1, 0], [0, -1]]])
 _I2, _I4 = np.eye(2, dtype=complex), np.eye(4, dtype=complex)
 _SWAP = _I4[[0, 2, 1, 3]]
+# Marks the place of a block between collapsing its nodes and substituting its synthesis.
+_PLACEHOLDER = CXGate()
 
 
 def _on(op, slot):
@@ -197,10 +208,65 @@ class _Block:
         self.at, self.changed = {}, False
 
 
-class _ResynthesizeBlockPairs(TransformationPass):
-    """Resynthesize pairs of two-qubit blocks separated by gates on other qubit pairs in a
-    physical circuit.  Pairs are found and rewritten only in the top-level circuit; the
-    single-qubit cleanup after synthesis runs on the whole circuit, as in the presets."""
+class ResynthesizeBlockPairs(TransformationPass):
+    """Resynthesize pairs of two-qubit blocks that are separated by gates on other qubit pairs.
+
+    A block is a run of gates on two qubits.  :class:`.ConsolidateBlocks` and
+    :class:`.UnitarySynthesis` resynthesize each block by itself.  This pass also looks at two
+    blocks on the same two qubits that have gates on other qubit pairs between them.  It moves a
+    gate equivalent to one CX from one block to the other, through the gates in between, and
+    rewrites both blocks when they then need fewer CX gates in total.  For example, the two CX
+    gates below share a control qubit and commute.  The last one can therefore join the SWAP,
+    and five CX gates become three:
+
+    .. code-block:: python
+
+        from qiskit import QuantumCircuit
+        from qiskit.transpiler import PassManager
+        from qiskit.transpiler.passes import ResynthesizeBlockPairs
+
+        circuit = QuantumCircuit(3)
+        circuit.swap(0, 1)
+        circuit.cx(0, 2)
+        circuit.cx(0, 1)
+
+        pass_manager = PassManager([ResynthesizeBlockPairs(basis_gates=["u", "cx"])])
+        optimized = pass_manager.run(circuit)
+        assert optimized.count_ops()["cx"] == 3
+
+    Pairs are searched for in the top-level circuit only, not inside control-flow operations.  The
+    changed blocks are then synthesized in the native gates, and runs of single-qubit gates are
+    merged as :class:`.Optimize1qGatesDecomposition` merges them.  This cleanup can also change
+    runs that the pass did not otherwise touch, including runs inside control-flow operations.
+
+    The cost of a block is the number of CX gates in its exact synthesis.  The pass therefore
+    supports these native gates:
+
+    * At least one two-qubit gate, and every two-qubit gate a standard ``cx``, ``cz`` or
+      ``ecr``.
+    * On every physical qubit that a two-qubit gate acts on, a single-qubit Euler basis whose
+      gates take any angle, such as ``u``, or ``rz`` with ``sx``.  A gate with a fixed angle or
+      with angle bounds does not count.
+
+    A target that gives one of these gate names to another operation is not supported.
+
+    The circuit is returned unchanged in each of these cases:
+
+    * The native gates are not supported.
+    * No pair of blocks gets cheaper.
+    * The synthesis of a changed block fails, or gives a gate that the target, or the basis
+      gates and coupling map, do not support on its qubits.  This can happen on two qubits
+      whose single-qubit gates differ.
+
+    With a target or a coupling map, the circuit must already be laid out and routed, so that
+    its qubit indices are physical qubits.  With neither a target nor basis gates, changed
+    blocks are left as :class:`.UnitaryGate` instructions.
+
+    The cleanup of single-qubit gates is skipped on a target whose qubits do not all have the
+    same gates of single-qubit Euler bases, such as ``u``, ``rz`` and ``sx``, or where one of
+    those gates has a fixed angle or angle bounds.  A target that gives a faulty qubit no gates
+    is such a target.
+    """
 
     def __init__(
         self,
@@ -211,20 +277,46 @@ class _ResynthesizeBlockPairs(TransformationPass):
     ):
         """
         Args:
-            target: the target of the circuit.  Costs are CX counts, so its two-qubit gates
-                should be ``cx``, ``cz`` or ``ecr``.
-            basis_gates: the basis gates, used without a target.
-            coupling_map: the coupling map, used without a target.
-            approximation_degree: the approximation degree of the synthesis of changed blocks.
+            target: The target of the circuit.  It takes precedence over ``basis_gates`` and
+                ``coupling_map``.
+            basis_gates: The names of the native gates, used without a target.  Each must name
+                a standard gate or a control-flow operation, or the basis is not supported.
+            coupling_map: The directed coupling map, used without a target.
+            approximation_degree: The approximation degree of the synthesis that writes changed
+                blocks in the native gates, as for :class:`.UnitarySynthesis`.  The default
+                ``1.0`` requests exact synthesis, ``None`` uses the gate errors of the target,
+                and a value in ``[0, 1)`` allows approximation.  The costs that decide which
+                pairs to rewrite are CX counts of exact synthesis whatever this value is.
         """
         super().__init__()
-        self._synthesis = None
+        self._supported, self._synthesis, self._optimize_1q = True, None, None
+        if target is not None:
+            basis_gates = coupling_map = None
         if target is not None or basis_gates:
-            edges = set(coupling_map.get_edges()) if coupling_map is not None else set()
-            self._synthesis = (target, set(basis_gates or ()), edges, approximation_degree)
-            self._optimize_1q = Optimize1qGatesDecomposition(basis=basis_gates, target=target)
+            self._supported, regular = _native_support(target, basis_gates)
+            edges = None if coupling_map is None else set(coupling_map.get_edges())
+            basis = set(basis_gates or ())
+            self._synthesis = (target, basis, edges, approximation_degree, regular)
+            if regular and target is not None and not target.num_qubits:
+                # The cleanup reads the gates of a target without a number of qubits by their
+                # own names, and the target may hold a gate under another name.  Give it the
+                # target's names as a basis, so that it writes gates of those names alone.
+                self._optimize_1q = Optimize1qGatesDecomposition(basis=target.operation_names)
+            elif regular:
+                self._optimize_1q = Optimize1qGatesDecomposition(basis=basis_gates, target=target)
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
+        """Run the ResynthesizeBlockPairs pass on ``dag``.
+
+        Args:
+            dag: The circuit to optimize.
+
+        Returns:
+            The optimized circuit, or ``dag`` itself, unchanged, in the cases listed for the
+            class.
+        """
+        if not self._supported:
+            return dag
         self._synthesized_of, self._pushed_of = {}, {}
         try:
             return self._run(dag)
@@ -266,8 +358,14 @@ class _ResynthesizeBlockPairs(TransformationPass):
                     continue
                 if self._improve(block, partner, gaps):
                     changed.update((block, partner))
-        written = _write_back(dag, [block for block in blocks if block.changed], self._synthesis)
-        if written and _can_optimize_1q(outside_blocks):
+        changed = [block for block in blocks if block.changed]
+        syntheses = None
+        if changed and self._synthesis is not None:
+            syntheses = _syntheses(changed, *self._synthesis)
+            if syntheses is None:
+                return dag
+        _write_back(dag, changed, syntheses)
+        if syntheses and self._optimize_1q is not None and _can_optimize_1q(outside_blocks):
             dag = self._optimize_1q.run(dag)
         return dag
 
@@ -480,21 +578,130 @@ def _can_optimize_1q(nodes: list[DAGOpNode]) -> bool:
     return True
 
 
-def _write_back(dag: DAGCircuit, blocks: list[_Block], synthesis) -> bool:
-    """Replace changed blocks, returning whether any synthesis was written."""
-    written = False
+def _native_support(target: Target | None, basis_gates: list[str] | None) -> tuple[bool, bool]:
+    """Whether the pass can write changed blocks in these native gates, and whether the gates are
+    regular.  A target takes precedence over ``basis_gates``.
+
+    The costs are CX counts, so there must be a two-qubit gate, and each one must be a standard
+    ``cx``, ``cz`` or ``ecr``.  Synthesis needs, on every physical qubit of a two-qubit gate, an
+    Euler basis whose gates take any angle: a fixed angle or angle bounds rule a gate out.  No
+    block is written on another qubit, such as a faulty qubit that the target gives no gates.
+
+    The gates are regular when every gate of an Euler basis takes any angle and all qubits have
+    the same ones.  Synthesis and the single-qubit cleanup choose an Euler basis by the names of
+    a qubit's gates, and the cleanup reads a wire index inside a control-flow body as a physical
+    qubit.  Only regular gates make the name of a single-qubit gate enough to tell that it is
+    supported, and make sure that the cleanup writes supported gates alone.  A target with a
+    qubit that has no gates is not regular: the cleanup can fail on a body wire that it reads
+    as that qubit."""
+    standard = get_standard_gate_name_mapping()
+    if target is not None:
+        operations = {name: target.operation_from_name(name) for name in target.operation_names}
+        # Synthesis and the cleanup write the standard gates of these names, so the target must
+        # hold those gates under them.  An operation need not have a ``base_class``.
+        for name in (_EULER_GATES | _CX_EQUIVALENT) & operations.keys():
+            if getattr(operations[name], "base_class", None) is not standard[name].base_class:
+                return False, False
+    else:
+        # The standard gates lack the control-flow names, which a basis may list.
+        names = set(basis_gates) - CONTROL_FLOW_OP_NAMES
+        if not names <= standard.keys():
+            return False, False
+        operations = {name: standard[name] for name in names}
+    two_qubit = {
+        name for name, op in operations.items() if isinstance(op, Gate) and op.num_qubits == 2
+    }
+    if not two_qubit or not two_qubit <= _CX_EQUIVALENT:
+        return False, False
+    euler = _EULER_GATES & operations.keys()
+    free = {
+        name
+        for name in euler
+        if all(isinstance(parameter, Parameter) for parameter in operations[name].params)
+        and (target is None or not target.gate_has_angle_bounds(name))
+    }
+    # A target without a number of qubits has its gates on any qubits.
+    if target is not None and target.num_qubits:
+        qubits = range(target.num_qubits)
+        local = [
+            {name for name in free if target.instruction_supported(name, (qubit,))}
+            for qubit in qubits
+        ]
+        # Only the qubits of two-qubit gates hold blocks.  A gate that lists no qubits is on all.
+        coupled = {
+            qubit for name in two_qubit for qargs in target[name] for qubit in qargs or qubits
+        }
+        needed = [local[qubit] for qubit in coupled]
+    else:
+        local = needed = [free]
+    supported = all(
+        any(basis.issuperset(gates) for gates in ONE_QUBIT_EULER_BASIS_GATES.values())
+        for basis in needed
+    )
+    return supported, supported and free == euler and all(basis == local[0] for basis in local)
+
+
+def _syntheses(
+    blocks: list[_Block], target, basis_gates, edges, approximation_degree, regular
+) -> list[DAGCircuit] | None:
+    """The synthesis of each block in the native gates.  None unless every block has one whose
+    gates the target, or the basis gates and coupling map, all support on their physical qubits.
+
+    The gates are checked as synthesis emits them.  It takes the Euler basis of a block from the
+    first of its two qubits, and it picks gates by name, whatever restricts their angles.  On
+    ``regular`` native gates, a name supported on both qubits, or on the pair in both orders,
+    is supported wherever its gates sit, so only gates of other names are looked at."""
+
+    def supported(name, wires, parameters=None):
+        if target is not None:
+            # A target without a number of qubits has its gates on any qubits.
+            wires = wires if sized else None
+            return target.instruction_supported(name, wires, parameters=parameters)
+        # Of the gates of a supported basis, only cx, cz and ecr act on two qubits, and those
+        # need their ordered wires in a coupling map.
+        return name in basis_gates and (
+            name not in _CX_EQUIVALENT or edges is None or wires in edges
+        )
+
+    sized = target is not None and bool(target.num_qubits)
+    made, anywhere = [], {}
     for block in blocks:
-        wire_pos_map = {dag.qubits[wire]: index for index, wire in enumerate(block.wires)}
-        gate = UnitaryGate(block.matrix, check_input=False)
+        wires = block.wires
+        # Synthesis reads only the block's own edges; the whole set is copied on every call.
+        own = set() if edges is None else edges & {wires, wires[::-1]}
+        try:
+            synthesized = synthesize_unitary_matrix(
+                block.matrix, list(wires), target, basis_gates, own, approximation_degree
+            )
+        except QiskitError:
+            return None
+        names = list(synthesized.count_ops())
+        if regular:
+            for name in names:
+                if (name, wires) not in anywhere:
+                    anywhere[name, wires] = all(supported(name, (wire,)) for wire in wires) or (
+                        supported(name, wires) and supported(name, wires[::-1])
+                    )
+            names = [name for name in names if not anywhere[name, wires]]
+        if names:
+            wire_of = dict(zip(synthesized.qubits, wires))
+            for node in synthesized.named_nodes(*names):
+                placed = tuple(wire_of[qubit] for qubit in node.qargs)
+                if not supported(node.name, placed, node.params):
+                    return None
+        made.append(synthesized)
+    return made
+
+
+def _write_back(dag: DAGCircuit, blocks: list[_Block], syntheses: list[DAGCircuit] | None):
+    """Replace each changed block by its synthesis, or without syntheses by a ``UnitaryGate``."""
+    qubits = dag.qubits
+    for index, block in enumerate(blocks):
+        wire_pos_map = {qubits[wire]: slot for slot, wire in enumerate(block.wires)}
+        gate = _PLACEHOLDER
+        if syntheses is None:
+            gate = UnitaryGate(block.matrix, check_input=False)
         nodes = [dag.node(node_id) for node_id in block.ids]
         node = dag.replace_block_with_op(nodes, gate, wire_pos_map, cycle_check=False)
-        if synthesis is not None:
-            target, basis_gates, edges, approximation_degree = synthesis
-            # Synthesis reads only the block's own edges; the whole set is copied on every call.
-            edges = edges & {block.wires, block.wires[::-1]}
-            synthesized = synthesize_unitary_matrix(
-                block.matrix, list(block.wires), target, basis_gates, edges, approximation_degree
-            )
-            dag.substitute_node_with_dag(node, synthesized)
-            written = True
-    return written
+        if syntheses is not None:
+            dag.substitute_node_with_dag(node, syntheses[index])
