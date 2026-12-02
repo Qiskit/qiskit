@@ -116,7 +116,7 @@ def sympify(expression):
             if inst.op in {OpCode.RSUB, OpCode.RDIV, OpCode.RPOW}:
                 # For reverse operations, the Rust code already swapped operands in the replay,
                 # so we need to apply the operation with rhs op lhs to get the correct result.
-                # For RPOW: rhs ** lhs (Rust already swapped, so we use __pow__ directly)
+                # For RPOW: rhs ** lhs (Rust already swapped, so we use ** directly)
                 # For RDIV: rhs / lhs (construct division directly: 2 / a)
                 # For RSUB: rhs - lhs (construct subtraction directly: 2 - a)
                 if inst.op == OpCode.RPOW:

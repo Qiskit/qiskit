@@ -621,6 +621,7 @@ class TestParameterExpression(QiskitTestCase):
 
         # Test RPOW works with a numeric base
         self.assertEqual((2**a).sympify(), 2 ** sympy.Symbol("a"))
+        self.assertEqual((3.5**a).sympify(), 3.5 ** sympy.Symbol("a"))
         self.assertEqual((2 ** (a + 1)).sympify(), 2 ** (sympy.Symbol("a") + 1))
 
         # Test RPOW: a ** (b - 2) should convert to a ** (b - 2)
