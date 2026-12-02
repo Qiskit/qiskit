@@ -21,8 +21,9 @@ order::
 ``g`` is one of nine gates: "apply ``q`` to wire ``b`` where ``p`` on wire ``a`` is -1", for
 ``p`` and ``q`` in X, Y, Z (CZ is ``Z, Z``; CX is ``Z, X``).  Pushing ``g`` through the gap is
 done one wire at a time: ``p`` is conjugated by each gap block on wire ``a`` and must come out
-as an operator on wire ``a`` alone, within ``_COMMUTE_ATOL``; likewise ``q`` on wire ``b``.
-This tolerance applies to each push, so numerical errors can accumulate along a gap.
+as an operator on wire ``a`` alone.  The phase-sensitive infidelity estimate ``_infidelity``
+compares "``p``, then the block" with "the block, then what came out", with a threshold of
+``_INFIDELITY_TOL`` per push.  Likewise ``q`` on wire ``b``.  Errors can accumulate along a gap.
 ``g'`` is the same construction from the two operators that come out, which need not be Paulis.
 
 A block is a run of ``DAGCircuit.collect_2q_runs`` whose gates supply matrices and are standard
@@ -34,9 +35,9 @@ computes it on a copy of the circuit where the copy's blocks can be matched to t
 on circuits with millions of gates, holding every node as a Python object costs gigabytes.
 
 A block costs the CX count of its ``TwoQubitBasisDecomposer`` synthesis.  A pair is rewritten
-when the cheapest of its candidates costs less than the pair does now, and the syntheses of all
-four matrices reproduce them within ``_SYNTHESIS_ATOL``: a count alone can be too low, because
-synthesis rounds a matrix to a nearby cheaper one.  A candidate is synthesized only if
+when its cheapest candidate lowers that cost, all four matrices are unitary, and their
+syntheses reproduce them within the same phase-sensitive threshold.  Synthesis can
+round a matrix to a cheaper one and underestimate its cost.  A candidate is synthesized only if
 ``_bound``, a lower bound on its cost that is several times as fast as a synthesis, leaves it
 room to cost less.  Sweeps over the pairs repeat until none improves; each rewrite lowers the
 total CX count, so they end.  A sweep tries only the pairs that a rewrite may have affected.
@@ -62,22 +63,19 @@ from qiskit.circuit.library import UnitaryGate
 from qiskit.converters import circuit_to_dag
 from qiskit.dagcircuit import DAGCircuit, DAGOpNode
 from qiskit.exceptions import QiskitError
+from qiskit.quantum_info.operators.predicates import ATOL_DEFAULT
 from qiskit.synthesis.two_qubit.two_qubit_decompose import two_qubit_cnot_decompose
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.coupling import CouplingMap
 from qiskit.transpiler.passes import Optimize1qGatesDecomposition
 from qiskit.transpiler.target import Target
 
-# How far an operator pushed through a gap block may be from an operator on its own wire,
-# entry by entry.  It allows accumulated round-off above machine precision in matrix products.
-_COMMUTE_ATOL = 1e-12
-# How closely a synthesis must reproduce the matrix it was priced for, entry by entry and
-# including the global phase.  Exact two-qubit synthesis has entry errors near 1e-15.
-_SYNTHESIS_ATOL = 1e-10
+# The largest ``_infidelity`` treated as round-off: the infidelity floor of
+# RemoveIdentityEquivalent, ConsolidateBlocks and the commutation checker.
+_INFIDELITY_TOL = 1e-12
 # How far a matrix's local invariants may be from those of a cheaper class of gates while
-# ``_bound`` still allows that class.  A synthesis within ``_SYNTHESIS_ATOL`` moves them far
-# less than this, so the bound never exceeds the count of a synthesis that passes that check.
-_INVARIANT_ATOL = 1e-6
+# ``_bound`` still allows that class.  Leave room for syntheses within ``_INFIDELITY_TOL``.
+_INVARIANT_ATOL = 1e-5
 # The longest gap searched, in blocks per wire; it bounds the work on all-to-all inputs.
 _MAX_GAP = 400
 # Blocks per call when the Paulis are pushed through every block at once; this bounds the
@@ -102,6 +100,17 @@ def _on(op, slot):
     return out
 
 
+def _infidelity(first, second):
+    """Phase-sensitive estimate of average gate infidelity for pairs of 4x4 matrices.
+
+    One fifth of the squared Frobenius distance agrees to leading order with the average gate
+    infidelity of nearby, phase-aligned unitaries. Unlike that infidelity, it counts a global
+    phase difference, and it is zero only for equal matrices even when the inputs are slightly
+    nonunitary. Stacks of matrices give an array."""
+    size = np.abs(first - second)
+    return 0.2 * (size * size).sum(axis=(-2, -1))
+
+
 def _helper(low, high):
     """The helper gate: apply ``high`` to the higher wire where ``low`` on the lower wire is -1.
 
@@ -123,11 +132,9 @@ def _push(ops, matrix, slot):
     # Tracing out the other qubit leaves the part of an image that acts on this qubit alone.
     split = images.reshape(*images.shape[:-2], 2, 2, 2, 2)
     outs = np.trace(split, axis1=slot - 4, axis2=slot - 2) / 2
-    local = _on(outs, slot)
-    # Matrix products and accepted UnitaryGates may be only approximately unitary. Also check
-    # that moving an operator to the other side of this matrix preserves their product.
-    error = np.maximum(np.abs(images - local), np.abs(applied - local @ matrix))
-    return error.max(axis=(-2, -1)) <= _COMMUTE_ATOL, outs
+    # Check the products in circuit order. A near-unitary block can give a local image under
+    # conjugation even when moving the operator across it changes their product.
+    return _infidelity(applied, _on(outs, slot) @ matrix) <= _INFIDELITY_TOL, outs
 
 
 def _product(nodes, slot_of):
@@ -165,7 +172,7 @@ def _product(nodes, slot_of):
 
 def _bound(matrix) -> int:
     """A lower bound on the CX count of a synthesis that reproduces ``matrix`` within
-    ``_SYNTHESIS_ATOL``, from the local invariants ``G1`` and ``G2`` of the matrix.
+    ``_INFIDELITY_TOL``, from the local invariants ``G1`` and ``G2`` of the matrix.
 
     Fewer than three CX gates need ``G1`` real and nonnegative; one CX gate has
     ``(G1, G2) = (0, 1)`` and none has ``(1, 3)``."""
@@ -286,7 +293,7 @@ class _ResynthesizeBlockPairs(TransformationPass):
                 continue
             if (total := self._cost(pair[0]) + self._cost(pair[1])) < cost:
                 best, cost = pair, total
-        # Act only on costs whose syntheses reproduce their matrices.
+        # Act only on unitary matrices whose syntheses reproduce them.
         if best is None or not all(map(self._verified, (block.matrix, partner.matrix, *best))):
             return False
         block.matrix, partner.matrix = best
@@ -329,7 +336,8 @@ class _ResynthesizeBlockPairs(TransformationPass):
         return self._synthesized(matrix)[0]
 
     def _verified(self, matrix) -> bool:
-        """Whether the synthesis counted by :meth:`_cost` reproduces ``matrix``."""
+        """Whether the synthesis counted by :meth:`_cost` reproduces ``matrix``, and ``matrix`` is
+        unitary within the absolute tolerance of ``UnitaryGate``."""
         synthesis = self._synthesized(matrix)[1]
         if synthesis is None:
             return False
@@ -338,7 +346,18 @@ class _ResynthesizeBlockPairs(TransformationPass):
         if built is None:
             return False
         built = np.exp(1j * synthesis.global_phase) * built
-        return bool(np.abs(built - matrix).max() <= _SYNTHESIS_ATOL)
+        error = _infidelity(built, matrix)
+        if error > _INFIDELITY_TOL:
+            return False
+        # A near-unitary gap or endpoint can yield a replacement close to its synthesis but too
+        # far from unitary.  The synthesis is unitary, so a matrix at a Frobenius distance ``d``
+        # from it has ``|M†M - I| <= 2 d + d**2``, and ``error`` is ``d**2 / 5``: nearly every
+        # matrix is close enough to skip the check.  The Frobenius norm bounds the entry errors
+        # of both M†M and MM†, so the matrix and its inverse meet UnitaryGate's tolerance.
+        if error <= 0.04 * ATOL_DEFAULT**2:
+            return True
+        defect = matrix.conj().T.dot(matrix) - _I4
+        return bool(np.vdot(defect, defect).real <= ATOL_DEFAULT**2)
 
 
 def _collect(dag: DAGCircuit) -> tuple[list[_Block], list[list[_Block | None]], list[DAGOpNode]]:

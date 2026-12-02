@@ -206,12 +206,29 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
                 self.assertIs(block.matrix, first)
         self.assertIn(rejected, [call.args[0].tobytes() for call in mock.call_args_list])
 
+    @data((1e-6, True), (2e-6, False))
+    @unpack
+    def test_synthesis_phase_boundary(self, phase, verified):
+        # The phase-sensitive error of exp(i * phase) I against I is about 0.8 * phase**2.
+        synthesis = circuit_to_dag(QuantumCircuit(2, global_phase=phase))
+        with patch.object(bp, "_DECOMPOSER", return_value=synthesis):
+            self.assertEqual(self.pass_._verified(np.eye(4)), verified)
+
+    @data((2.4e-9, True), (2.6e-9, False))
+    @unpack
+    def test_synthesis_unitary_boundary(self, excess, verified):
+        # (1 + excess) I is about 4 * excess from unitary; UnitaryGate allows 1e-8.
+        synthesis = circuit_to_dag(QuantumCircuit(2))
+        with patch.object(bp, "_DECOMPOSER", return_value=synthesis):
+            self.assertEqual(self.pass_._verified((1 + excess) * np.eye(4)), verified)
+
     @data(
         (0, 0, 0, 0),
         (np.pi / 4, 0, 0, 1),
         (0.3, 0.2, 0, 2),
         (np.pi / 4, np.pi / 4, 0, 2),
         (0.3, 0.2, 1e-9, 2),
+        (np.pi / 8, np.pi / 8, 1.1e-6, 2),  # within 1e-12 of the two-CX case at c = 0
         (0.3, 0.2, 0.1, 3),
         (np.pi / 4, 0.2, 0.1, 3),
         (np.pi / 4, np.pi / 4, np.pi / 4, 3),
@@ -234,7 +251,7 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         self.assertEqual(decompose.call_count, 2)  # the pair's own blocks alone
 
     @data(
-        *(("weak", (0, 0, angle)) for angle in (0.2, 1e-3, 1e-5, 1e-7)),
+        *(("weak", (0, 0, angle)) for angle in (0.2, 1e-3, 1e-5, 5e-6)),
         ("local", (0, 0, 0)),
         ("noncontrolled", (0.4, 0.5, 0.6)),
     )
@@ -248,10 +265,11 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             kept, outs = bp._push(ops, matrix, slot)
             self.assertEqual(kept.tolist(), [kind == "local"] * 3 + [kind != "noncontrolled"])
             for op, out in zip(ops[kept], outs[kept]):
+                # These operators cross exactly, so what comes out is their conjugate to round-off.
                 residual = matrix @ bp._on(op, slot) @ matrix.conj().T - bp._on(out, slot)
-                self.assertLessEqual(np.abs(residual).max(), bp._COMMUTE_ATOL)
+                self.assertLessEqual(np.abs(residual).max(), 1e-12)
             if kind == "weak":
-                np.testing.assert_allclose(outs[3], axis, rtol=0, atol=bp._COMMUTE_ATOL)
+                np.testing.assert_allclose(outs[3], axis, rtol=0, atol=1e-12)
             # One call for several blocks gives each block's own result.
             table = bp._push(ops, np.array([bp._SWAP, matrix])[:, None], slot)
             self.assertEqual(table[0].tolist(), [[False] * 4, kept.tolist()])
@@ -400,8 +418,9 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             self.assertEqual(out, qc)
 
     def test_near_identity_run(self):
-        # The RXX gate has an infidelity of 5e-14, but it spreads Z beyond _COMMUTE_ATOL.
-        witness = (("cz", (0, 1)), ("rxx", (0, 2), -5e-7), ("cz", (0, 1)))
+        # The RXX gate has an infidelity of 8e-13, which RemoveIdentityEquivalent would accept,
+        # but it moves Z by an infidelity of 3.2e-12, beyond _INFIDELITY_TOL.
+        witness = (("cz", (0, 1)), ("rxx", (0, 2), -2e-6), ("cz", (0, 1)))
         qc = build(witness, 3)
         self.assertEqual(self.pass_(qc), qc)
         qc = build((*witness, ("swap", (3, 4)), ("cx", (3, 5)), ("cx", (3, 4))), 6)
@@ -437,13 +456,32 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
         qc = build((endpoints, (gap, (0, 2)), endpoints), 3)
         self.assertEqual(self.pass_(qc), qc)
 
+    def test_near_unitary_gap_preserves_inverse(self):
+        # A scaled identity commutes with the helper but scales the projected Pauli.
+        # With the final H, the replacement can pass UnitaryGate validation and fail inversion.
+        gap = UnitaryGate((1 + 1e-7) * np.eye(4))
+        endpoint = ("cz", (0, 1))
+        qc = build((endpoint, (gap, (0, 2)), endpoint, ("h", (1,))), 3)
+        self.assertEqual(Operator(self.pass_(qc).inverse()), Operator(qc.inverse()))
+
+    def test_near_unitary_endpoint_keeps_valid_gates(self):
+        # Combining H with an accepted diagonal scaling can give nonorthogonal columns.
+        scale = 1 + 1e-7
+        diagonal = UnitaryGate(np.diag([scale, 1 / scale]))
+        qc = build((H0, (diagonal, (0,)), C01, C02, C01), 3)
+        for instruction in self.pass_(qc).get_instructions("unitary"):
+            self.assertTrue(Operator(instruction.operation).is_unitary())
+
     @data(
-        (None, True), (2e-15, True), (0.5 * bp._COMMUTE_ATOL, True), (3 * bp._COMMUTE_ATOL, False)
+        (None, True),
+        (2e-15, True),
+        (np.sqrt(bp._INFIDELITY_TOL), True),
+        (2 * np.sqrt(bp._INFIDELITY_TOL), False),
     )
     @unpack
     def test_near_identity_run_boundary(self, angle, rewritten):
-        # The run CX; CX is the identity, and RXX(angle) spreads Z by sin(angle): a gap block
-        # near the identity is judged by _COMMUTE_ATOL like any other.
+        # The run CX; CX is the identity, and RXX(angle) moves Z by an infidelity of
+        # 0.8 angle**2: a gap block near the identity is judged by _INFIDELITY_TOL like any other.
         gap = (C02, C02) if angle is None else (("rxx", (0, 2), angle),)
         qc = build((("cz", (0, 1)), *gap, ("cz", (0, 1))), 3)
         out = self.pass_(qc)
@@ -451,7 +489,9 @@ class TestResynthesizeBlockPairs(QiskitTestCase):
             self.assertEqual(out, qc)
             return
         self.assertLess(cx_count(out), cx_count(qc))
-        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=1e-9)
+        # Moving the CZ gates across RXX(angle) changes entries by up to the angle.
+        tolerance = 1e-9 + (angle or 0)
+        np.testing.assert_allclose(Operator(out).data, Operator(qc).data, rtol=0, atol=tolerance)
 
     def test_idle(self):
         dag = circuit_to_dag(GAPS["incompatible"].copy())
