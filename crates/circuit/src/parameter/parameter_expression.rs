@@ -10,8 +10,8 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use hashbrown::hash_map::Entry;
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
+use indexmap::map::Entry;
 use num_complex::Complex64;
 use std::sync::Arc;
 
@@ -51,7 +51,7 @@ use crate::parameter::symbol_expr::SymbolVector;
 use crate::parameter::symbol_expr::{self, SymbolExpr};
 #[cfg(feature = "py")]
 use crate::parameter::symbol_parser::parse_expression;
-use qiskit_util::IndexSet;
+use qiskit_util::{IndexMap, IndexSet};
 
 #[cfg(feature = "py")]
 use super::symbol_expr::SYMEXPR_EPSILON;
@@ -111,8 +111,9 @@ pub struct ParameterExpression {
     // The symbolic expression.
     expr: SymbolExpr,
     // A map keeping track of all symbols, with their name. This map *must* have
-    // exactly one entry per symbol used in the expression (no more, no less).
-    name_map: HashMap<String, Symbol>,
+    // exactly one entry per symbol used in the expression (no more, no less).  We track a
+    // deterministic order because it's used for iteration occasionally.
+    name_map: IndexMap<String, Symbol>,
 }
 
 impl Hash for ParameterExpression {
@@ -135,7 +136,7 @@ impl Default for ParameterExpression {
     fn default() -> Self {
         Self {
             expr: SymbolExpr::Value(Value::Int(0)),
-            name_map: HashMap::new(), // no parameters, hence empty name map
+            name_map: Default::default(),
         }
     }
 }
@@ -259,7 +260,7 @@ impl ParameterExpression {
     ///
     /// Caution: The caller **guarantees** that ``name_map`` is consistent with ``expr``.
     /// If uncertain, call [Self::from_symbol_expr], which automatically builds the correct name map.
-    pub fn new(expr: SymbolExpr, name_map: HashMap<String, Symbol>) -> Self {
+    pub fn new(expr: SymbolExpr, name_map: IndexMap<String, Symbol>) -> Self {
         Self { expr, name_map }
     }
 
@@ -267,13 +268,15 @@ impl ParameterExpression {
     pub fn from_symbol(symbol: Symbol) -> Self {
         Self {
             expr: SymbolExpr::Symbol(Arc::new(symbol.clone())),
-            name_map: [(symbol.repr(false), symbol)].into(),
+            name_map: [(symbol.repr(false), symbol)].into_iter().collect(),
         }
     }
 
     pub fn from_arc_symbol(symbol: Arc<Symbol>) -> Self {
         Self {
-            name_map: [(symbol.repr(false), Symbol::clone(&*symbol))].into(),
+            name_map: [(symbol.repr(false), Symbol::clone(&*symbol))]
+                .into_iter()
+                .collect(),
             expr: SymbolExpr::Symbol(symbol),
         }
     }
@@ -599,12 +602,12 @@ impl ParameterExpression {
     /// * `Err(ParameterError)` - An error if the substitution failed.
     pub fn subs(
         &self,
-        map: &HashMap<Symbol, Self>,
+        map: &IndexMap<Symbol, Self>,
         allow_unknown_parameters: bool,
     ) -> Result<Self, ParameterError> {
         // Build the outgoing name map. In the process we check for any duplicates.
-        let mut name_map: HashMap<String, Symbol> = HashMap::new();
-        let mut symbol_map: HashMap<Symbol, SymbolExpr> = HashMap::new();
+        let mut name_map: IndexMap<String, Symbol> = Default::default();
+        let mut symbol_map: IndexMap<Symbol, SymbolExpr> = Default::default();
 
         // If we don't allow for unknown parameters, check if there are any.
         if !allow_unknown_parameters {
@@ -623,28 +626,23 @@ impl ParameterExpression {
             if let Some(replacement) = map.get(symbol) {
                 // If yes, update the name_map. This also checks for duplicates.
                 for (replacement_name, replacement_symbol) in replacement.name_map.iter() {
-                    if let Some(duplicate) = name_map.get(replacement_name) {
-                        // If a symbol with the same name already exists, check whether it is
-                        // the same symbol (fine) or a different symbol with the same name (conflict)!
-                        if duplicate != replacement_symbol {
-                            return Err(ParameterError::NameConflict);
-                        }
-                    } else {
-                        // SAFETY: We know the key does not exist yet.
-                        unsafe {
-                            name_map.insert_unique_unchecked(
-                                replacement_name.clone(),
-                                replacement_symbol.clone(),
-                            )
-                        };
+                    if name_map
+                        .get(replacement_name)
+                        .is_some_and(|duplicate| duplicate != replacement_symbol)
+                    {
+                        // If a symbol with the same name already exists, check whether it is the
+                        // same symbol (fine) or a different symbol with the same name (conflict)!
+                        return Err(ParameterError::NameConflict);
                     }
+                    name_map.insert(replacement_name.clone(), replacement_symbol.clone());
                 }
 
                 // If we got until here, there were no duplicates, so we are safe to
                 // add this symbol to the internal replacement map.
                 symbol_map.insert(symbol.clone(), replacement.expr.clone());
             } else {
-                // no replacement for this symbol, carry on
+                // no replacement for this symbol, but it can still have conflicts with already
+                // added symbols.
                 match name_map.entry(name.clone()) {
                     Entry::Occupied(duplicate) => {
                         if duplicate.get() != symbol {
@@ -681,7 +679,7 @@ impl ParameterExpression {
     /// * `Err(ParameterError)` - An error if binding failed.
     pub fn bind(
         &self,
-        map: &HashMap<&Symbol, Value>,
+        map: &IndexMap<&Symbol, Value>,
         allow_unknown_parameters: bool,
     ) -> Result<Self, ParameterError> {
         // The set of symbols we will bind. Used twice, hence pre-computed here.
@@ -730,7 +728,7 @@ impl ParameterExpression {
         }?;
 
         // update the name map by removing the bound parameters
-        let bound_name_map: HashMap<String, Symbol> = self
+        let bound_name_map: IndexMap<String, Symbol> = self
             .name_map
             .iter()
             .filter(|(_, symbol)| !bind_symbols.contains(symbol))
@@ -753,7 +751,7 @@ impl ParameterExpression {
     ///
     /// * `Ok(HashMap<String, Symbol>)` - The merged name map.
     /// * `Err(ParameterError)` - An error if there was a name conflict.
-    fn merged_name_map(&self, other: &Self) -> Result<HashMap<String, Symbol>, ParameterError> {
+    fn merged_name_map(&self, other: &Self) -> Result<IndexMap<String, Symbol>, ParameterError> {
         let mut merged = self.name_map.clone();
         for (name, param) in other.name_map.iter() {
             match merged.get(name) {
@@ -763,8 +761,7 @@ impl ParameterExpression {
                     }
                 }
                 None => {
-                    // SAFETY: We ensured the key is unique
-                    let _ = unsafe { merged.insert_unique_unchecked(name.clone(), param.clone()) };
+                    merged.insert(name.clone(), param.clone());
                 }
             }
         }
@@ -776,7 +773,7 @@ impl From<Value> for ParameterExpression {
     fn from(value: Value) -> Self {
         Self {
             expr: SymbolExpr::Value(value),
-            name_map: HashMap::new(),
+            name_map: Default::default(),
         }
     }
 }
@@ -840,7 +837,7 @@ impl PyParameterExpression {
         if let Ok(i) = ob.cast::<PyInt>() {
             Ok(ParameterExpression::new(
                 SymbolExpr::Value(Value::from(i.extract::<i64>()?)),
-                HashMap::new(),
+                Default::default(),
             )
             .into())
         } else if let Ok(r) = ob.cast::<PyFloat>() {
@@ -848,13 +845,13 @@ impl PyParameterExpression {
             if r.is_infinite() || r.is_nan() {
                 return Err(ParameterError::InvalidValue.into());
             }
-            Ok(ParameterExpression::new(SymbolExpr::Value(Value::from(r)), HashMap::new()).into())
+            Ok(ParameterExpression::from(Value::from(r)).into())
         } else if let Ok(c) = ob.cast::<PyComplex>() {
             let c: Complex64 = c.extract()?;
             if c.is_infinite() || c.is_nan() {
                 return Err(ParameterError::InvalidValue.into());
             }
-            Ok(ParameterExpression::new(SymbolExpr::Value(Value::from(c)), HashMap::new()).into())
+            Ok(ParameterExpression::from(Value::from(c)).into())
         } else if let Ok(parameter) = ob.cast::<PyParameter>() {
             Ok(ParameterExpression::from_symbol(Symbol::clone(&parameter.borrow().0)).into())
         } else {
@@ -892,8 +889,8 @@ impl PyParameterExpression {
     /// parameters, or by loading via QPY.
     #[new]
     #[pyo3(signature = (name_map, expr))]
-    pub fn py_new(name_map: HashMap<String, PyParameter>, expr: String) -> PyResult<Self> {
-        let symbol_map: HashMap<String, Symbol> = name_map
+    pub fn py_new(name_map: IndexMap<String, PyParameter>, expr: String) -> PyResult<Self> {
+        let symbol_map: IndexMap<String, Symbol> = name_map
             .iter()
             .map(|(string, param)| (string.clone(), Symbol::clone(&param.0)))
             .collect();
@@ -1123,7 +1120,7 @@ impl PyParameterExpression {
     #[pyo3(signature = (parameter_map, allow_unknown_parameters=false))]
     pub fn py_subs(
         &self,
-        parameter_map: HashMap<PyParameter, Self>,
+        parameter_map: IndexMap<PyParameter, Self>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Self> {
         // reduce the map to a HashMap<Symbol, ParameterExpression>
@@ -1162,7 +1159,7 @@ impl PyParameterExpression {
     #[pyo3(signature = (parameter_values, allow_unknown_parameters=false))]
     pub fn py_bind(
         &self,
-        parameter_values: HashMap<PyParameter, Bound<PyAny>>,
+        parameter_values: IndexMap<PyParameter, Bound<PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Self> {
         // reduce the map to a HashMap<Symbol, Value>
@@ -1202,7 +1199,8 @@ impl PyParameterExpression {
     #[pyo3(name = "bind_all")]
     #[pyo3(signature = (values, *))]
     pub fn py_bind_all(&self, values: Bound<PyAny>) -> PyResult<Value> {
-        let mut partial_map = HashMap::with_capacity(self.inner.name_map.len());
+        let mut partial_map =
+            IndexMap::with_capacity_and_hasher(self.inner.name_map.len(), Default::default());
         for symbol in self.inner.name_map.values() {
             let py_parameter = symbol.clone().into_pyobject(values.py())?;
             partial_map.insert(symbol, values.get_item(py_parameter)?.extract()?);
@@ -1657,7 +1655,7 @@ impl PyParameter {
     pub fn py_subs<'py>(
         &self,
         py: Python<'py>,
-        parameter_map: HashMap<PyParameter, Bound<'py, PyAny>>,
+        parameter_map: IndexMap<PyParameter, Bound<'py, PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         // We implement this method on this class, and do not defer to the parent, such
@@ -1691,7 +1689,7 @@ impl PyParameter {
     pub fn py_bind<'py>(
         &self,
         py: Python<'py>,
-        parameter_values: HashMap<PyParameter, Bound<'py, PyAny>>,
+        parameter_values: IndexMap<PyParameter, Bound<'py, PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         // Returns PyAny to cover Parameter and ParameterExpression(value).
@@ -2254,10 +2252,10 @@ impl OPReplay {
 ///     - sub_expr: The sub expression, on whose symbols we restrict the name map.
 fn filter_name_map(
     sub_expr: &SymbolExpr,
-    name_map: &HashMap<String, Symbol>,
+    name_map: &IndexMap<String, Symbol>,
 ) -> ParameterExpression {
     let sub_symbols: HashSet<&Symbol> = sub_expr.iter_symbols().collect();
-    let restricted_name_map: HashMap<String, Symbol> = name_map
+    let restricted_name_map = name_map
         .iter()
         .filter(|(_, symbol)| sub_symbols.contains(*symbol))
         .map(|(name, symbol)| (name.clone(), symbol.clone()))
@@ -2271,7 +2269,7 @@ fn filter_name_map(
 
 fn qpy_replay_inner(
     expr: &ParameterExpression,
-    name_map: &HashMap<String, Symbol>,
+    name_map: &IndexMap<String, Symbol>,
     replay: &mut Vec<OPReplay>,
     unused: &mut IndexSet<Symbol>,
 ) {
