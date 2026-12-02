@@ -313,13 +313,21 @@ impl Target {
             description,
             num_qubits,
             dt,
-            granularity,
-            min_length,
-            pulse_alignment,
-            acquire_alignment,
             qubit_properties,
             ..Default::default()
         };
+        if let Some(granularity) = granularity {
+            builder = builder.granularity(granularity);
+        }
+        if let Some(min_length) = min_length {
+            builder = builder.min_length(min_length);
+        }
+        if let Some(pulse_alignment) = pulse_alignment {
+            builder = builder.pulse_alignment(pulse_alignment);
+        }
+        if let Some(acquire_alignment) = acquire_alignment {
+            builder = builder.acquire_alignment(acquire_alignment);
+        }
         if let Some(concurrent_measurements) = concurrent_measurements {
             for measurements in concurrent_measurements {
                 builder = builder.concurrent_measurements(measurements);

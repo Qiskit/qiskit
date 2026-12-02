@@ -39,17 +39,33 @@ use super::{QubitProperties, Target, TargetError};
 /// assert_eq!(target.num_qubits, Some(3));
 /// assert_eq!(target.granularity, 2);
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct TargetBuilder {
     pub(super) description: Option<String>,
     pub(super) num_qubits: Option<u32>,
     pub(super) dt: Option<f64>,
-    pub(super) granularity: Option<u32>,
-    pub(super) min_length: Option<u32>,
-    pub(super) pulse_alignment: Option<u32>,
-    pub(super) acquire_alignment: Option<u32>,
+    pub(super) granularity: u32,
+    pub(super) min_length: u32,
+    pub(super) pulse_alignment: u32,
+    pub(super) acquire_alignment: u32,
     pub(super) qubit_properties: Option<Vec<QubitProperties>>,
     pub(super) concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
+}
+
+impl Default for TargetBuilder {
+    fn default() -> Self {
+        Self {
+            description: None,
+            num_qubits: None,
+            dt: None,
+            granularity: 1,
+            min_length: 1,
+            pulse_alignment: 1,
+            acquire_alignment: 1,
+            qubit_properties: None,
+            concurrent_measurements: None,
+        }
+    }
 }
 
 impl TargetBuilder {
@@ -91,28 +107,28 @@ impl TargetBuilder {
     /// Sets the minimum pulse gate resolution in units of `dt`. A user-defined pulse gate
     /// should have a duration that is a multiple of this value. Defaults to `1`.
     pub fn granularity(mut self, granularity: u32) -> Self {
-        self.granularity = Some(granularity);
+        self.granularity = granularity;
         self
     }
 
     /// Sets the minimum pulse gate length in units of `dt`. A user-defined pulse gate should
     /// be longer than this length. Defaults to `1`.
     pub fn min_length(mut self, min_length: u32) -> Self {
-        self.min_length = Some(min_length);
+        self.min_length = min_length;
         self
     }
 
     /// Sets the time resolution of gate instruction starting times. Gate instructions should
     /// start at a time which is a multiple of this value. Defaults to `1`.
     pub fn pulse_alignment(mut self, pulse_alignment: u32) -> Self {
-        self.pulse_alignment = Some(pulse_alignment);
+        self.pulse_alignment = pulse_alignment;
         self
     }
 
     /// Sets the time resolution of measure instruction starting times. Measure instructions
     /// should start at a time which is a multiple of this value. Defaults to `1`.
     pub fn acquire_alignment(mut self, acquire_alignment: u32) -> Self {
-        self.acquire_alignment = Some(acquire_alignment);
+        self.acquire_alignment = acquire_alignment;
         self
     }
 
@@ -170,10 +186,10 @@ impl TargetBuilder {
             description: self.description,
             num_qubits,
             dt: self.dt,
-            granularity: self.granularity.unwrap_or(1),
-            min_length: self.min_length.unwrap_or(1),
-            pulse_alignment: self.pulse_alignment.unwrap_or(1),
-            acquire_alignment: self.acquire_alignment.unwrap_or(1),
+            granularity: self.granularity,
+            min_length: self.min_length,
+            pulse_alignment: self.pulse_alignment,
+            acquire_alignment: self.acquire_alignment,
             qubit_properties: self.qubit_properties,
             concurrent_measurements: self.concurrent_measurements,
             ..Default::default()
