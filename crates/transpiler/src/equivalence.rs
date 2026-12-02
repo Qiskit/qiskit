@@ -28,6 +28,7 @@ use std::{error::Error, fmt::Display};
 use exceptions::CircuitError;
 
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyList, PyString};
 use qiskit_util::{IndexMap, IndexSet};
 
@@ -373,22 +374,58 @@ type GraphType = StableDiGraph<NodeData, Option<EdgeData>>;
 type KTIType = IndexMap<Key, NodeIndex>;
 
 /// A library providing a one-way mapping of gates to their equivalent
+/// implementations as [CircuitData] instances.
+///
+/// This is the Rust-native representation and holds no Python state. Python
+/// access goes through the [PyEquivalenceLibrary] wrapper.
+#[derive(Debug, Clone, Default)]
+pub struct EquivalenceLibrary {
+    graph: GraphType,
+    key_to_node_index: KTIType,
+    rule_id: usize,
+}
+
+/// A library providing a one-way mapping of gates to their equivalent
 /// implementations as :class:`.QuantumCircuit` instances.
 #[pyclass(
     subclass,
     name = "BaseEquivalenceLibrary",
     module = "qiskit._accelerate.equivalence"
 )]
-#[derive(Debug, Clone)]
-pub struct EquivalenceLibrary {
-    graph: GraphType,
-    key_to_node_index: KTIType,
-    rule_id: usize,
-    _graph: Option<Py<PyAny>>,
+pub struct PyEquivalenceLibrary {
+    inner: EquivalenceLibrary,
+    /// Lazily-built ``rustworkx.PyDiGraph`` view of `inner`'s graph.
+    /// All mutation of `inner` must go through [Self::inner_mut], which clears it.
+    graph_cache: PyOnceLock<Py<PyAny>>,
+}
+
+impl PyEquivalenceLibrary {
+    /// Immutable access to the native library.
+    pub fn inner(&self) -> &EquivalenceLibrary {
+        &self.inner
+    }
+
+    /// Mutable access to the native library.
+    ///
+    /// Any mutable borrow may change the graph, so this always invalidates the
+    /// cached Python graph; it is rebuilt lazily on the next ``graph`` access.
+    pub fn inner_mut(&mut self) -> &mut EquivalenceLibrary {
+        self.graph_cache.take();
+        &mut self.inner
+    }
+}
+
+impl From<EquivalenceLibrary> for PyEquivalenceLibrary {
+    fn from(inner: EquivalenceLibrary) -> Self {
+        Self {
+            inner,
+            graph_cache: PyOnceLock::new(),
+        }
+    }
 }
 
 #[pymethods]
-impl EquivalenceLibrary {
+impl PyEquivalenceLibrary {
     /// Create a new equivalence library.
     ///
     /// Args:
@@ -396,22 +433,13 @@ impl EquivalenceLibrary {
     ///         be referenced if an entry is not found in this library.
     #[new]
     #[pyo3(signature= (base=None))]
-    pub fn new(base: Option<&EquivalenceLibrary>) -> Self {
+    fn py_new(base: Option<PyRef<PyEquivalenceLibrary>>) -> Self {
+        let mut inner = EquivalenceLibrary::new();
         if let Some(base) = base {
-            Self {
-                graph: base.graph.clone(),
-                key_to_node_index: base.key_to_node_index.clone(),
-                rule_id: base.rule_id,
-                _graph: None,
-            }
-        } else {
-            Self {
-                graph: GraphType::new(),
-                key_to_node_index: KTIType::default(),
-                rule_id: 0_usize,
-                _graph: None,
-            }
+            inner.clone_from(&base.inner);
         }
+        // The cached graph is never shared with `base`: it starts out empty.
+        inner.into()
     }
 
     /// Add a new equivalence to the library. Future queries for the Gate
@@ -432,7 +460,8 @@ impl EquivalenceLibrary {
         gate: GateOper,
         equivalent_circuit: CircuitFromPython,
     ) -> PyResult<()> {
-        self.add_equivalence(&gate.operation, &gate.params, equivalent_circuit.0)
+        self.inner_mut()
+            .add_equivalence(&gate.operation, &gate.params, equivalent_circuit.0)
             .map_err(|e| CircuitError::new_err(e.message))
     }
 
@@ -446,7 +475,7 @@ impl EquivalenceLibrary {
     ///         False otherwise.
     #[pyo3(name = "has_entry")]
     fn py_has_entry(&self, gate: GateOper) -> bool {
-        self.has_entry(&gate.operation)
+        self.inner.has_entry(&gate.operation)
     }
 
     /// Set the equivalence record for a Gate. Future queries for the Gate
@@ -462,12 +491,13 @@ impl EquivalenceLibrary {
     ///         equivalently implementing the given Gate.
     #[pyo3(name = "set_entry")]
     fn py_set_entry(&mut self, gate: GateOper, entry: Vec<CircuitFromPython>) -> PyResult<()> {
-        self.set_entry(
-            &gate.operation,
-            &gate.params,
-            entry.into_iter().map(|circ| circ.0).collect(),
-        )
-        .map_err(|err| CircuitError::new_err(err.message))
+        self.inner_mut()
+            .set_entry(
+                &gate.operation,
+                &gate.params,
+                entry.into_iter().map(|circ| circ.0).collect(),
+            )
+            .map_err(|err| CircuitError::new_err(err.message))
     }
 
     /// Gets the set of :class:`.QuantumCircuit` instances circuits from the
@@ -492,9 +522,10 @@ impl EquivalenceLibrary {
         let query_params = gate.params;
 
         let bound_equivalencies = self
-            ._get_equivalences(&key)
-            .into_iter()
-            .filter_map(|equivalence| rebind_equiv(equivalence, &query_params).ok());
+            .inner
+            .get_equivalences(&key)
+            .iter()
+            .filter_map(|equivalence| rebind_equiv(equivalence.clone(), &query_params).ok());
         let return_list = PyList::empty(py);
         for equiv in bound_equivalencies {
             return_list.append(CircuitFromPython(equiv))?;
@@ -514,26 +545,15 @@ impl EquivalenceLibrary {
     /// Returns:
     ///     PyDiGraph: A graph object with equivalence data in each node.
     #[getter]
-    fn get_graph(&mut self, py: Python) -> PyResult<Py<PyAny>> {
-        if let Some(graph) = &self._graph {
-            Ok(graph.clone_ref(py))
-        } else {
-            self._graph = Some(to_pygraph(py, &self.graph)?);
-            Ok(self
-                ._graph
-                .as_ref()
-                .map(|graph| graph.clone_ref(py))
-                .unwrap())
-        }
+    fn get_graph(&self, py: Python) -> PyResult<Py<PyAny>> {
+        self.graph_cache
+            .get_or_try_init(py, || to_pygraph(py, &self.inner.graph))
+            .map(|graph| graph.clone_ref(py))
     }
 
     /// Get all the equivalences for the given key
-    pub fn _get_equivalences(&self, key: &Key) -> Vec<Equivalence> {
-        if let Some(key_in) = self.key_to_node_index.get(key) {
-            self.graph[*key_in].equivs.clone()
-        } else {
-            vec![]
-        }
+    fn _get_equivalences(&self, key: &Key) -> Vec<Equivalence> {
+        self.inner.get_equivalences(key).to_vec()
     }
 
     /// Return list of keys to key to node index map.
@@ -543,7 +563,7 @@ impl EquivalenceLibrary {
     #[pyo3(name = "keys")]
     fn py_keys(slf: PyRef<Self>) -> PyResult<Py<PyAny>> {
         let py_dict = PyDict::new(slf.py());
-        for key in slf.keys() {
+        for key in slf.inner.keys() {
             py_dict.set_item(key.clone(), slf.py().None())?;
         }
         Ok(py_dict.as_any().call_method0("keys")?.into())
@@ -558,23 +578,24 @@ impl EquivalenceLibrary {
     ///     Int: Index to the node in the graph for the given key.
     #[pyo3(name = "node_index")]
     fn py_node_index(&self, key: &Key) -> usize {
-        self.node_index(key).index()
+        self.inner.node_index(key).index()
     }
 
     fn __getstate__(slf: PyRef<Self>) -> PyResult<Bound<PyDict>> {
+        let inner = &slf.inner;
         let ret = PyDict::new(slf.py());
-        ret.set_item("rule_id", slf.rule_id)?;
+        ret.set_item("rule_id", inner.rule_id)?;
         let key_to_usize_node: Bound<PyDict> = PyDict::new(slf.py());
-        for (key, val) in slf.key_to_node_index.iter() {
+        for (key, val) in inner.key_to_node_index.iter() {
             key_to_usize_node.set_item(key.clone(), val.index())?;
         }
         ret.set_item("key_to_node_index", key_to_usize_node)?;
         let graph_nodes: Bound<PyList> = PyList::empty(slf.py());
-        for weight in slf.graph.node_weights() {
+        for weight in inner.graph.node_weights() {
             graph_nodes.append(weight.clone())?;
         }
         ret.set_item("graph_nodes", graph_nodes.unbind())?;
-        let edges = slf.graph.edge_references().map(|edge| {
+        let edges = inner.graph.edge_references().map(|edge| {
             (
                 edge.source().index(),
                 edge.target().index(),
@@ -590,37 +611,55 @@ impl EquivalenceLibrary {
     }
 
     fn __setstate__(mut slf: PyRefMut<Self>, state: &Bound<PyDict>) -> PyResult<()> {
-        slf.rule_id = state.get_item("rule_id")?.unwrap().extract()?;
+        let rule_id = state.get_item("rule_id")?.unwrap().extract()?;
         let graph_nodes_ref: Bound<PyAny> = state.get_item("graph_nodes")?.unwrap();
         let graph_nodes: &Bound<PyList> = graph_nodes_ref.cast()?;
         let graph_edge_ref: Bound<PyAny> = state.get_item("graph_edges")?.unwrap();
         let graph_edges: &Bound<PyList> = graph_edge_ref.cast()?;
-        slf.graph = GraphType::new();
+        let mut graph = GraphType::new();
         for node_weight in graph_nodes {
-            slf.graph.add_node(node_weight.extract()?);
+            graph.add_node(node_weight.extract()?);
         }
         for edge in graph_edges {
             let (source_node, target_node, edge_weight) = edge.extract()?;
-            slf.graph.add_edge(
+            graph.add_edge(
                 NodeIndex::new(source_node),
                 NodeIndex::new(target_node),
                 edge_weight,
             );
         }
-        slf.key_to_node_index = state
+        let key_to_node_index = state
             .get_item("key_to_node_index")?
             .unwrap()
             .extract::<IndexMap<Key, usize>>()?
             .into_iter()
             .map(|(key, val)| (key, NodeIndex::new(val)))
             .collect();
-        slf._graph = None;
+        slf.inner = EquivalenceLibrary {
+            graph,
+            key_to_node_index,
+            rule_id,
+        };
+        slf.graph_cache.take();
         Ok(())
     }
 }
 
 // Rust native methods
 impl EquivalenceLibrary {
+    /// Create a new, empty equivalence library.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Get all the equivalences for the given key.
+    pub fn get_equivalences(&self, key: &Key) -> &[Equivalence] {
+        self.key_to_node_index
+            .get(key)
+            .map(|index| self.graph[*index].equivs.as_slice())
+            .unwrap_or_default()
+    }
+
     /// Add a new equivalence to the library. Future queries for the Gate
     /// will include the given circuit, in addition to all existing equivalences
     /// (including those from base).
@@ -663,7 +702,6 @@ impl EquivalenceLibrary {
             self.graph.add_edge(edge.0, edge.1, Some(edge.2));
         }
         self.rule_id += 1;
-        self._graph = None;
         Ok(())
     }
 
@@ -697,7 +735,6 @@ impl EquivalenceLibrary {
         for equiv in entry {
             self.add_equivalence(gate, params, equiv)?
         }
-        self._graph = None;
         Ok(())
     }
 
@@ -861,15 +898,15 @@ where
 
 #[pyfunction]
 #[pyo3(name = "get_standard_equivalence_library")]
-fn py_get_standard_equivalence_library() -> EquivalenceLibrary {
-    generate_standard_equivalence_library()
+fn py_get_standard_equivalence_library() -> PyEquivalenceLibrary {
+    generate_standard_equivalence_library().into()
 }
 
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod equivalence {
     #[pymodule_export]
     use super::{
-        EdgeData, Equivalence, EquivalenceLibrary, Key, NodeData,
+        EdgeData, Equivalence, Key, NodeData, PyEquivalenceLibrary,
         py_get_standard_equivalence_library,
     };
 }

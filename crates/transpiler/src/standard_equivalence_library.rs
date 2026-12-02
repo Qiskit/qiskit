@@ -98,7 +98,7 @@ where
 }
 
 pub fn generate_standard_equivalence_library() -> EquivalenceLibrary {
-    let mut equiv = EquivalenceLibrary::new(None);
+    let mut equiv = EquivalenceLibrary::new();
 
     // Import existing gate definitions
     //
