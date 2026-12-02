@@ -68,10 +68,12 @@ fn b(k: usize, s: usize) -> usize {
     k - (a(k, s) * 2_usize.pow(s as u32))
 }
 
+/// Bit `i` of the `n`-bit binary representation of `k`, counting from the most significant bit.
 fn binary_rep_bit(k: usize, n: usize, i: usize) -> u8 {
     ((k >> (n - 1 - i)) & 1) as u8
 }
 
+/// Copies a 2x2 `ndarray` matrix into the fixed-size `nalgebra` matrix the synthesis expects.
 fn array2_to_matrix2(a: &Array2<Complex64>) -> Matrix2<Complex64> {
     Matrix2::new(a[[0, 0]], a[[0, 1]], a[[1, 0]], a[[1, 1]])
 }
@@ -153,7 +155,10 @@ fn append_ucg_up_to_diagonal(
 ) -> Result<Vec<Complex64>, CircuitDataError> {
     let gates: Vec<Matrix2<Complex64>> = single_qubit_gates.iter().map(array2_to_matrix2).collect();
     let num_qubits = control_qubits.len() as u32 + 1;
-    let (sub_circuit, diag) = dec_ucg_inner(gates, num_qubits, true, true)?;
+    // `up_to_diagonal`: return the trailing diagonal, which the caller folds into the isometry.
+    // `mux_simp`: drop the controls that the gates do not depend on.
+    let (up_to_diagonal, mux_simp) = (true, true);
+    let (sub_circuit, diag) = dec_ucg_inner(gates, num_qubits, up_to_diagonal, mux_simp)?;
     append_on_target_and_controls(circuit, sub_circuit, target_qubit, control_qubits)?;
     Ok(diag)
 }
@@ -373,15 +378,16 @@ fn disentangle(
     epsilon: f64,
 ) -> Result<(Array2<Complex64>, Vec<Complex64>), IsometryError> {
     let k_prime = 0;
-    let pow2s = 2_usize.pow(s as u32);
+    let target_label = n - s - 1;
+    let pow2s = 1_usize << s;
     let index1 = 2 * a(k, s + 1) * pow2s + b(k, s + 1);
     let index2 = (2 * a(k, s + 1) + 1) * pow2s + b(k, s + 1);
     let target_qubit = Qubit(s as u32);
 
     if k_s(k, s) == 0 && b(k, s + 1) != 0 && v[[index2, k_prime]].abs() > epsilon {
         let gate = reverse_qubit_state(&[v[[index1, k_prime]], v[[index2, k_prime]]], 0, epsilon);
-        let control_labels: Vec<usize> = (0..n)
-            .filter(|&i| binary_rep_bit(k, n, i) == 1 && i != n - s - 1)
+        let mut control_labels: Vec<usize> = (0..n)
+            .filter(|&i| binary_rep_bit(k, n, i) == 1 && i != target_label)
             .collect();
         // The controls are given by increasing qubit index, while the labels count from the most
         // significant qubit, so the labels are reversed.
@@ -393,29 +399,27 @@ fn disentangle(
 
         let diagonal_mcg =
             append_mcg_up_to_diagonal(circuit, &gate, target_qubit, &control_qubits)?;
-        let control_labels_and_target: Vec<usize> =
-            control_labels.iter().copied().chain([n - s - 1]).collect();
 
-        v = apply_multi_controlled_gate(v, &control_labels, n - s - 1, gate.view());
+        v = apply_multi_controlled_gate(v, &control_labels, target_label, gate.view());
+        // The diagonal acts on the controls and on the target.
+        control_labels.push(target_label);
         let diag_mcg_inverse: Vec<Complex64> = diagonal_mcg.iter().map(|z| z.conj()).collect();
-        v = apply_diagonal_gate(v, &control_labels_and_target, &diag_mcg_inverse);
-        diag = apply_diagonal_gate_to_diag(diag, &control_labels_and_target, &diag_mcg_inverse, n);
+        v = apply_diagonal_gate(v, &control_labels, &diag_mcg_inverse);
+        diag = apply_diagonal_gate_to_diag(diag, &control_labels, &diag_mcg_inverse, n);
     }
 
     let single_qubit_gates = find_squs_for_disentangling(v.view(), k, s, epsilon, n);
     if !ucg_is_identity_up_to_global_phase(&single_qubit_gates, epsilon) {
-        let target_label = n - s - 1;
         let control_qubits: Vec<Qubit> = ((s + 1)..n).map(|q| Qubit(q as u32)).collect();
-        let control_labels: Vec<usize> = (0..target_label).collect();
 
         let diagonal_ucg =
             append_ucg_up_to_diagonal(circuit, &single_qubit_gates, target_qubit, &control_qubits)?;
         let diagonal_ucg_inverse: Vec<Complex64> = diagonal_ucg.iter().map(|z| z.conj()).collect();
         let merged_gates = merge_ucgate_and_diag(&single_qubit_gates, &diagonal_ucg_inverse);
 
-        v = apply_ucg(v, control_labels.len(), &merged_gates);
-        let control_labels_and_target: Vec<usize> =
-            control_labels.into_iter().chain([target_label]).collect();
+        // The controls are the labels `0..target_label`; the diagonal also acts on the target.
+        v = apply_ucg(v, target_label, &merged_gates);
+        let control_labels_and_target: Vec<usize> = (0..=target_label).collect();
         diag =
             apply_diagonal_gate_to_diag(diag, &control_labels_and_target, &diagonal_ucg_inverse, n);
     }
@@ -423,6 +427,7 @@ fn disentangle(
     Ok((v, diag))
 }
 
+/// Disentangles every qubit of column `column_index` in turn; see [`disentangle`].
 fn decompose_column(
     circuit: &mut CircuitData,
     mut v: Array2<Complex64>,
@@ -515,8 +520,8 @@ pub(crate) fn synth_isometry_inner(
     let num_qubits = num_qubits_checked(n, num_ancillas_zero, num_ancillas_dirty)
         .ok_or(IsometryError::TooManyQubits)?;
 
-    // The instruction count is not pre-allocated: it depends on which multi-controlled and
-    // uniformly controlled steps each column needs, so there is no simple exact bound.
+    // The instruction count is not pre-allocated: it depends on the data (an identity needs none, a
+    // dense isometry about 2^(n + m + 1)), so any estimate would over-allocate for sparse input.
     let mut circuit = CircuitData::with_capacity(num_qubits, 0, 0, Param::Float(0.0))?;
     let mut remaining_isometry = iso.to_owned();
     let mut diag: Vec<Complex64> = Vec::with_capacity(1 << m);
