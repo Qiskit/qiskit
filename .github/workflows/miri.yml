@@ -23,7 +23,7 @@ jobs:
 
       - name: Install Rust
         run:
-          rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }}
+          rustup toolchain install "$RUSTUP_TOOLCHAIN"
             --override
             --profile minimal
             --component miri
