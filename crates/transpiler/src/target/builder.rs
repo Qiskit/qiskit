@@ -122,18 +122,29 @@ impl TargetBuilder {
     /// qubits don't have properties available, use [`QubitProperties::default`] for that
     /// entry. The length of this list must match [`TargetBuilder::num_qubits`] when both
     /// are set; this is checked by [`TargetBuilder::build`].
-    pub fn qubit_properties(mut self, qubit_properties: Vec<QubitProperties>) -> Self {
-        self.qubit_properties = Some(qubit_properties);
+    pub fn qubit_properties<T: IntoIterator<Item = QubitProperties>>(
+        mut self,
+        qubit_properties: T,
+    ) -> Self {
+        self.qubit_properties = Some(qubit_properties.into_iter().collect());
         self
     }
 
-    /// Sets the groups of qubits in the [`Target`] that must be measured together,
-    /// e.g. `[[0, 1], [2, 3, 4]]`.
-    pub fn concurrent_measurements(
+    /// Adds a group of qubits in the [`Target`] that must be measured together
+    /// to the list of concurrent measurements e.g. `[[0, 1], [2, 3, 4]]`.
+    pub fn concurrent_measurements<T: IntoIterator<Item = PhysicalQubit>>(
         mut self,
-        concurrent_measurements: Vec<Vec<PhysicalQubit>>,
+        concurrent_measurements: T,
     ) -> Self {
-        self.concurrent_measurements = Some(concurrent_measurements);
+        let group = concurrent_measurements.into_iter().collect();
+
+        if let Some(groups) = &mut self.concurrent_measurements {
+            groups.push(group);
+        } else {
+            let groups = vec![group];
+            self.concurrent_measurements = Some(groups);
+        }
+
         self
     }
 

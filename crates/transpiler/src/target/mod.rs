@@ -309,7 +309,7 @@ impl Target {
         qubit_properties: Option<Vec<QubitProperties>>,
         concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
     ) -> PyResult<Self> {
-        TargetBuilder {
+        let mut builder = TargetBuilder {
             description,
             num_qubits,
             dt,
@@ -318,10 +318,16 @@ impl Target {
             pulse_alignment,
             acquire_alignment,
             qubit_properties,
-            concurrent_measurements,
+            ..Default::default()
+        };
+        if let Some(concurrent_measurements) = concurrent_measurements {
+            for measurements in concurrent_measurements {
+                builder = builder.concurrent_measurements(measurements);
+            }
         }
-        .build()
-        .map_err(|err| PyValueError::new_err(err.to_string()))
+        builder
+            .build()
+            .map_err(|err| PyValueError::new_err(err.to_string()))
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.
@@ -1894,17 +1900,20 @@ mod test {
             vec![PhysicalQubit(0), PhysicalQubit(1)],
             vec![PhysicalQubit(2), PhysicalQubit(3), PhysicalQubit(4)],
         ];
-        let target = Target::builder()
+        let mut target = Target::builder()
             .description("New Target")
             .num_qubits(6)
             .dt(0.009201)
             .granularity(2)
             .min_length(3)
             .pulse_alignment(4)
-            .acquire_alignment(5)
-            .concurrent_measurements(concurrent_measurements.clone())
-            .build()
-            .expect("The specifications should be valid.");
+            .acquire_alignment(5);
+
+        for measurement in &concurrent_measurements {
+            target = target.concurrent_measurements(measurement.clone())
+        }
+
+        let target = target.build().expect("The specifications should be valid.");
 
         assert_eq!(target.len(), 0);
         assert_eq!(target.num_qubits, Some(6));
