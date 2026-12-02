@@ -18,5 +18,5 @@ pub mod rv_gate;
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod library {
     #[pymodule_export]
-    use super::rv_gate::PyRVGate;
+    use super::rv_gate::py_rv_gate;
 }

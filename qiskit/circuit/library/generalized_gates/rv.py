@@ -12,10 +12,11 @@
 
 """Rotation around an arbitrary axis on the Bloch sphere."""
 
+import math
 import numpy
 from qiskit.circuit.gate import Gate
 from qiskit.circuit.exceptions import CircuitError
-from qiskit._accelerate.circuit_library.library import InnerRVGate
+from qiskit._accelerate.circuit_library.library import rv_gate
 
 
 class RVGate(Gate):
@@ -51,9 +52,6 @@ class RVGate(Gate):
                 \end{pmatrix}
     """
 
-    # Native instance of the gate originating from Rust
-    _rust_operation: InnerRVGate = None
-
     def __init__(
         self,
         v_x: float,
@@ -72,28 +70,21 @@ class RVGate(Gate):
             label: An optional label for the gate.
         """
 
-        self._rust_operation = InnerRVGate(basis)
-        super().__init__(
-            self._rust_operation.name, self._rust_operation.num_qubits, [v_x, v_y, v_z], label=label
-        )
+        from qiskit.synthesis.one_qubit.one_qubit_decompose import OneQubitEulerDecomposer
 
-    @classmethod
-    def _init_with_rust(
-        cls,
-        v_x: float,
-        v_y: float,
-        v_z: float,
-        op: InnerRVGate,
-        label: str | None = None,
-    ):
-        gate = cls.__new__(cls)
-        gate._rust_operation = op
-        super().__init__(gate, op.name, op.num_qubits, [v_x, v_y, v_z], label=label)
-        return gate
+        super().__init__("rv", 1, [v_x, v_y, v_z], label=label)
+        self._decomposer = OneQubitEulerDecomposer(basis=basis)
+
+    @property
+    def _rust_operation(self):
+        # The native Rust representation of this gate, used when it's added to a circuit. It's
+        # rebuilt from the Python state on every access, so this object stays the single source
+        # of truth (and remains picklable). The params and label are read separately.
+        return rv_gate(self._decomposer.basis)
 
     def _define(self):
         try:
-            self.definition = self._rust_operation.definition(self.params)
+            self.definition = self._decomposer(self.to_matrix())
         except TypeError as ex:
             raise CircuitError(
                 f"The {self.name} gate cannot be decomposed with unbound parameters"
@@ -101,8 +92,21 @@ class RVGate(Gate):
 
     def inverse(self, annotated: bool = False):
         """Invert this gate."""
-        return self._rust_operation.inverse(self.params)
+        vx, vy, vz = self.params
+        return RVGate(-vx, -vy, -vz)
 
     def to_matrix(self) -> numpy.ndarray:
         """Return a numpy.array for the R(v) gate."""
-        return self._rust_operation.to_matrix(self.params)
+        v = numpy.asarray(self.params, dtype=float)
+        angle = math.sqrt(v.dot(v))
+        if angle == 0:
+            return numpy.array([[1, 0], [0, 1]])
+        nx, ny, nz = v / angle
+        sin = math.sin(angle / 2)
+        cos = math.cos(angle / 2)
+        return numpy.array(
+            [
+                [cos - 1j * nz * sin, (-ny - 1j * nx) * sin],
+                [(ny - 1j * nx) * sin, cos + 1j * nz * sin],
+            ]
+        )
