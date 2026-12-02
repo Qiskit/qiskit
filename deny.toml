@@ -16,7 +16,11 @@ allow = [
 ]
 confidence-threshold = 0.8
 exceptions = [
-    #
+    # Unicode 3.0 is fully compatible with Apache 2.0 but is special in that
+    # it covers the terms of use of the binary unicode character database and
+    # concerns data file use not source code. Handle this explcitly as an
+    # exception so we can track this independently if it comes up again in
+    # the future.
     { allow = ["Unicode-3.0"], crate = "unicode-ident" },
 ]
 
