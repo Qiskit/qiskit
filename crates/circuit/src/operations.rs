@@ -44,7 +44,7 @@ use crate::imports;
 use crate::imports::{GATE_FROM_RUST, INSTRUCTION_FROM_RUST};
 #[cfg(feature = "py")]
 use crate::instruction::{Parameters, create_py_op};
-use crate::operations::custom_traits::{ClonableOp, ComparableOp, ConvertibleOperation};
+use crate::operations::custom_traits::{ClonableOp, ComparableOp};
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
 #[cfg(feature = "py")]
@@ -2230,14 +2230,6 @@ impl Operation for Store {
 /// and [`Clone`].
 mod custom_traits {
     use crate::operations::CustomOperation;
-    #[cfg(feature = "py")]
-    use crate::operations::Param;
-    #[cfg(feature = "py")]
-    use crate::operations::ToPythonOperation;
-    #[cfg(feature = "py")]
-    use pyo3::prelude::*;
-    #[cfg(feature = "py")]
-    use smallvec::SmallVec;
 
     /// A trait which implements comparisons between [`CustomOperation`] instances.
     /// If the operation implements [`PartialEq`], this trait will be automatically implemented.
@@ -2277,48 +2269,6 @@ mod custom_traits {
             Box::new(self.clone())
         }
     }
-
-    /// A dyn-compatible bridge to [`ToPythonOperation`], which allows a
-    /// `dyn CustomOperation` to dispatch to the implementor's conversion.
-    ///
-    /// With the `py` feature enabled, this is only implemented for types that also implement
-    /// [`ToPythonOperation`]. Without it, this is implemented for every [`CustomOperation`].
-    /// See [`ToPythonOperation`] for how implementors should gate their implementations.
-    #[diagnostic::on_unimplemented(
-        message = "ToPythonOperation is required to correctly implement CustomOperation on {Self}.",
-        label = "This type needs an implementation of ToPythonOperation",
-        note = "Consider adding `impl ToPythonOperation for {Self} {{}}` to use the default conversion"
-    )]
-    pub trait ConvertibleOperation {
-        #[cfg(feature = "py")]
-        fn create_py_op<'py>(
-            &self,
-            py: Python<'py>,
-            params: Option<SmallVec<[Param; 3]>>,
-            label: Option<&str>,
-        ) -> PyResult<Py<PyAny>>;
-        #[cfg(feature = "py")]
-        fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>>;
-    }
-
-    #[cfg(not(feature = "py"))]
-    impl<Op: CustomOperation> ConvertibleOperation for Op {}
-
-    #[cfg(feature = "py")]
-    impl<Op: CustomOperation + ToPythonOperation> ConvertibleOperation for Op {
-        fn create_py_op<'py>(
-            &self,
-            py: Python<'py>,
-            params: Option<SmallVec<[Param; 3]>>,
-            label: Option<&str>,
-        ) -> PyResult<Py<PyAny>> {
-            ToPythonOperation::create_py_op(self, py, params, label)
-        }
-
-        fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>> {
-            ToPythonOperation::py_type(self, py)
-        }
-    }
 }
 
 /// Trait that implements common methods found in operations that, in conjunction with
@@ -2339,8 +2289,24 @@ mod custom_traits {
 ///
 /// This trait has an implicit requirement to [`PartialEq`] and [`Clone`] to allow for
 /// comparison between opaque gates and dynamic cloning.
+///
+/// # Python conversion
+///
+/// With this crate's `py` feature enabled, the trait has two additional methods,
+/// [`CustomOperation::create_py_op`] and [`CustomOperation::py_type`], which control how the
+/// operation is exposed to Python. Both have default implementations, so most implementors
+/// don't need to do anything.
+///
+/// If you override them:
+/// - Override both or neither. `py_type` must return the class of the objects that
+///   `create_py_op` builds, or Rust-side `isinstance` checks will disagree with the objects
+///   Python sees.
+/// - Gate the overrides on a feature of your own crate that enables `qiskit-circuit/py`
+///   (e.g. `py = ["dep:pyo3", "qiskit-circuit/py"]`). Because Cargo unifies features,
+///   `qiskit-circuit/py` may still be enabled by another crate while your feature is off. In
+///   that case your overrides are silently skipped and the defaults are used instead.
 pub trait CustomOperation:
-    Operation + Any + Debug + Send + Sync + ComparableOp + ClonableOp + ConvertibleOperation
+    Operation + Any + Debug + Send + Sync + ComparableOp + ClonableOp
 {
     /// Return the custom label assigned to this instruction.
     fn label(&self) -> Option<&str> {
@@ -2383,6 +2349,34 @@ pub trait CustomOperation:
 
     /// Returns whether the operation is based on a unitary matrix.
     fn is_unitary(&self) -> bool;
+
+    /// Build the Python representation of this operation.
+    ///
+    /// By default, the operation is wrapped in a `GateFromRust` (if
+    /// [`CustomOperation::is_unitary`]) or an `InstructionFromRust`. If you override this,
+    /// override [`CustomOperation::py_type`] too.
+    #[cfg(feature = "py")]
+    fn create_py_op<'py>(
+        &self,
+        py: Python<'py>,
+        params: Option<SmallVec<[Param; 3]>>,
+        label: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        PyCustomOperation::new(self.clone_dyn()).into_py_op(py, params.as_deref(), label)
+    }
+
+    /// Return the Python class of the objects built by [`CustomOperation::create_py_op`].
+    ///
+    /// By default, this is `GateFromRust` (if [`CustomOperation::is_unitary`]) or
+    /// `InstructionFromRust`.
+    #[cfg(feature = "py")]
+    fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>> {
+        if self.is_unitary() {
+            Ok(GATE_FROM_RUST.get_bound(py).clone().unbind())
+        } else {
+            Ok(INSTRUCTION_FROM_RUST.get_bound(py).clone().unbind())
+        }
+    }
 }
 
 impl PartialEq for dyn CustomOperation {
@@ -2588,41 +2582,6 @@ impl PyCustomOperation {
     }
 }
 
-/// Controls how a [`CustomOperation`] is exposed to Python.
-///
-/// When this crate's `py` feature is enabled, every [`CustomOperation`] must implement this
-/// trait. To use the default conversion, which wraps the operation in a `GateFromRust` (if
-/// [`CustomOperation::is_unitary`]) or an `InstructionFromRust`, an empty implementation is
-/// enough.
-// TODO: Conditionally compile under the `py` feature once
-// `qiskit-circuit-library` no longer depends on pyo3.
-#[cfg(feature = "py")]
-pub trait ToPythonOperation {
-    /// Build the Python representation of this operation.
-    fn create_py_op<'py>(
-        &self,
-        py: Python<'py>,
-        params: Option<SmallVec<[Param; 3]>>,
-        label: Option<&str>,
-    ) -> PyResult<Py<PyAny>>
-    where
-        Self: CustomOperation,
-    {
-        PyCustomOperation::new(self.clone_dyn()).into_py_op(py, params.as_deref(), label)
-    }
-
-    fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>>
-    where
-        Self: CustomOperation,
-    {
-        if self.is_unitary() {
-            Ok(GATE_FROM_RUST.get_bound(py).clone().unbind())
-        } else {
-            Ok(INSTRUCTION_FROM_RUST.get_bound(py).clone().unbind())
-        }
-    }
-}
-
 #[cfg(test)]
 mod test {
     use approx::assert_abs_diff_eq;
@@ -2699,8 +2658,6 @@ mod test_custom_operations {
                     $directive
                 }
             }
-
-            impl ToPythonOperation for $ty {}
         };
     }
 
@@ -3120,5 +3077,59 @@ mod test_custom_operations {
             assert_eq!(op.num_params(), view.num_params());
             assert_eq!(op.directive(), view.directive());
         }
+    }
+
+    /// The default `create_py_op` / `py_type` must build a `GateFromRust` (unitary) or an
+    /// `InstructionFromRust` (non-unitary), and the result must extract back to the same native
+    /// operation. The params and label come from the Python object, not from
+    /// `CustomOperation::label`.
+    #[cfg(all(not(miri), feature = "py"))]
+    #[test]
+    fn default_python_conversion_round_trips() {
+        use crate::NoBlocks;
+        use crate::circuit_instruction::OperationFromPython;
+
+        Python::initialize();
+        Python::attach(|py| -> PyResult<()> {
+            let unitary = ParametrizedAndLabeled::new(Some("from_rust"));
+            let non_unitary = Measure2;
+            let cases: [(&dyn CustomOperation, _, _); 2] = [
+                (
+                    &unitary,
+                    &GATE_FROM_RUST,
+                    Some(smallvec![Param::Float(0.5)]),
+                ),
+                (&non_unitary, &INSTRUCTION_FROM_RUST, None),
+            ];
+            for (op, expected_type, params) in cases {
+                let py_type = op.py_type(py)?;
+                assert!(py_type.bind(py).is(expected_type.get_bound(py)));
+
+                let ob = op.create_py_op(py, params.clone(), Some("from_python"))?;
+                let ob = ob.bind(py);
+                assert!(ob.is_instance(py_type.bind(py))?);
+
+                let extracted: OperationFromPython<NoBlocks> = ob.extract()?;
+                let OperationRef::CustomOperation(roundtrip) = extracted.operation.view() else {
+                    panic!("'{}' should extract back to a custom operation", op.name());
+                };
+                assert!(roundtrip == op);
+                let extracted_params = extracted.params.map(|p| p.unwrap_params());
+                let (expected, actual) = (
+                    params.unwrap_or_default(),
+                    extracted_params.unwrap_or_default(),
+                );
+                assert_eq!(expected.len(), actual.len());
+                for (a, b) in expected.iter().zip(&actual) {
+                    assert!(a.is_close(b, 1e-12)?);
+                }
+                assert_eq!(
+                    extracted.label.as_deref().map(String::as_str),
+                    Some("from_python")
+                );
+            }
+            Ok(())
+        })
+        .expect("Python conversion should succeed");
     }
 }
