@@ -110,7 +110,7 @@ impl From<PauliEvolutionError> for PyErr {
             // By definition, this should be `RuntimeError`, but we use `ValueError` because that's
             // what the old Python implementation did.
             PauliEvolutionError::TimeNotEvaluated => PyValueError::new_err(message),
-            // By defninition, this should be `TypeError`, but we use `ValueError` because that's
+            // By definition, this should be `TypeError`, but we use `ValueError` because that's
             // what the old Python implementation did.
             PauliEvolutionError::HasComplex => PyValueError::new_err(message),
         }
