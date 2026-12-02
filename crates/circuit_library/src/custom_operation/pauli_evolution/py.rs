@@ -15,7 +15,7 @@ use std::error;
 use numpy::{Complex64, PyArray2};
 use pyo3::{
     Bound, PyErr, PyResult, Python,
-    exceptions::{PyRuntimeError, PyTypeError},
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
     pyclass, pymethods,
 };
 use qiskit_circuit::operations::Param;
@@ -99,26 +99,20 @@ impl PyPauliEvolution {
         let matrix = self.inner.to_matrix()?;
         Ok(PyArray2::from_owned_array(py, matrix))
     }
-
-    pub fn __copy__(&self) -> Self {
-        self.clone()
-    }
-
-    pub fn __deepcopy__(&self) -> Self {
-        self.clone()
-    }
 }
 
 impl From<PauliEvolutionError> for PyErr {
     fn from(error: PauliEvolutionError) -> Self {
         let message = compose_error(&error);
         match error {
-            PauliEvolutionError::HasComplex | PauliEvolutionError::TimeInvalid => {
-                PyTypeError::new_err(message)
-            }
-            PauliEvolutionError::TimeNotEvaluated | PauliEvolutionError::Matrix(_) => {
-                PyRuntimeError::new_err(message)
-            }
+            PauliEvolutionError::TimeInvalid => PyTypeError::new_err(message),
+            PauliEvolutionError::Matrix(_) => PyRuntimeError::new_err(message),
+            // By definition, this should be `RuntimeError`, but we use `ValueError` because that's
+            // what the old Python implementation did.
+            PauliEvolutionError::TimeNotEvaluated => PyValueError::new_err(message),
+            // By defninition, this should be `TypeError`, but we use `ValueError` because that's
+            // what the old Python implementation did.
+            PauliEvolutionError::HasComplex => PyValueError::new_err(message),
         }
     }
 }

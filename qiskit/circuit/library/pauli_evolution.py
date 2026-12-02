@@ -199,8 +199,8 @@ class PauliEvolutionGate(Gate):
         Raises:
             ValueError: If ``time`` isn't a float or expression.
         """
-        self.params = [time]
         self._inner.time = time
+        self._sync_params()
 
     @override
     @property
@@ -220,7 +220,6 @@ class PauliEvolutionGate(Gate):
         Args:
             label: The label.
         """
-        self.label = label
         self._inner.label = label
 
     def to_matrix(self) -> np.ndarray:
@@ -237,8 +236,9 @@ class PauliEvolutionGate(Gate):
     def inverse(self, annotated: bool = False):
         """Return the inverse, which is obtained by flipping the sign of the evolution time."""
         _ = annotated
-        inverse = copy.deepcopy(self)
+        inverse = PauliEvolutionGate(self.operator, self.time, synthesis=self.synthesis)
         inverse._inner.inverse()
+        inverse._sync_params()
         return inverse
 
     def power(self, exponent: float, annotated: bool = False) -> Gate:
@@ -257,8 +257,9 @@ class PauliEvolutionGate(Gate):
             An operation implementing ``gate^exponent``.
         """
         _ = annotated
-        power = copy.deepcopy(self)
+        power = PauliEvolutionGate(self.operator, self.time, synthesis=self.synthesis)
         power._inner.power(exponent)
+        power._sync_params()
         return power
 
     def control(
@@ -330,6 +331,9 @@ class PauliEvolutionGate(Gate):
     def _extract_sparse_observable(self) -> SparseObservable:
         """Return the internal operator as single SparseObservable."""
         return self.operator
+
+    def _sync_params(self):
+        self.params[0] = self._inner.time
 
 
 def _map_operator(operator):

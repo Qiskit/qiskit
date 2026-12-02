@@ -530,6 +530,9 @@ class TestEvolutionGate(QiskitTestCase):
         circuit.append(evo, circuit.qubits)
         circuit.append(evo.inverse(), circuit.qubits)
 
+        print(evo.time)
+        print(evo.inverse().time)
+
         self.assertTrue(Operator(circuit).equiv(np.identity(2**circuit.num_qubits)))
 
     def test_inverse_to_matrix(self):
