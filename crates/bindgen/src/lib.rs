@@ -82,11 +82,13 @@ pub static QISKIT_PUBLIC_API_CRATES: &[&str] = &[
     "qiskit-circuit",
     "qiskit-transpiler",
     "qiskit-passmanager",
+    "qiskit-mir",
 ];
 
 pub static EXPORT_PREFIX: &str = "Qk";
 // Includes that cbindgen wouldn't otherwise emit.
 pub static EXPORT_INCLUDE: &[&str] = &[
+    "CustomOpSlot",
     "IrBuiltin",
     "IrSlot",
     "PassContext",
@@ -103,6 +105,7 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CInstructionProperties", "InstructionProperties"),
     ("CNeighbors", "Neighbors"),
     ("COperationKind", "OperationKind"),
+    ("BoxedCustomOperation", "CustomOp"),
     ("CPauliProductRotation", "PauliProductRotation"),
     ("CPauliProductMeasurement", "PauliProductMeasurement"),
     ("CSparseTerm", "ObsTerm"),
@@ -123,7 +126,9 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CCastExprInfo", "CastExprInfo"),
     ("CIndexExprInfo", "IndexExprInfo"),
     ("CExprType", "ExprType"),
+    ("CVarKind", "VarKind"),
     ("CExprTypeInfo", "ExprTypeInfo"),
+    ("CBigUint", "BigUint"),
     ("CDurationType", "DurationType"),
     ("CDurationInfo", "DurationInfo"),
     ("CDurationValue", "DurationValue"),
@@ -139,6 +144,8 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CLoopCollectionType", "LoopCollectionType"),
     ("CLoopParamKind", "LoopParamKind"),
     ("CLoopElements", "LoopElements"),
+    ("CLoopParamValue", "LoopParamValue"),
+    ("CLoopRange", "LoopRange"),
 ];
 pub static EXPORT_VERBATIM: &[&str] = &["PyObject"];
 

@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 qiskit-util.workspace = true
 hashbrown.workspace = true
-qiskit-circuit.workspace = true
+qiskit-circuit = { workspace = true, features = [ "py" ] }
 qiskit-circuit-library.workspace = true
 qiskit-quantum-info.workspace = true
 num-bigint.workspace = true
@@ -23,6 +23,7 @@ num-complex.workspace = true
 num-traits.workspace = true
 bytemuck.workspace = true
 binrw.workspace = true
+rayon.workspace = true
 npyz.workspace = true
 ndarray.workspace = true
 uuid = {version = "1", features = ["v4"]}

@@ -21,6 +21,14 @@
 #include <stdio.h>
 #include <string.h>
 
+// TODO: remove these forward declarations
+// These are used for generating classical expressions for testing. They are non-public C API
+// functions which should be removed once we have C API for generating classical expressions.
+QkExprNode *inner_test_value(QkExprType, bool, QkDurationInfo, double, uint64_t);
+
+// TODO: remove this forward declaration once the C API can add input variables to a circuit.
+bool inner_test_add_input_var(QkCircuit *, const QkVar *);
+
 // TODO: remove this forward declaration
 // This is used to generate a circuit with control flow instructions. This a non-public C API
 // function which should be removed once we have C API for adding control flow operations.
@@ -31,16 +39,42 @@
 // +-------+------------------+---------------------------------------------------------------
 // |   0   | Box              | Box mapped to qubits [2,0], clbit [1], duration=0.1s
 // |   1   | For Loop         | Loop over [1,2], If-Else(clbit: Break, else: Continue), param
-// |   2   | Switch           | Target: ClassicalRegister, 2 Cases and Default 
-// |   3   | While Loop       | Condition: clbit 
-// |   4   | While Loop       | Condition: ClassicalRegister 
-// |   5   | While Loop       | Condition: expression 
-// |   6   | Switch           | Target: clbit 
+// |   2   | Switch           | Target: ClassicalRegister, 2 Cases and Default
+// |   3   | While Loop       | Condition: clbit
+// |   4   | While Loop       | Condition: ClassicalRegister
+// |   5   | While Loop       | Condition: expression
+// |   6   | Switch           | Target: clbit
 // |   7   | Switch           | Target: expression
 // |   8   | For Loop         | Loop over Range(1, 10, 3), variable loop param
 // |   9   | Switch           | Target: ClassicalRegister, condition width 80 bits
 // clang-format on
 QkCircuit *inner_test_control_flow_circuit();
+
+// Build the body shared by the box tests.
+static QkCircuit *build_box_body(void) {
+    QkCircuit *body = qk_circuit_new(2, 1);
+    uint32_t cx_qubits[2] = {0, 1};
+    qk_circuit_gate(body, QkGate_CX, cx_qubits, NULL);
+    qk_circuit_measure(body, 0, 0);
+    return body;
+}
+
+// Build a circuit with a single box. Returns NULL if appending the box fails.
+static QkCircuit *build_box_circuit_duration_info(const QkDurationInfo *duration) {
+    QkCircuit *circuit = qk_circuit_new(3, 3);
+    uint32_t box_qubits[2] = {2, 0};
+    uint32_t box_clbits[1] = {1};
+
+    // The box takes ownership of the body.
+    QkExitCode result =
+        qk_circuit_box_duration_info(circuit, build_box_body(), box_qubits, box_clbits, duration);
+    if (result != QkExitCode_Success) {
+        fprintf(stderr, "qk_circuit_box_duration_info failed with exit code %d\n", result);
+        qk_circuit_free(circuit);
+        return NULL;
+    }
+    return circuit;
+}
 
 // Test a box which is constructed like this in Python
 // qc = QuantumCircuit(3,3)
@@ -50,99 +84,127 @@ QkCircuit *inner_test_control_flow_circuit();
 // qc.box(inner, [2,0], [1], duration=0.1, unit='s')
 static int test_box_and_bit_mapping(void) {
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
+    QkDurationInfo duration = {QkDurationType_S, {.time = 0.1}};
+    QkCircuit *circuit = build_box_circuit_duration_info(&duration);
+
+    if (circuit == NULL) {
+        return RuntimeError;
+    }
+
     QkControlFlowInstruction *cf_inst = NULL;
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get control flow instruction\n");
+        fprintf(stderr, "Failed to get control flow instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_Box) {
-        printf("Expected Box, got %u\n", kind);
+        fprintf(stderr, "Expected Box, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     size_t num_blocks = qk_control_flow_num_blocks(cf_inst);
     if (num_blocks != 1) {
-        printf("Expected 1 block for Box, got %zu\n", num_blocks);
+        fprintf(stderr, "Expected 1 block for Box, got %zu\n", num_blocks);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkCircuit *block_circuit = qk_control_flow_block_circuit(cf_inst, 0);
     if (block_circuit == NULL) {
-        printf("Failed to get block circuit at index 0\n");
+        fprintf(stderr, "Failed to get block circuit at index 0\n");
         result = NullptrError;
         goto cleanup;
     }
 
     uint32_t num_qubits = qk_circuit_num_qubits(block_circuit);
     if (num_qubits != 2) {
-        printf("Expected 2 qubits in block circuit, got %u\n", num_qubits);
+        fprintf(stderr, "Expected 2 qubits in block circuit, got %u\n", num_qubits);
         result = EqualityError;
         goto cleanup;
     }
 
     const uint32_t *qubit_mapping = qk_control_flow_qubit_map(cf_inst);
     if (qubit_mapping == NULL) {
-        printf("Failed to get qubit mapping\n");
+        fprintf(stderr, "Failed to get qubit mapping\n");
         result = NullptrError;
         goto cleanup;
     }
 
     if (qubit_mapping[0] != 2) {
-        printf("Expected qubit_mapping[0] == 2, got %u\n", qubit_mapping[0]);
+        fprintf(stderr, "Expected qubit_mapping[0] == 2, got %u\n", qubit_mapping[0]);
         result = EqualityError;
         goto cleanup;
     }
 
     if (qubit_mapping[1] != 0) {
-        printf("Expected qubit_mapping[1] == 0, got %u\n", qubit_mapping[1]);
+        fprintf(stderr, "Expected qubit_mapping[1] == 0, got %u\n", qubit_mapping[1]);
         result = EqualityError;
         goto cleanup;
     }
 
     uint32_t num_clbits = qk_circuit_num_clbits(block_circuit);
     if (num_clbits != 1) {
-        printf("Expected 1 clbit in block circuit, got %u\n", num_clbits);
+        fprintf(stderr, "Expected 1 clbit in block circuit, got %u\n", num_clbits);
         result = EqualityError;
         goto cleanup;
     }
 
     const uint32_t *clbit_mapping = qk_control_flow_clbit_map(cf_inst);
     if (clbit_mapping == NULL) {
-        printf("Failed to get clbit mapping\n");
+        fprintf(stderr, "Failed to get clbit mapping\n");
         result = NullptrError;
         goto cleanup;
     }
 
     if (clbit_mapping[0] != 1) {
-        printf("Expected clbit_mapping[0] == 1, got %u\n", clbit_mapping[0]);
+        fprintf(stderr, "Expected clbit_mapping[0] == 1, got %u\n", clbit_mapping[0]);
         result = EqualityError;
         goto cleanup;
     }
 
     QkBoxDurationKind duration_kind = qk_control_flow_box_duration_kind(cf_inst);
     if (duration_kind != QkBoxDurationKind_Duration) {
-        printf("Expected QkBoxDurationKind_Duration, got %d\n", duration_kind);
+        fprintf(stderr, "Expected QkBoxDurationKind_Duration, got %d\n", duration_kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkDurationInfo duration_info = qk_control_flow_box_duration_val_info(cf_inst);
     if (duration_info.ty != QkDurationType_S) {
-        printf("Expected QkDurationType_S, got %d\n", duration_info.ty);
+        fprintf(stderr, "Expected QkDurationType_S, got %d\n", duration_info.ty);
         result = EqualityError;
         goto cleanup;
     }
 
     if (duration_info.value.time != 0.1) {
-        printf("Expected duration value 0.1, got %f\n", duration_info.value.time);
+        fprintf(stderr, "Expected duration value 0.1, got %f\n", duration_info.value.time);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkCircuitInstruction body_inst;
+    qk_circuit_get_instruction(block_circuit, 0, &body_inst);
+    bool cx_ok = strcmp(body_inst.name, "cx") == 0 && body_inst.num_qubits == 2 &&
+                 body_inst.qubits[0] == 0 && body_inst.qubits[1] == 1;
+    qk_circuit_instruction_clear(&body_inst);
+    if (!cx_ok) {
+        fprintf(stderr, "Expected the block circuit to begin with cx on qubits [0, 1]\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    qk_circuit_get_instruction(block_circuit, 1, &body_inst);
+    bool measure_ok = strcmp(body_inst.name, "measure") == 0 && body_inst.num_qubits == 1 &&
+                      body_inst.qubits[0] == 0 && body_inst.num_clbits == 1 &&
+                      body_inst.clbits[0] == 0;
+    qk_circuit_instruction_clear(&body_inst);
+    if (!measure_ok) {
+        fprintf(stderr, "Expected the block circuit to end with measure of qubit 0 into clbit 0\n");
         result = EqualityError;
         goto cleanup;
     }
@@ -152,6 +214,189 @@ cleanup:
         qk_control_flow_instruction_free(cf_inst);
     }
     qk_circuit_free(circuit);
+    return result;
+}
+
+// Build a circuit with a single box. Returns NULL if appending the box fails.
+static QkCircuit *build_box_circuit_expr(QkExprNode *duration_expr) {
+    QkCircuit *circuit = qk_circuit_new(3, 3);
+    uint32_t box_qubits[2] = {2, 0};
+    uint32_t box_clbits[1] = {1};
+
+    // The box takes ownership of the body and duration.
+    QkExitCode result = qk_circuit_box_duration_expr(circuit, build_box_body(), box_qubits,
+                                                     box_clbits, duration_expr);
+    if (result != QkExitCode_Success) {
+        fprintf(stderr, "qk_circuit_box_duration_expr failed with exit code %d\n", result);
+        qk_circuit_free(circuit);
+        return NULL;
+    }
+    return circuit;
+}
+
+// Test that `qk_circuit_box` produces a Box with no duration.
+static int test_box_without_duration(void) {
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkCircuit *circuit = qk_circuit_new(3, 3);
+    uint32_t box_qubits[2] = {2, 0};
+    uint32_t box_clbits[1] = {1};
+
+    // The box takes ownership of the body.
+    QkExitCode exit_code = qk_circuit_box(circuit, build_box_body(), box_qubits, box_clbits);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "qk_circuit_box failed with exit code %d\n", exit_code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get control flow instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkBoxDurationKind duration_kind = qk_control_flow_box_duration_kind(cf_inst);
+    if (duration_kind != QkBoxDurationKind_NoDuration) {
+        fprintf(stderr, "Expected QkBoxDurationKind_NoDuration, got %d\n", duration_kind);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    qk_control_flow_instruction_free(cf_inst);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test that a Box with a duration as expression reads back correctly.
+static int test_box_with_duration_expr(void) {
+    int result = Ok;
+
+    QkDurationInfo duration = {QkDurationType_Ns, {.time = 100}};
+    QkExprNode *duration_expr = inner_test_value(QkExprType_Duration, true, duration, 0, 0);
+
+    QkCircuit *circuit = build_box_circuit_expr(duration_expr);
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    if (circuit == NULL) {
+        return RuntimeError;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get control flow instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkBoxDurationKind duration_kind = qk_control_flow_box_duration_kind(cf_inst);
+    if (duration_kind != QkBoxDurationKind_Expr) {
+        fprintf(stderr, "Expected QkBoxDurationKind_Expr, got %d\n", duration_kind);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkValue *value = qk_expr_as_value(qk_control_flow_box_duration_expr(cf_inst));
+
+    QkDurationInfo duration_info = qk_value_duration_info(value);
+    if (duration_info.ty != QkDurationType_Ns || duration_info.value.time != 100.0) {
+        fprintf(stderr, "Expected a duration of 100 ns\n");
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_control_flow_instruction_free(cf_inst);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test that a Box with a duration in `dt` units reads back correctly, i.e. the C equivalent of:
+// qc.box(body, [2, 0], [1], duration=100, unit="dt")
+static int test_box_duration_dt(void) {
+    int result = Ok;
+    QkDurationInfo duration = {QkDurationType_Dt, {.dt = 100}};
+    QkCircuit *circuit = build_box_circuit_duration_info(&duration);
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    if (circuit == NULL) {
+        return RuntimeError;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get control flow instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkDurationInfo duration_info = qk_control_flow_box_duration_val_info(cf_inst);
+    if (duration_info.ty != QkDurationType_Dt || duration_info.value.dt != 100) {
+        fprintf(stderr, "Expected a duration of 100 dt\n");
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_control_flow_instruction_free(cf_inst);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test that `qk_circuit_box` accepts NULL clbits and adds the instruction to the end.
+static int test_box_index(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    uint32_t h_qubits[1] = {0};
+    qk_circuit_gate(circuit, QkGate_H, h_qubits, NULL);
+
+    QkCircuit *body = qk_circuit_new(1, 0);
+    uint32_t box_qubits[1] = {1};
+    QkExitCode code = qk_circuit_box(circuit, body, box_qubits, NULL);
+    if (code != QkExitCode_Success) {
+        fprintf(stderr, "qk_circuit_box failed with exit code %d\n", code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    size_t box_idx = qk_circuit_num_instructions(circuit) - 1;
+    QkOperationKind kind = qk_circuit_instruction_kind(circuit, box_idx);
+    if (kind != QkOperationKind_ControlFlow) {
+        fprintf(stderr, "Expected a control-flow instruction at index %zu, got kind %d\n", box_idx,
+                kind);
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test the error codes returned when appending a box fails.
+static int test_box_errors(void) {
+    int result = Ok;
+    QkParam *outer_a = qk_param_new_symbol("a");
+    QkParam *inner_a = qk_param_new_symbol("a");
+    uint32_t qubits[1] = {0};
+
+    // A parameter in the body whose name clashes with a different one in the outer circuit.
+    QkCircuit *circuit = qk_circuit_new(1, 0);
+    const QkParam *outer_params[1] = {outer_a};
+    qk_circuit_parameterized_gate(circuit, QkGate_RX, qubits, outer_params);
+
+    QkCircuit *body = qk_circuit_new(1, 0);
+    const QkParam *inner_params[1] = {inner_a};
+    qk_circuit_parameterized_gate(body, QkGate_RX, qubits, inner_params);
+
+    QkExitCode code = qk_circuit_box(circuit, body, qubits, NULL);
+    if (code != QkExitCode_ParameterNameConflict) {
+        fprintf(stderr, "Expected QkExitCode_ParameterNameConflict, got %d\n", code);
+        result = EqualityError;
+    }
+
+    qk_circuit_free(circuit);
+    qk_param_free(outer_a);
+    qk_param_free(inner_a);
     return result;
 }
 
@@ -178,35 +423,35 @@ static int test_for_nested_break_continue(void) {
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_ForLoop) {
-        printf("Expected ForLoop, got %u\n", kind);
+        fprintf(stderr, "Expected ForLoop, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkLoopCollectionType collection_type = qk_control_flow_loop_collection_type(cf_inst);
     if (collection_type != QkLoopCollectionType_List) {
-        printf("Expected a List collection type, got %u\n", collection_type);
+        fprintf(stderr, "Expected a List collection type, got %u\n", collection_type);
         result = EqualityError;
         goto cleanup;
     }
 
     QkLoopElements loop_elements = qk_control_flow_loop_elements(cf_inst);
     if (loop_elements.len != 2) {
-        printf("Expected 2 loop elements, got %zu\n", loop_elements.len);
+        fprintf(stderr, "Expected 2 loop elements, got %zu\n", loop_elements.len);
         result = EqualityError;
         goto cleanup;
     }
 
     if (loop_elements.elements == NULL) {
-        printf("Failed to get loop elements pointer\n");
+        fprintf(stderr, "Failed to get loop elements pointer\n");
         result = NullptrError;
         goto cleanup;
     }
 
     for (size_t i = 0; i < loop_elements.len; i++) {
         if (loop_elements.elements[i] != (ptrdiff_t)i + 1) {
-            printf("Expected loop_elements.elements[%zu] == %zu, got %td\n", i, i + 1,
-                   loop_elements.elements[i]);
+            fprintf(stderr, "Expected loop_elements.elements[%zu] == %zu, got %td\n", i, i + 1,
+                    loop_elements.elements[i]);
             result = EqualityError;
             goto cleanup;
         }
@@ -214,48 +459,49 @@ static int test_for_nested_break_continue(void) {
 
     size_t num_blocks = qk_control_flow_num_blocks(cf_inst);
     if (num_blocks != 1) {
-        printf("Expected 1 block for ForLoop, got %zu\n", num_blocks);
+        fprintf(stderr, "Expected 1 block for ForLoop, got %zu\n", num_blocks);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkCircuit *for_block = qk_control_flow_block_circuit(cf_inst, 0);
     if (for_block == NULL) {
-        printf("Failed to get for loop block circuit\n");
+        fprintf(stderr, "Failed to get for loop block circuit\n");
         result = NullptrError;
         goto cleanup;
     }
 
     size_t num_instructions = qk_circuit_num_instructions(for_block);
     if (num_instructions != 5) {
-        printf("Expected 5 instructions in for loop block, got %zu\n", num_instructions);
+        fprintf(stderr, "Expected 5 instructions in for loop block, got %zu\n", num_instructions);
         result = EqualityError;
         goto cleanup;
     }
 
     QkLoopParamKind param_kind = qk_control_flow_loop_param_kind(cf_inst);
     if (param_kind != QkLoopParamKind_Parameter) {
-        printf("Expected loop parameter kind to be QkLoopParamKind_Parameter, got %d\n",
-               param_kind);
+        fprintf(stderr, "Expected loop parameter kind to be QkLoopParamKind_Parameter, got %d\n",
+                param_kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkSymbolInfo symbol_info = qk_control_flow_loop_symbol_info(cf_inst);
     if (symbol_info.ty != QkSymbolType_Standalone) {
-        printf("Expected symbol type to be QkSymbolType_Standalone, got %d\n", symbol_info.ty);
+        fprintf(stderr, "Expected symbol type to be QkSymbolType_Standalone, got %d\n",
+                symbol_info.ty);
         result = EqualityError;
         goto cleanup;
     }
 
     if (symbol_info.name == NULL) {
-        printf("Expected symbol name to be non-NULL, but it is\n");
+        fprintf(stderr, "Expected symbol name to be non-NULL, but it is\n");
         result = NullptrError;
         goto cleanup;
     }
 
     if (strcmp(symbol_info.name, "x") != 0) {
-        printf("Expected symbol name to be 'x', got %s\n", symbol_info.name);
+        fprintf(stderr, "Expected symbol name to be 'x', got %s\n", symbol_info.name);
         qk_str_free(symbol_info.name);
         result = EqualityError;
         goto cleanup;
@@ -265,21 +511,21 @@ static int test_for_nested_break_continue(void) {
     // Get the if-else instruction (4th instruction, index 3)
     if_inst = qk_circuit_get_control_flow_instruction(for_block, 3, cf_inst);
     if (if_inst == NULL) {
-        printf("Failed to get if-else control flow instruction at index 3\n");
+        fprintf(stderr, "Failed to get if-else control flow instruction at index 3\n");
         result = NullptrError;
         goto cleanup;
     }
 
     kind = qk_control_flow_kind(if_inst);
     if (kind != QkControlFlowKind_IfElse) {
-        printf("Expected IfElse, got %u\n", kind);
+        fprintf(stderr, "Expected IfElse, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     num_blocks = qk_control_flow_num_blocks(if_inst);
     if (num_blocks != 2) {
-        printf("Expected 2 blocks for IfElse, got %zu\n", num_blocks);
+        fprintf(stderr, "Expected 2 blocks for IfElse, got %zu\n", num_blocks);
         result = EqualityError;
         goto cleanup;
     }
@@ -287,21 +533,21 @@ static int test_for_nested_break_continue(void) {
     // Check the then block contains break_loop
     const QkCircuit *then_block = qk_control_flow_block_circuit(if_inst, 0);
     if (then_block == NULL) {
-        printf("Failed to get then block circuit\n");
+        fprintf(stderr, "Failed to get then block circuit\n");
         result = NullptrError;
         goto cleanup;
     }
 
     break_inst = qk_circuit_get_control_flow_instruction(then_block, 0, if_inst);
     if (break_inst == NULL) {
-        printf("Failed to get break_loop instruction from then block\n");
+        fprintf(stderr, "Failed to get break_loop instruction from then block\n");
         result = NullptrError;
         goto cleanup;
     }
 
     kind = qk_control_flow_kind(break_inst);
     if (kind != QkControlFlowKind_BreakLoop) {
-        printf("Expected BreakLoop in then block, got %u\n", kind);
+        fprintf(stderr, "Expected BreakLoop in then block, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
@@ -309,21 +555,21 @@ static int test_for_nested_break_continue(void) {
     // Check the else block contains continue_loop
     const QkCircuit *else_block = qk_control_flow_block_circuit(if_inst, 1);
     if (else_block == NULL) {
-        printf("Failed to get else block circuit\n");
+        fprintf(stderr, "Failed to get else block circuit\n");
         result = NullptrError;
         goto cleanup;
     }
 
     cont_inst = qk_circuit_get_control_flow_instruction(else_block, 0, if_inst);
     if (cont_inst == NULL) {
-        printf("Failed to get continue_loop instruction from else block\n");
+        fprintf(stderr, "Failed to get continue_loop instruction from else block\n");
         result = NullptrError;
         goto cleanup;
     }
 
     kind = qk_control_flow_kind(cont_inst);
     if (kind != QkControlFlowKind_ContinueLoop) {
-        printf("Expected ContinueLoop in else block, got %u\n", kind);
+        fprintf(stderr, "Expected ContinueLoop in else block, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
@@ -362,35 +608,35 @@ static int test_switch_case_on_register(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 2, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get control flow instruction\n");
+        fprintf(stderr, "Failed to get control flow instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_Switch) {
-        printf("Expected Switch, got %u\n", kind);
+        fprintf(stderr, "Expected Switch, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     size_t num_cases = qk_control_flow_switch_num_cases(cf_inst);
     if (num_cases != 3) {
-        printf("Expected 3 cases for Switch, got %zu\n", num_cases);
+        fprintf(stderr, "Expected 3 cases for Switch, got %zu\n", num_cases);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_switch_target_type(cf_inst);
     if (cond_type != QkConditionType_ClReg) {
-        printf("Expected QkConditionType_ClReg, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_ClReg, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkClassicalRegister *cond_creg = qk_control_flow_switch_target_register(cf_inst);
     if (cond_creg == NULL) {
-        printf("Failed to get switch target register\n");
+        fprintf(stderr, "Failed to get switch target register\n");
         result = NullptrError;
         goto cleanup;
     }
@@ -398,7 +644,8 @@ static int test_switch_case_on_register(void) {
     // Test case 0: single label (1<<80) - 1
     uint64_t bit_width = qk_control_flow_switch_case_labels_bit_width(cf_inst, 0);
     if (bit_width <= 64) {
-        printf("Expected label width to be larger than 64 bits, got %" PRIu64 "\n", bit_width);
+        fprintf(stderr, "Expected label width to be larger than 64 bits, got %" PRIu64 "\n",
+                bit_width);
         result = EqualityError;
         goto cleanup;
     }
@@ -406,7 +653,7 @@ static int test_switch_case_on_register(void) {
     // Test case 1: multiple labels (1, 2, 3)
     QkSwitchCaseLabels case_labels = qk_control_flow_switch_case_labels_uint(cf_inst, 1);
     if (case_labels.num_labels != 3) {
-        printf("Expected 3 labels for case 1, got %zu\n", case_labels.num_labels);
+        fprintf(stderr, "Expected 3 labels for case 1, got %zu\n", case_labels.num_labels);
         qk_control_flow_switch_case_labels_clear(&case_labels);
         result = EqualityError;
         goto cleanup;
@@ -414,8 +661,8 @@ static int test_switch_case_on_register(void) {
 
     for (size_t l = 0; l < 3; l++) {
         if (case_labels.labels[l] != l + 1) {
-            printf("Expected label %zu for case 1, got %" PRIu64 "\n", l + 1,
-                   case_labels.labels[l]);
+            fprintf(stderr, "Expected label %zu for case 1, got %" PRIu64 "\n", l + 1,
+                    case_labels.labels[l]);
             qk_control_flow_switch_case_labels_clear(&case_labels);
             result = EqualityError;
             goto cleanup;
@@ -426,22 +673,23 @@ static int test_switch_case_on_register(void) {
     // Test case 2: A label and DEFAULT ((1<<64)-1, DEFAULT)
     case_labels = qk_control_flow_switch_case_labels_uint(cf_inst, 2);
     if (case_labels.num_labels != 1) {
-        printf("Expected one label for case 2, got %zu\n", case_labels.num_labels);
+        fprintf(stderr, "Expected one label for case 2, got %zu\n", case_labels.num_labels);
         qk_control_flow_switch_case_labels_clear(&case_labels);
         result = EqualityError;
         goto cleanup;
     }
+    qk_control_flow_switch_case_labels_clear(&case_labels);
 
     bool is_default = qk_control_flow_switch_is_case_default(cf_inst, 1);
     if (is_default) {
-        printf("Expected case 1 to not be default, but it is\n");
+        fprintf(stderr, "Expected case 1 to not be default, but it is\n");
         result = EqualityError;
         goto cleanup;
     }
 
     is_default = qk_control_flow_switch_is_case_default(cf_inst, 2);
     if (!is_default) {
-        printf("Expected case 2 to be default, but it is not\n");
+        fprintf(stderr, "Expected case 2 to be default, but it is not\n");
         result = EqualityError;
         goto cleanup;
     }
@@ -464,34 +712,34 @@ static int test_while_on_bit(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 3, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get while loop instruction\n");
+        fprintf(stderr, "Failed to get while loop instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_While) {
-        printf("Expected While, got %u\n", kind);
+        fprintf(stderr, "Expected While, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
     if (cond_type != QkConditionType_ClBit) {
-        printf("Expected QkConditionType_ClBit, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_ClBit, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionBitInfo bit_info = qk_control_flow_condition_bit_info(cf_inst);
     if (bit_info.clbit != 1) {
-        printf("Expected clbit 1, got %u\n", bit_info.clbit);
+        fprintf(stderr, "Expected clbit 1, got %u\n", bit_info.clbit);
         result = EqualityError;
         goto cleanup;
     }
 
     if (bit_info.condition != false) {
-        printf("Expected condition false, got %d\n", bit_info.condition);
+        fprintf(stderr, "Expected condition false, got %d\n", bit_info.condition);
         result = EqualityError;
         goto cleanup;
     }
@@ -514,35 +762,42 @@ static int test_while_on_register(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 4, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get while loop instruction\n");
+        fprintf(stderr, "Failed to get while loop instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_While) {
-        printf("Expected While, got %u\n", kind);
+        fprintf(stderr, "Expected While, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
     if (cond_type != QkConditionType_ClReg) {
-        printf("Expected QkConditionType_ClReg, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_ClReg, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkClassicalRegister *reg = qk_control_flow_condition_reg(cf_inst);
     if (reg == NULL) {
-        printf("Expected non-null classical register\n");
+        fprintf(stderr, "Expected non-null classical register\n");
         result = NullptrError;
         goto cleanup;
     }
 
     uint64_t cond_val = qk_control_flow_condition_reg_cond_uint(cf_inst);
     if (cond_val != 7) {
-        printf("Expected condition value 7, got %" PRIu64 "\n", cond_val);
+        fprintf(stderr, "Expected condition value 7, got %" PRIu64 "\n", cond_val);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkBigUint cond_val_biguint = qk_control_flow_condition_reg_cond_biguint(cf_inst);
+    if (!(cond_val_biguint.num_limbs == 1 && cond_val_biguint.limbs[0] == 7)) {
+        fprintf(stderr, "Expected condition value 7, got %" PRIu64 "\n", cond_val);
         result = EqualityError;
         goto cleanup;
     }
@@ -565,28 +820,28 @@ static int test_while_on_expr(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 5, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get while loop instruction\n");
+        fprintf(stderr, "Failed to get while loop instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_While) {
-        printf("Expected While, got %u\n", kind);
+        fprintf(stderr, "Expected While, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
     if (cond_type != QkConditionType_Expr) {
-        printf("Expected QkConditionType_Expr, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_Expr, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkExprNode *expr = qk_control_flow_condition_expr(cf_inst);
     if (expr == NULL) {
-        printf("Expected non-null expression\n");
+        fprintf(stderr, "Expected non-null expression\n");
         result = NullptrError;
         goto cleanup;
     }
@@ -610,28 +865,28 @@ static int test_switch_case_on_bit(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 6, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get switch instruction\n");
+        fprintf(stderr, "Failed to get switch instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_Switch) {
-        printf("Expected Switch, got %u\n", kind);
+        fprintf(stderr, "Expected Switch, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_switch_target_type(cf_inst);
     if (cond_type != QkConditionType_ClBit) {
-        printf("Expected QkConditionType_ClBit, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_ClBit, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     uint32_t condition_bit = qk_control_flow_switch_target_bit(cf_inst);
     if (condition_bit != 0) {
-        printf("Expected condition bit 0, got %u\n", condition_bit);
+        fprintf(stderr, "Expected condition bit 0, got %u\n", condition_bit);
         result = EqualityError;
         goto cleanup;
     }
@@ -655,28 +910,28 @@ static int test_switch_case_on_expr(void) {
 
     cf_inst = qk_circuit_get_control_flow_instruction(circuit, 7, NULL);
     if (cf_inst == NULL) {
-        printf("Failed to get switch instruction\n");
+        fprintf(stderr, "Failed to get switch instruction\n");
         result = NullptrError;
         goto cleanup;
     }
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_Switch) {
-        printf("Expected Switch, got %u\n", kind);
+        fprintf(stderr, "Expected Switch, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkConditionType cond_type = qk_control_flow_switch_target_type(cf_inst);
     if (cond_type != QkConditionType_Expr) {
-        printf("Expected QkConditionType_Expr, got %d\n", cond_type);
+        fprintf(stderr, "Expected QkConditionType_Expr, got %d\n", cond_type);
         result = EqualityError;
         goto cleanup;
     }
 
     const QkExprNode *expr = qk_control_flow_switch_target_expr(cf_inst);
     if (expr == NULL) {
-        printf("Expected non-null expression\n");
+        fprintf(stderr, "Expected non-null expression\n");
         result = NullptrError;
         goto cleanup;
     }
@@ -689,25 +944,57 @@ cleanup:
     return result;
 }
 
-// Test a for-loop statement over a range like this in Python:
-// with qc.for_loop(range(1,10,3), expr.Var.new("v"), types.Uint(8)):
-//      qc.y(0)
+// Test a for loop with a loop variable, constructed like this in Python:
+// v = expr.Var.new("v", types.Uint(8))
+// body = QuantumCircuit(2, inputs=[v])
+// body.cx(0, 1)
+// qc = QuantumCircuit(3)
+// qc.for_loop(range(1, 10, 3), v, body, [2, 0], [])
 static int test_for_loop_over_range(void) {
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkCircuit *circuit = qk_circuit_new(3, 0);
+    QkCircuit *body = qk_circuit_new(2, 0);
 
-    QkControlFlowInstruction *cf_inst = qk_circuit_get_control_flow_instruction(circuit, 8, NULL);
+    uint32_t body_qubits[2] = {0, 1};
+    QkExprTypeInfo type_info = {QkExprType_Uint, 8};
+    QkVar *var = qk_var_new("v", type_info);
+    if (!inner_test_add_input_var(body, var)) {
+        fprintf(stderr, "Failed to add the loop variable to the body\n");
+        result = RuntimeError;
+        qk_circuit_free(body);
+        body = NULL;
+        goto cleanup;
+    }
+
+    qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+
+    QkLoopParamValue loop_param = {.variable = var};
+
+    uint32_t qubits[2] = {2, 0};
+
+    QkLoopRange range = {.start = 1, .stop = 10, .step = 3};
+    QkExitCode exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                                     QkLoopParamKind_Variable, &loop_param);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected the for-loop to be appended, got exit code %u\n", exit_code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    size_t for_loop_idx = qk_circuit_num_instructions(circuit) - 1;
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, for_loop_idx, NULL);
 
     QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
     if (kind != QkControlFlowKind_ForLoop) {
-        printf("Expected ForLoop, got %u\n", kind);
+        fprintf(stderr, "Expected ForLoop, got %u\n", kind);
         result = EqualityError;
         goto cleanup;
     }
 
     QkLoopCollectionType collection_type = qk_control_flow_loop_collection_type(cf_inst);
     if (collection_type != QkLoopCollectionType_Range) {
-        printf("Expected a Range collection type, got %u\n", collection_type);
+        fprintf(stderr, "Expected a Range collection type, got %u\n", collection_type);
         result = EqualityError;
         goto cleanup;
     }
@@ -715,16 +1002,18 @@ static int test_for_loop_over_range(void) {
     int64_t start, stop, step;
     qk_control_flow_loop_range(cf_inst, &start, &stop, &step);
     if (start != 1 || stop != 10 || step != 3) {
-        printf("Expected a for-loop over Range(1,10,3), got Range(%" PRIi64 ",%" PRIi64 ",%" PRIi64
-               ")\n",
-               start, stop, step);
+        fprintf(stderr,
+                "Expected a for-loop over Range(1,10,3), got Range(%" PRIi64 ",%" PRIi64 ",%" PRIi64
+                ")\n",
+                start, stop, step);
         result = EqualityError;
         goto cleanup;
     }
 
     QkLoopParamKind param_kind = qk_control_flow_loop_param_kind(cf_inst);
     if (param_kind != QkLoopParamKind_Variable) {
-        printf("Expected loop parameter kind to be QkLoopParamKind_Variable, got %d\n", param_kind);
+        fprintf(stderr, "Expected loop parameter kind to be QkLoopParamKind_Variable, got %d\n",
+                param_kind);
         result = EqualityError;
         goto cleanup;
     }
@@ -732,7 +1021,7 @@ static int test_for_loop_over_range(void) {
     const QkVar *loop_var = qk_control_flow_loop_variable(cf_inst);
     char *var_name = qk_var_name(loop_var);
     if (strcmp(var_name, "v") != 0) {
-        printf("Expected var name to be v, got %s\n", var_name);
+        fprintf(stderr, "Expected var name to be v, got %s\n", var_name);
         result = EqualityError;
         qk_str_free(var_name);
         goto cleanup;
@@ -741,6 +1030,373 @@ static int test_for_loop_over_range(void) {
 
 cleanup:
     qk_control_flow_instruction_free(cf_inst);
+    qk_var_free(var);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test a for loop over a range with a loop parameter, constructed like this in Python:
+// i = Parameter("i")
+// body = QuantumCircuit(2)
+// body.rx(i, 0)
+// body.cx(0, 1)
+// qc = QuantumCircuit(3)
+// qc.for_loop(range(0, 5, 1), i, body, [2, 0], [])
+static int test_build_for_loop_over_range(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(3, 0);
+    QkParam *param = qk_param_new_symbol("i");
+    QkCircuit *body = qk_circuit_new(2, 0);
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    uint32_t body_qubits[2] = {0, 1};
+    const QkParam *rx_params[1] = {param};
+    qk_circuit_parameterized_gate(body, QkGate_RX, body_qubits, rx_params);
+    qk_param_free(param);
+    qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+
+    QkSymbolInfo symbol = {.ty = QkSymbolType_Standalone, .name = "i", .index = 0};
+    QkLoopParamValue loop_param = {.symbol = &symbol};
+
+    uint32_t qubits[2] = {2, 0};
+
+    QkLoopRange range = {.start = 0, .stop = 5, .step = 1};
+    QkExitCode exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                                     QkLoopParamKind_Parameter, &loop_param);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected the for-loop to be appended, got exit code %u\n", exit_code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    if (qk_circuit_num_instructions(circuit) != 1) {
+        fprintf(stderr, "Expected 1 instruction, got %zu\n", qk_circuit_num_instructions(circuit));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (qk_control_flow_kind(cf_inst) != QkControlFlowKind_ForLoop) {
+        fprintf(stderr, "Expected ForLoop, got %u\n", qk_control_flow_kind(cf_inst));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkCircuit *block = qk_control_flow_block_circuit(cf_inst, 0);
+    if (qk_circuit_num_instructions(block) != 2) {
+        fprintf(stderr, "Expected the copied body to hold 2 instructions, got %zu\n",
+                qk_circuit_num_instructions(block));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const uint32_t *qubit_map = qk_control_flow_qubit_map(cf_inst);
+    if (qubit_map[0] != 2 || qubit_map[1] != 0) {
+        fprintf(stderr, "Expected the body's qubits to map onto [2, 0], got [%u, %u]\n",
+                qubit_map[0], qubit_map[1]);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkLoopCollectionType collection_type = qk_control_flow_loop_collection_type(cf_inst);
+    if (collection_type != QkLoopCollectionType_Range) {
+        fprintf(stderr, "Expected a Range collection type, got %u\n", collection_type);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    int64_t start, stop, step;
+    qk_control_flow_loop_range(cf_inst, &start, &stop, &step);
+    if (start != 0 || stop != 5 || step != 1) {
+        fprintf(stderr,
+                "Expected a for-loop over Range(0,5,1), got Range(%" PRIi64 ",%" PRIi64 ",%" PRIi64
+                ")\n",
+                start, stop, step);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_control_flow_loop_param_kind(cf_inst) != QkLoopParamKind_Parameter) {
+        fprintf(stderr, "Expected loop parameter kind to be QkLoopParamKind_Parameter, got %d\n",
+                qk_control_flow_loop_param_kind(cf_inst));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkSymbolInfo symbol_info = qk_control_flow_loop_symbol_info(cf_inst);
+    if (strcmp(symbol_info.name, "i") != 0) {
+        fprintf(stderr, "Expected loop parameter name to be i, got %s\n", symbol_info.name);
+        result = EqualityError;
+    }
+    qk_str_free(symbol_info.name);
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test a for loop over elements with a loop parameter, constructed like this in Python:
+// i = Parameter("i")
+// body = QuantumCircuit(2)
+// body.rx(i, 0)
+// body.cx(0, 1)
+// qc = QuantumCircuit(2)
+// qc.for_loop([1, 3, 7], i, body, [0, 1], [])
+static int test_build_for_loop_over_elements(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    QkParam *param = qk_param_new_symbol("i");
+    QkCircuit *body = qk_circuit_new(2, 0);
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    uint32_t body_qubits[2] = {0, 1};
+    const QkParam *rx_params[1] = {param};
+    qk_circuit_parameterized_gate(body, QkGate_RX, body_qubits, rx_params);
+    qk_param_free(param);
+    qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+
+    ptrdiff_t values[3] = {1, 3, 7};
+    QkLoopElements elements = {values, 3};
+    QkSymbolInfo symbol = {.ty = QkSymbolType_Standalone, .name = "i", .index = 0};
+    QkLoopParamValue loop_param = {.symbol = &symbol};
+
+    uint32_t qubits[2] = {0, 1};
+
+    QkExitCode exit_code = qk_circuit_for_loop_elements(circuit, body, qubits, NULL, elements,
+                                                        QkLoopParamKind_Parameter, &loop_param);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected the for-loop to be appended, got exit code %u\n", exit_code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (qk_control_flow_kind(cf_inst) != QkControlFlowKind_ForLoop) {
+        fprintf(stderr, "Expected ForLoop, got %u\n", qk_control_flow_kind(cf_inst));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkLoopCollectionType collection_type = qk_control_flow_loop_collection_type(cf_inst);
+    if (collection_type != QkLoopCollectionType_List) {
+        fprintf(stderr, "Expected a List collection type, got %u\n", collection_type);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkLoopElements out_elements = qk_control_flow_loop_elements(cf_inst);
+    if (out_elements.len != 3 || out_elements.elements[0] != 1 || out_elements.elements[1] != 3 ||
+        out_elements.elements[2] != 7) {
+        fprintf(stderr, "Expected the loop to iterate over [1, 3, 7]\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_control_flow_loop_param_kind(cf_inst) != QkLoopParamKind_Parameter) {
+        fprintf(stderr, "Expected loop parameter kind to be QkLoopParamKind_Parameter, got %d\n",
+                qk_control_flow_loop_param_kind(cf_inst));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test a for loop without a loop parameter, so the body's parameter becomes a parameter of the
+// outer circuit, constructed like this in Python:
+// i = Parameter("i")
+// body = QuantumCircuit(2)
+// body.rx(i, 0)
+// qc = QuantumCircuit(2)
+// qc.for_loop([1, 3, 7], None, body, [0, 1], [])
+static int test_build_for_loop_without_loop_param(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    QkParam *param = qk_param_new_symbol("i");
+    QkCircuit *body = qk_circuit_new(2, 0);
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    uint32_t body_qubits[2] = {0, 1};
+    const QkParam *rx_params[1] = {param};
+    qk_circuit_parameterized_gate(body, QkGate_RX, body_qubits, rx_params);
+    qk_param_free(param);
+
+    ptrdiff_t values[3] = {1, 3, 7};
+    QkLoopElements elements = {values, 3};
+    uint32_t qubits[2] = {0, 1};
+
+    QkExitCode exit_code = qk_circuit_for_loop_elements(circuit, body, qubits, NULL, elements,
+                                                        QkLoopParamKind_NoLoopParam, NULL);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected the for-loop to be appended, got exit code %u\n", exit_code);
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (qk_control_flow_loop_param_kind(cf_inst) != QkLoopParamKind_NoLoopParam) {
+        fprintf(stderr, "Expected loop parameter kind to be QkLoopParamKind_NoLoopParam, got %d\n",
+                qk_control_flow_loop_param_kind(cf_inst));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_circuit_num_param_symbols(circuit) != 1) {
+        fprintf(stderr,
+                "Expected the body's parameter to be a parameter of the outer circuit, got %zu\n",
+                qk_circuit_num_param_symbols(circuit));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test the error codes returned for an invalid range or loop parameter.
+static int test_build_for_loop_invalid_input(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    QkCircuit *body = qk_circuit_new(2, 0);
+
+    uint32_t qubits[2] = {0, 1};
+
+    QkLoopRange range = {.start = 0, .stop = 5, .step = 0};
+    QkExitCode exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                                     QkLoopParamKind_NoLoopParam, NULL);
+    if (exit_code != QkExitCode_ZeroLoopStep) {
+        fprintf(stderr, "Expected QkExitCode_ZeroLoopStep for a zero step, got exit code %u\n",
+                exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    range = (QkLoopRange){.start = 0, .stop = 5, .step = 1};
+    body = qk_circuit_new(2, 0);
+    QkSymbolInfo symbol = {.ty = QkSymbolType_Standalone, .name = "i", .index = 0};
+    QkLoopParamValue loop_param = {.symbol = &symbol};
+    exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                          QkLoopParamKind_Parameter, &loop_param);
+    if (exit_code != QkExitCode_ParameterError) {
+        fprintf(
+            stderr,
+            "Expected QkExitCode_ParameterError for a loop parameter that the body does not use, "
+            "got exit code %u\n",
+            exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    body = qk_circuit_new(2, 0);
+    symbol = (QkSymbolInfo){.ty = QkSymbolType_Standalone, .name = "\xff", .index = 0};
+    loop_param = (QkLoopParamValue){.symbol = &symbol};
+    range = (QkLoopRange){.start = 0, .stop = 5, .step = 1};
+    exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                          QkLoopParamKind_Parameter, &loop_param);
+    if (exit_code != QkExitCode_CInputError) {
+        fprintf(
+            stderr,
+            "Expected QkExitCode_CInputError for a loop parameter name that is not valid UTF-8, "
+            "got exit code %u\n",
+            exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_circuit_num_instructions(circuit) != 0) {
+        fprintf(stderr, "Expected no instruction to be appended, got %zu\n",
+                qk_circuit_num_instructions(circuit));
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test the error codes returned for an invalid loop variable.
+static int test_build_for_loop_invalid_loop_variable(void) {
+    int result = Ok;
+    QkCircuit *circuit = qk_circuit_new(3, 0);
+    QkCircuit *body = qk_circuit_new(2, 0);
+
+    QkExprTypeInfo type_info = {QkExprType_Bool, 0};
+    QkVar *var = qk_var_new("v", type_info);
+
+    QkLoopParamValue loop_param = {.variable = var};
+    uint32_t qubits[2] = {2, 0};
+
+    QkLoopRange range = {.start = 0, .stop = 5, .step = 1};
+    QkExitCode exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                                     QkLoopParamKind_Variable, &loop_param);
+    if (exit_code != QkExitCode_InvalidLoopVariable) {
+        fprintf(
+            stderr,
+            "Expected QkExitCode_InvalidLoopVariable for a bool loop variable, got exit code %u\n",
+            exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    qk_var_free(var);
+    type_info = (QkExprTypeInfo){QkExprType_Uint, 8};
+    var = qk_var_new("v", type_info);
+    loop_param = (QkLoopParamValue){.variable = var};
+    body = qk_circuit_new(2, 0);
+
+    range = (QkLoopRange){.start = 0, .stop = 5, .step = 1};
+    exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                          QkLoopParamKind_Variable, &loop_param);
+    if (exit_code != QkExitCode_LoopVariableMismatch) {
+        fprintf(stderr,
+                "Expected QkExitCode_LoopVariableMismatch for a loop variable the body does not "
+                "declare, got exit code %u\n",
+                exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    body = qk_circuit_new(2, 0);
+    if (!inner_test_add_input_var(body, var)) {
+        fprintf(stderr, "Failed to add the loop variable to the body\n");
+        result = RuntimeError;
+        qk_circuit_free(body);
+        body = NULL;
+        goto cleanup;
+    }
+
+    range = (QkLoopRange){.start = 0, .stop = 5, .step = 1};
+    exit_code = qk_circuit_for_loop_range(circuit, body, qubits, NULL, range,
+                                          QkLoopParamKind_NoLoopParam, NULL);
+    if (exit_code != QkExitCode_LoopVariableMismatch) {
+        fprintf(stderr,
+                "Expected QkExitCode_LoopVariableMismatch for a body with an input variable "
+                "but no loop variable, got exit code %u\n",
+                exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_circuit_num_instructions(circuit) != 0) {
+        fprintf(stderr, "Expected no instruction to be appended, got %zu\n",
+                qk_circuit_num_instructions(circuit));
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_var_free(var);
     qk_circuit_free(circuit);
     return result;
 }
@@ -755,8 +1411,8 @@ static int test_while_on_register_large_condition(void) {
 
     uint64_t cond_bit_width = qk_control_flow_condition_reg_cond_bit_width(cf_inst);
     if (cond_bit_width <= 64) {
-        printf("Expected condition width to be larger than 64 bits, got %" PRIu64 "\n",
-               cond_bit_width);
+        fprintf(stderr, "Expected condition width to be larger than 64 bits, got %" PRIu64 "\n",
+                cond_bit_width);
         result = EqualityError;
         goto cleanup;
     }
@@ -771,6 +1427,11 @@ int test_control_flow(void) {
     int num_failed = 0;
 
     num_failed += RUN_TEST(test_box_and_bit_mapping);
+    num_failed += RUN_TEST(test_box_without_duration);
+    num_failed += RUN_TEST(test_box_with_duration_expr);
+    num_failed += RUN_TEST(test_box_duration_dt);
+    num_failed += RUN_TEST(test_box_index);
+    num_failed += RUN_TEST(test_box_errors);
     num_failed += RUN_TEST(test_for_nested_break_continue);
     num_failed += RUN_TEST(test_switch_case_on_register);
     num_failed += RUN_TEST(test_while_on_bit);
@@ -780,6 +1441,11 @@ int test_control_flow(void) {
     num_failed += RUN_TEST(test_switch_case_on_expr);
     num_failed += RUN_TEST(test_for_loop_over_range);
     num_failed += RUN_TEST(test_while_on_register_large_condition);
+    num_failed += RUN_TEST(test_build_for_loop_over_range);
+    num_failed += RUN_TEST(test_build_for_loop_over_elements);
+    num_failed += RUN_TEST(test_build_for_loop_invalid_input);
+    num_failed += RUN_TEST(test_build_for_loop_invalid_loop_variable);
+    num_failed += RUN_TEST(test_build_for_loop_without_loop_param);
 
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);

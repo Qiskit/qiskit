@@ -10,35 +10,52 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use hashbrown::hash_map::Entry;
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
+use indexmap::map::Entry;
 use num_complex::Complex64;
-use std::sync::{Arc, atomic};
+use std::sync::Arc;
+
+#[cfg(feature = "py")]
+use std::sync::atomic;
 use thiserror::Error;
+#[cfg(feature = "py")]
 use uuid::Uuid;
 
+#[cfg(feature = "py")]
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::{
     PyDeprecationWarning, PyRuntimeError, PyTypeError, PyValueError, PyZeroDivisionError,
 };
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::sync::PyOnceLock;
+#[cfg(feature = "py")]
 use pyo3::types::{
     IntoPyDict, PyComplex, PyFloat, PyInt, PyIterator, PyList, PyNotImplemented, PySet, PyString,
     PyTuple,
 };
+#[cfg(feature = "py")]
 use pyo3::{IntoPyObjectExt, intern};
 
+#[cfg(feature = "py")]
 use crate::circuit_data::CircuitError;
+#[cfg(feature = "py")]
 use crate::imports::{BUILTIN_HASH, SYMPIFY_PARAMETER_EXPRESSION, UUID, WARNINGS_WARN};
-use crate::parameter::symbol_expr::{self, SymbolExpr, SymbolVector};
+#[cfg(feature = "py")]
+use crate::parameter::symbol_expr::SymbolVector;
+use crate::parameter::symbol_expr::{self, SymbolExpr};
+#[cfg(feature = "py")]
 use crate::parameter::symbol_parser::parse_expression;
-use qiskit_util::IndexSet;
+use qiskit_util::{IndexMap, IndexSet};
 
-use super::symbol_expr::{SYMEXPR_EPSILON, Symbol, Value};
+#[cfg(feature = "py")]
+use super::symbol_expr::SYMEXPR_EPSILON;
+use super::symbol_expr::{Symbol, Value};
 
 /// Errors for dealing with parameters and parameter expressions.
 #[derive(Error, Debug)]
@@ -65,6 +82,7 @@ pub enum ParameterError {
     DerivativeNotSupported(String),
 }
 
+#[cfg(feature = "py")]
 impl From<ParameterError> for PyErr {
     fn from(value: ParameterError) -> Self {
         match value {
@@ -93,8 +111,9 @@ pub struct ParameterExpression {
     // The symbolic expression.
     expr: SymbolExpr,
     // A map keeping track of all symbols, with their name. This map *must* have
-    // exactly one entry per symbol used in the expression (no more, no less).
-    name_map: HashMap<String, Symbol>,
+    // exactly one entry per symbol used in the expression (no more, no less).  We track a
+    // deterministic order because it's used for iteration occasionally.
+    name_map: IndexMap<String, Symbol>,
 }
 
 impl Hash for ParameterExpression {
@@ -106,7 +125,7 @@ impl Hash for ParameterExpression {
 
 impl PartialEq for ParameterExpression {
     fn eq(&self, other: &Self) -> bool {
-        self.expr.eq(&other.expr)
+        self.expr == other.expr && self.name_map == other.name_map
     }
 }
 
@@ -117,7 +136,7 @@ impl Default for ParameterExpression {
     fn default() -> Self {
         Self {
             expr: SymbolExpr::Value(Value::Int(0)),
-            name_map: HashMap::new(), // no parameters, hence empty name map
+            name_map: Default::default(),
         }
     }
 }
@@ -194,7 +213,7 @@ impl ParameterExpression {
         for symbol in unused {
             replay.push(OPReplay {
                 op: OpCode::MUL,
-                lhs: Some(ParameterValueType::Parameter(PyParameter(Arc::new(symbol)))),
+                lhs: Some(ParameterValueType::Parameter(Arc::new(symbol))),
                 rhs: Some(ParameterValueType::Int(0)),
             });
             replay.push(OPReplay {
@@ -211,6 +230,7 @@ impl ParameterExpression {
 // the Python classes Parameter and ParameterVector are subclasses of
 // ParameterExpression and the default trait impl would not handle the specialization
 // there.
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for ParameterExpression {
     type Target = PyParameterExpression;
     type Output = Bound<'py, Self::Target>;
@@ -240,7 +260,7 @@ impl ParameterExpression {
     ///
     /// Caution: The caller **guarantees** that ``name_map`` is consistent with ``expr``.
     /// If uncertain, call [Self::from_symbol_expr], which automatically builds the correct name map.
-    pub fn new(expr: SymbolExpr, name_map: HashMap<String, Symbol>) -> Self {
+    pub fn new(expr: SymbolExpr, name_map: IndexMap<String, Symbol>) -> Self {
         Self { expr, name_map }
     }
 
@@ -248,13 +268,15 @@ impl ParameterExpression {
     pub fn from_symbol(symbol: Symbol) -> Self {
         Self {
             expr: SymbolExpr::Symbol(Arc::new(symbol.clone())),
-            name_map: [(symbol.repr(false), symbol)].into(),
+            name_map: [(symbol.repr(false), symbol)].into_iter().collect(),
         }
     }
 
     pub fn from_arc_symbol(symbol: Arc<Symbol>) -> Self {
         Self {
-            name_map: [(symbol.repr(false), Symbol::clone(&*symbol))].into(),
+            name_map: [(symbol.repr(false), Symbol::clone(&*symbol))]
+                .into_iter()
+                .collect(),
             expr: SymbolExpr::Symbol(symbol),
         }
     }
@@ -580,12 +602,12 @@ impl ParameterExpression {
     /// * `Err(ParameterError)` - An error if the substitution failed.
     pub fn subs(
         &self,
-        map: &HashMap<Symbol, Self>,
+        map: &IndexMap<Symbol, Self>,
         allow_unknown_parameters: bool,
     ) -> Result<Self, ParameterError> {
         // Build the outgoing name map. In the process we check for any duplicates.
-        let mut name_map: HashMap<String, Symbol> = HashMap::new();
-        let mut symbol_map: HashMap<Symbol, SymbolExpr> = HashMap::new();
+        let mut name_map: IndexMap<String, Symbol> = Default::default();
+        let mut symbol_map: IndexMap<Symbol, SymbolExpr> = Default::default();
 
         // If we don't allow for unknown parameters, check if there are any.
         if !allow_unknown_parameters {
@@ -604,28 +626,23 @@ impl ParameterExpression {
             if let Some(replacement) = map.get(symbol) {
                 // If yes, update the name_map. This also checks for duplicates.
                 for (replacement_name, replacement_symbol) in replacement.name_map.iter() {
-                    if let Some(duplicate) = name_map.get(replacement_name) {
-                        // If a symbol with the same name already exists, check whether it is
-                        // the same symbol (fine) or a different symbol with the same name (conflict)!
-                        if duplicate != replacement_symbol {
-                            return Err(ParameterError::NameConflict);
-                        }
-                    } else {
-                        // SAFETY: We know the key does not exist yet.
-                        unsafe {
-                            name_map.insert_unique_unchecked(
-                                replacement_name.clone(),
-                                replacement_symbol.clone(),
-                            )
-                        };
+                    if name_map
+                        .get(replacement_name)
+                        .is_some_and(|duplicate| duplicate != replacement_symbol)
+                    {
+                        // If a symbol with the same name already exists, check whether it is the
+                        // same symbol (fine) or a different symbol with the same name (conflict)!
+                        return Err(ParameterError::NameConflict);
                     }
+                    name_map.insert(replacement_name.clone(), replacement_symbol.clone());
                 }
 
                 // If we got until here, there were no duplicates, so we are safe to
                 // add this symbol to the internal replacement map.
                 symbol_map.insert(symbol.clone(), replacement.expr.clone());
             } else {
-                // no replacement for this symbol, carry on
+                // no replacement for this symbol, but it can still have conflicts with already
+                // added symbols.
                 match name_map.entry(name.clone()) {
                     Entry::Occupied(duplicate) => {
                         if duplicate.get() != symbol {
@@ -662,7 +679,7 @@ impl ParameterExpression {
     /// * `Err(ParameterError)` - An error if binding failed.
     pub fn bind(
         &self,
-        map: &HashMap<&Symbol, Value>,
+        map: &IndexMap<&Symbol, Value>,
         allow_unknown_parameters: bool,
     ) -> Result<Self, ParameterError> {
         // The set of symbols we will bind. Used twice, hence pre-computed here.
@@ -711,7 +728,7 @@ impl ParameterExpression {
         }?;
 
         // update the name map by removing the bound parameters
-        let bound_name_map: HashMap<String, Symbol> = self
+        let bound_name_map: IndexMap<String, Symbol> = self
             .name_map
             .iter()
             .filter(|(_, symbol)| !bind_symbols.contains(symbol))
@@ -734,7 +751,7 @@ impl ParameterExpression {
     ///
     /// * `Ok(HashMap<String, Symbol>)` - The merged name map.
     /// * `Err(ParameterError)` - An error if there was a name conflict.
-    fn merged_name_map(&self, other: &Self) -> Result<HashMap<String, Symbol>, ParameterError> {
+    fn merged_name_map(&self, other: &Self) -> Result<IndexMap<String, Symbol>, ParameterError> {
         let mut merged = self.name_map.clone();
         for (name, param) in other.name_map.iter() {
             match merged.get(name) {
@@ -744,8 +761,7 @@ impl ParameterExpression {
                     }
                 }
                 None => {
-                    // SAFETY: We ensured the key is unique
-                    let _ = unsafe { merged.insert_unique_unchecked(name.clone(), param.clone()) };
+                    merged.insert(name.clone(), param.clone());
                 }
             }
         }
@@ -757,7 +773,7 @@ impl From<Value> for ParameterExpression {
     fn from(value: Value) -> Self {
         Self {
             expr: SymbolExpr::Value(value),
-            name_map: HashMap::new(),
+            name_map: Default::default(),
         }
     }
 }
@@ -766,6 +782,7 @@ impl From<Value> for ParameterExpression {
 ///
 /// This is backed by Qiskit's symbolic expression engine and a cache
 /// for the parameters inside the expression.
+#[cfg(feature = "py")]
 #[pyclass(
     subclass,
     module = "qiskit._accelerate.circuit",
@@ -777,6 +794,7 @@ pub struct PyParameterExpression {
     pub inner: ParameterExpression,
 }
 
+#[cfg(feature = "py")]
 impl Default for PyParameterExpression {
     /// The default constructor returns zero.
     fn default() -> Self {
@@ -786,18 +804,21 @@ impl Default for PyParameterExpression {
     }
 }
 
+#[cfg(feature = "py")]
 impl fmt::Display for PyParameterExpression {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.inner.fmt(f)
     }
 }
 
+#[cfg(feature = "py")]
 impl From<ParameterExpression> for PyParameterExpression {
     fn from(value: ParameterExpression) -> Self {
         Self { inner: value }
     }
 }
 
+#[cfg(feature = "py")]
 impl PyParameterExpression {
     /// Attempt to extract a `PyParameterExpression` from a bound `PyAny`.
     ///
@@ -816,7 +837,7 @@ impl PyParameterExpression {
         if let Ok(i) = ob.cast::<PyInt>() {
             Ok(ParameterExpression::new(
                 SymbolExpr::Value(Value::from(i.extract::<i64>()?)),
-                HashMap::new(),
+                Default::default(),
             )
             .into())
         } else if let Ok(r) = ob.cast::<PyFloat>() {
@@ -824,13 +845,13 @@ impl PyParameterExpression {
             if r.is_infinite() || r.is_nan() {
                 return Err(ParameterError::InvalidValue.into());
             }
-            Ok(ParameterExpression::new(SymbolExpr::Value(Value::from(r)), HashMap::new()).into())
+            Ok(ParameterExpression::from(Value::from(r)).into())
         } else if let Ok(c) = ob.cast::<PyComplex>() {
             let c: Complex64 = c.extract()?;
             if c.is_infinite() || c.is_nan() {
                 return Err(ParameterError::InvalidValue.into());
             }
-            Ok(ParameterExpression::new(SymbolExpr::Value(Value::from(c)), HashMap::new()).into())
+            Ok(ParameterExpression::from(Value::from(c)).into())
         } else if let Ok(parameter) = ob.cast::<PyParameter>() {
             Ok(ParameterExpression::from_symbol(Symbol::clone(&parameter.borrow().0)).into())
         } else {
@@ -853,6 +874,7 @@ impl PyParameterExpression {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyParameterExpression {
     /// Simplify the expression. This, for example, attempts to cancel
@@ -867,8 +889,8 @@ impl PyParameterExpression {
     /// parameters, or by loading via QPY.
     #[new]
     #[pyo3(signature = (name_map, expr))]
-    pub fn py_new(name_map: HashMap<String, PyParameter>, expr: String) -> PyResult<Self> {
-        let symbol_map: HashMap<String, Symbol> = name_map
+    pub fn py_new(name_map: IndexMap<String, PyParameter>, expr: String) -> PyResult<Self> {
+        let symbol_map: IndexMap<String, Symbol> = name_map
             .iter()
             .map(|(string, param)| (string.clone(), Symbol::clone(&param.0)))
             .collect();
@@ -909,6 +931,19 @@ impl PyParameterExpression {
     }
 
     /// Return a SymPy equivalent of this expression.
+    ///
+    /// .. note::
+    ///
+    ///   This is for interoperability only. Qiskit will not accept or work with raw Sympy or
+    ///   Symengine expressions in its parameters, because they do not contain the tracking
+    ///   information used in circuit-parameter binding and assignment.
+    ///
+    /// .. warning::
+    ///
+    ///   This method will pass strings from the expression to SymPy which is
+    ///   inherently unsafe as SymPy heavily relies on Python's :func:`.eval`
+    ///   function for the processing of strings. This method is not safe to
+    ///   use with untrusted input.
     ///
     /// Returns:
     ///     A SymPy equivalent of this expression.
@@ -1037,7 +1072,7 @@ impl PyParameterExpression {
     ///     The derivative as either a constant numeric value or a symbolic
     ///     :class:`.ParameterExpression`.
     pub fn gradient(&self, py: Python, param: &PyParameter) -> PyResult<Py<PyAny>> {
-        let d_expr = self.inner.derivative(&param.0)?;
+        let d_expr = ParameterExpression::from_symbol_expr(self.inner.derivative(&param.0)?.expr);
 
         // try converting to value and return as built-in numeric type
         match d_expr.try_to_value(false) {
@@ -1085,7 +1120,7 @@ impl PyParameterExpression {
     #[pyo3(signature = (parameter_map, allow_unknown_parameters=false))]
     pub fn py_subs(
         &self,
-        parameter_map: HashMap<PyParameter, Self>,
+        parameter_map: IndexMap<PyParameter, Self>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Self> {
         // reduce the map to a HashMap<Symbol, ParameterExpression>
@@ -1124,7 +1159,7 @@ impl PyParameterExpression {
     #[pyo3(signature = (parameter_values, allow_unknown_parameters=false))]
     pub fn py_bind(
         &self,
-        parameter_values: HashMap<PyParameter, Bound<PyAny>>,
+        parameter_values: IndexMap<PyParameter, Bound<PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Self> {
         // reduce the map to a HashMap<Symbol, Value>
@@ -1164,7 +1199,8 @@ impl PyParameterExpression {
     #[pyo3(name = "bind_all")]
     #[pyo3(signature = (values, *))]
     pub fn py_bind_all(&self, values: Bound<PyAny>) -> PyResult<Value> {
-        let mut partial_map = HashMap::with_capacity(self.inner.name_map.len());
+        let mut partial_map =
+            IndexMap::with_capacity_and_hasher(self.inner.name_map.len(), Default::default());
         for symbol in self.inner.name_map.values() {
             let py_parameter = symbol.clone().into_pyobject(values.py())?;
             partial_map.insert(symbol, values.get_item(py_parameter)?.extract()?);
@@ -1214,16 +1250,21 @@ impl PyParameterExpression {
     }
 
     pub fn __eq__(&self, rhs: &Bound<PyAny>) -> PyResult<bool> {
-        if let Ok(rhs) = Self::extract_coerce(rhs.as_borrowed()) {
-            match rhs.inner.expr {
-                SymbolExpr::Value(v) => match self.inner.try_to_value(false) {
-                    Ok(e) => Ok(e == v),
-                    Err(_) => Ok(false),
-                },
-                _ => Ok(self.inner.expr == rhs.inner.expr),
-            }
-        } else {
-            Ok(false)
+        let Ok(rhs) = Self::extract_coerce(rhs.as_borrowed()) else {
+            return Ok(false);
+        };
+
+        // We must compare name maps explicitly since we won't perform this check for two values.
+        if self.inner.name_map != rhs.inner.name_map {
+            return Ok(false);
+        }
+
+        match rhs.inner.expr {
+            SymbolExpr::Value(v) => match self.inner.try_to_value(false) {
+                Ok(e) => Ok(e == v),
+                Err(_) => Ok(false),
+            },
+            _ => Ok(self.inner == rhs.inner),
         }
     }
 
@@ -1498,6 +1539,7 @@ impl PyParameterExpression {
 ///         bc = qc.assign_parameters({phi: 3.14})
 ///         bc.measure_all()
 ///         bc.draw("mpl")
+#[cfg(feature = "py")]
 #[pyclass(
     sequence,
     subclass,
@@ -1509,6 +1551,7 @@ impl PyParameterExpression {
 )]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Hash)]
 pub struct PyParameter(pub Arc<Symbol>);
+#[cfg(feature = "py")]
 impl From<Symbol> for PyParameter {
     fn from(val: Symbol) -> Self {
         Self(Arc::new(val))
@@ -1517,6 +1560,7 @@ impl From<Symbol> for PyParameter {
 
 // This needs to be implemented manually, since PyO3 does not provide this conversion
 // for subclasses.
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for PyParameter {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -1536,6 +1580,7 @@ impl<'py> IntoPyObject<'py> for PyParameter {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyParameter {
     /// Args:
@@ -1610,7 +1655,7 @@ impl PyParameter {
     pub fn py_subs<'py>(
         &self,
         py: Python<'py>,
-        parameter_map: HashMap<PyParameter, Bound<'py, PyAny>>,
+        parameter_map: IndexMap<PyParameter, Bound<'py, PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         // We implement this method on this class, and do not defer to the parent, such
@@ -1644,7 +1689,7 @@ impl PyParameter {
     pub fn py_bind<'py>(
         &self,
         py: Python<'py>,
-        parameter_values: HashMap<PyParameter, Bound<'py, PyAny>>,
+        parameter_values: IndexMap<PyParameter, Bound<'py, PyAny>>,
         allow_unknown_parameters: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         // Returns PyAny to cover Parameter and ParameterExpression(value).
@@ -1710,19 +1755,20 @@ impl PyParameter {
 /// .. note::
 ///     There is very little reason to ever construct this class directly.  Objects of this type are
 ///     automatically constructed efficiently as part of creating a :class:`.ParameterVector`.
+#[cfg(feature = "py")]
 #[pyclass(
     sequence,
     subclass,
     module="qiskit._accelerate.circuit",
     extends=PyParameter,
     name="ParameterVectorElement",
-    skip_from_py_object
 )]
 #[derive(Clone, Debug, Eq, PartialEq, PartialOrd)]
 // This carries no data in Rust space; `PyParameter`/`Symbol` already has it all.  It's just a
 // Python type-level marker.  Nothing in Rust space should actually use this.
 pub(crate) struct PyParameterVectorElement;
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyParameterVectorElement {
     #[new]
@@ -1807,11 +1853,11 @@ impl PyParameterVectorElement {
 /// index.
 ///
 /// This class fulfills the :class:`collections.abc.Sequence` interface.
+#[cfg(feature = "py")]
 #[pyclass(
     sequence,
     module = "qiskit._accelerate.circuit",
-    name = "ParameterVector",
-    skip_from_py_object
+    name = "ParameterVector"
 )]
 pub struct PyParameterVector {
     base: Arc<SymbolVector>,
@@ -1820,6 +1866,7 @@ pub struct PyParameterVector {
     /// Cache of the parameter list.
     params: PyOnceLock<Py<PyList>>,
 }
+#[cfg(feature = "py")]
 impl PyParameterVector {
     pub fn new(base: Arc<SymbolVector>) -> Self {
         Self {
@@ -1829,6 +1876,7 @@ impl PyParameterVector {
         }
     }
 }
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyParameterVector {
     #[new]
@@ -1960,6 +2008,7 @@ impl PyParameterVector {
 }
 
 /// Try to extract a Uuid from a Python object, which could be a Python UUID or int.
+#[cfg(feature = "py")]
 fn uuid_from_py(uuid: Bound<PyAny>) -> PyResult<Uuid> {
     let int = if uuid.is_exact_instance(UUID.get_bound(uuid.py())) {
         uuid.getattr("int")?
@@ -1970,6 +2019,7 @@ fn uuid_from_py(uuid: Bound<PyAny>) -> PyResult<Uuid> {
 }
 
 /// Convert a Rust Uuid object to a Python UUID object.
+#[cfg(feature = "py")]
 fn uuid_to_py(py: Python<'_>, uuid: Uuid) -> PyResult<Bound<'_, PyAny>> {
     let uuid = uuid.as_u128();
     let kwargs = [("int", uuid)].into_py_dict(py)?;
@@ -1978,12 +2028,48 @@ fn uuid_to_py(py: Python<'_>, uuid: Uuid) -> PyResult<Bound<'_, PyAny>> {
 
 /// A singular parameter value used for QPY serialization. This covers anything
 /// but a [PyParameterExpression], which is represented by [None] in the serialization.
-#[derive(IntoPyObject, FromPyObject, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub enum ParameterValueType {
     Int(i64),
     Float(f64),
     Complex(Complex64),
-    Parameter(PyParameter),
+    Parameter(Arc<Symbol>),
+}
+
+#[cfg(feature = "py")]
+impl<'a, 'py> FromPyObject<'a, 'py> for ParameterValueType {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        if let Ok(as_int) = obj.extract() {
+            Ok(ParameterValueType::Int(as_int))
+        } else if let Ok(as_float) = obj.extract() {
+            Ok(ParameterValueType::Float(as_float))
+        } else if let Ok(as_complex) = obj.extract() {
+            Ok(ParameterValueType::Complex(as_complex))
+        } else {
+            let as_expr: PyParameter = obj.extract()?;
+            Ok(ParameterValueType::Parameter(as_expr.0))
+        }
+    }
+}
+
+#[cfg(feature = "py")]
+impl<'py> IntoPyObject<'py> for ParameterValueType {
+    type Target = PyAny;
+
+    type Output = Bound<'py, PyAny>;
+
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        match self {
+            ParameterValueType::Int(int) => int.into_bound_py_any(py),
+            ParameterValueType::Float(float) => float.into_bound_py_any(py),
+            ParameterValueType::Complex(complex) => complex.into_bound_py_any(py),
+            ParameterValueType::Parameter(symbol) => PyParameter(symbol).into_bound_py_any(py),
+        }
+    }
 }
 
 impl ParameterValueType {
@@ -1995,7 +2081,7 @@ impl ParameterValueType {
                 Value::Complex(c) => Some(ParameterValueType::Complex(c)),
             }
         } else if let SymbolExpr::Symbol(symbol) = expr {
-            Some(Self::Parameter(PyParameter(symbol.clone())))
+            Some(Self::Parameter(symbol.clone()))
         } else {
             // ParameterExpressions have the value None, as they must be constructed
             None
@@ -2006,7 +2092,7 @@ impl ParameterValueType {
 impl From<ParameterValueType> for ParameterExpression {
     fn from(value: ParameterValueType) -> Self {
         match value {
-            ParameterValueType::Parameter(PyParameter(symbol)) => {
+            ParameterValueType::Parameter(symbol) => {
                 let expr = SymbolExpr::Symbol(symbol);
                 Self::from_symbol_expr(expr)
             }
@@ -2026,7 +2112,10 @@ impl From<ParameterValueType> for ParameterExpression {
     }
 }
 
-#[pyclass(module = "qiskit._accelerate.circuit", from_py_object)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.circuit", from_py_object)
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum OpCode {
@@ -2071,11 +2160,12 @@ unsafe impl ::bytemuck::CheckedBitPattern for OpCode {
 unsafe impl ::bytemuck::NoUninit for OpCode {}
 
 impl OpCode {
-    pub fn from_u8(value: u8) -> PyResult<OpCode> {
-        Ok(bytemuck::checked::cast::<u8, OpCode>(value))
+    pub fn try_from_u8(value: u8) -> Result<OpCode, bytemuck::checked::CheckedCastError> {
+        bytemuck::checked::try_cast::<u8, OpCode>(value)
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl OpCode {
     #[new]
@@ -2103,7 +2193,10 @@ impl OpCode {
 }
 
 // enum for QPY replay
-#[pyclass(sequence, module = "qiskit._accelerate.circuit", from_py_object)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(sequence, module = "qiskit._accelerate.circuit", from_py_object)
+)]
 #[derive(Clone, Debug)]
 pub struct OPReplay {
     pub op: OpCode,
@@ -2111,6 +2204,7 @@ pub struct OPReplay {
     pub rhs: Option<ParameterValueType>,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl OPReplay {
     #[new]
@@ -2158,10 +2252,10 @@ impl OPReplay {
 ///     - sub_expr: The sub expression, on whose symbols we restrict the name map.
 fn filter_name_map(
     sub_expr: &SymbolExpr,
-    name_map: &HashMap<String, Symbol>,
+    name_map: &IndexMap<String, Symbol>,
 ) -> ParameterExpression {
     let sub_symbols: HashSet<&Symbol> = sub_expr.iter_symbols().collect();
-    let restricted_name_map: HashMap<String, Symbol> = name_map
+    let restricted_name_map = name_map
         .iter()
         .filter(|(_, symbol)| sub_symbols.contains(*symbol))
         .map(|(name, symbol)| (name.clone(), symbol.clone()))
@@ -2175,7 +2269,7 @@ fn filter_name_map(
 
 fn qpy_replay_inner(
     expr: &ParameterExpression,
-    name_map: &HashMap<String, Symbol>,
+    name_map: &IndexMap<String, Symbol>,
     replay: &mut Vec<OPReplay>,
     unused: &mut IndexSet<Symbol>,
 ) {
@@ -2231,8 +2325,15 @@ fn qpy_replay_inner(
             // recurse on the parameter expressions
             let lhs = filter_name_map(lhs, name_map);
             let rhs = filter_name_map(rhs, name_map);
-            qpy_replay_inner(&lhs, name_map, replay, unused);
-            qpy_replay_inner(&rhs, name_map, replay, unused);
+            // If the extracted value resolved into a concrete value, we don't need to recurse
+            // into it, since its computed value will be stored along
+            // with the operation in the replay.
+            if matches!(lhs_value, Some(ParameterValueType::Parameter(_)) | None) {
+                qpy_replay_inner(&lhs, name_map, replay, unused);
+            }
+            if matches!(rhs_value, Some(ParameterValueType::Parameter(_)) | None) {
+                qpy_replay_inner(&rhs, name_map, replay, unused);
+            }
 
             // add the expression to the replay
             match lhs_value {
@@ -2322,5 +2423,14 @@ fn qpy_replay_inner(
                 }
             }
         }
+    }
+}
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_op_code_from_u8_invalid_input() {
+        assert!(OpCode::try_from_u8(123).is_err())
     }
 }

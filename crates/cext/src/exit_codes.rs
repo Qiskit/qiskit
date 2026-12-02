@@ -44,6 +44,12 @@ pub enum ExitCode {
     DuplicateIndexError = 104,
     /// Invalid ``QkOperationKind``.
     InvalidOperationKind = 105,
+    /// The step of a for loop range is zero.
+    ZeroLoopStep = 106,
+    /// The loop variable of a for loop is not ``Uint``-typed.
+    InvalidLoopVariable = 107,
+    /// The loop variable does not match the body's input variable.
+    LoopVariableMismatch = 108,
     /// Error related to arithmetic operations or similar.
     ArithmeticError = 200,
     /// Mismatching number of qubits.
@@ -82,6 +88,10 @@ pub enum ExitCode {
     CircuitError = 800,
     /// Incorrect delay unit added to the circuit. Use specialized function.
     IncorrectDelayUnit = 801,
+    /// CustomOperation error
+    CustomOperation = 900,
+    /// Repeated vtable slot error
+    CustomOperationRepeatedSlot = 901,
 }
 
 impl From<ArithmeticError> for ExitCode {

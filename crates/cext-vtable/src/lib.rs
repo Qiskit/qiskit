@@ -27,7 +27,8 @@ pub static FUNCTIONS_CIRCUIT: ExportedFunctions =
         .add_child(105, &dag::FUNCTIONS)
         .add_child(205, &param::FUNCTIONS)
         .add_child(255, &circuit_library::FUNCTIONS)
-        .add_child(305, &classical_expr::FUNCTIONS);
+        .add_child(305, &classical_expr::FUNCTIONS)
+        .add_child(380, &operations::FUNCTIONS);
 pub static FUNCTIONS_QI: ExportedFunctions =
     ExportedFunctions::empty().add_child(0, &sparse_observable::FUNCTIONS);
 pub static FUNCTIONS_QPY: ExportedFunctions = ExportedFunctions::leaves(20, || {
@@ -45,6 +46,7 @@ pub static FUNCTIONS_QPY: ExportedFunctions = ExportedFunctions::leaves(20, || {
     ]
 });
 pub use transpiler::FUNCTIONS as FUNCTIONS_TRANSPILE;
+pub static FUNCTIONS_MIR: ExportedFunctions = ExportedFunctions::empty();
 
 // Below this line is close to a mirror of the actual `cext` structure.  Ideally, all of the
 // above exports would be locally within `cext` itself, but that has problems with needing to
@@ -157,6 +159,13 @@ mod circuit {
             export_fn!(qk_circuit_view_instruction),
             export_fn!(qk_circuit_delay_dt),
             export_fn!(qk_circuit_delay_unit),
+            export_fn!(qk_circuit_custom_operation),
+            export_fn!(qk_control_flow_condition_reg_cond_biguint),
+            export_fn!(qk_circuit_box),
+            export_fn!(qk_circuit_box_duration_info),
+            export_fn!(qk_circuit_box_duration_expr),
+            export_fn!(qk_circuit_for_loop_range),
+            export_fn!(qk_circuit_for_loop_elements),
         ]
     });
 }
@@ -230,6 +239,11 @@ mod dag {
             export_fn!(qk_dag_global_phase),
             export_fn!(qk_dag_set_global_phase),
             export_fn!(qk_dag_view_instruction),
+            export_fn!(qk_dag_apply_custom_operation),
+            export_fn!(qk_dag_apply_pauli_product_rotation),
+            export_fn!(qk_dag_apply_pauli_product_measurement),
+            export_fn!(qk_dag_op_node_pauli_product_rotation),
+            export_fn!(qk_dag_op_node_pauli_product_measurement),
         ]
     });
 }
@@ -270,6 +284,21 @@ mod param {
             export_fn!(qk_param_stride),
             export_fn!(qk_param_as_int),
             export_fn!(qk_param_kind),
+        ]
+    });
+}
+
+mod operations {
+    use crate::impl_::prelude::*;
+    #[cfg(feature = "addr")]
+    use qiskit_cext::operations::*;
+
+    pub static FUNCTIONS: ExportedFunctions = ExportedFunctions::leaves(50, || {
+        vec![
+            export_fn!(qk_custom_operation_vtable_new),
+            export_fn!(qk_custom_operation_vtable_free),
+            export_fn!(qk_custom_operation_new),
+            export_fn!(qk_custom_operation_free),
         ]
     });
 }
@@ -558,6 +587,20 @@ mod classical_expr {
             export_fn!(qk_var_name),
             export_fn!(qk_var_type_info),
             export_fn!(qk_stretch_name),
+            export_fn!(qk_value_biguint),
+            export_fn!(qk_biguint_clear),
+            export_fn!(qk_var_new),
+            export_fn!(qk_var_free),
+            export_fn!(qk_stretch_new),
+            export_fn!(qk_stretch_free),
+            export_fn!(qk_value_new_duration),
+            export_fn!(qk_value_new_float),
+            export_fn!(qk_value_new_uint),
+            export_fn!(qk_value_new_biguint),
+            export_fn!(qk_value_free),
+            export_fn!(qk_var_kind),
+            export_fn!(qk_var_clbit),
+            export_fn!(qk_var_register),
         ]
     });
 }

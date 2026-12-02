@@ -15,7 +15,7 @@ use std::ptr;
 
 use super::{CPass, CompilationError, IrHandle};
 use crate::ExitCode;
-use crate::pointers::{ExposesOwnedPointers, const_ptr_as_ref, expose_by_box, mut_ptr_as_ref};
+use crate::pointers::{ExposesOwnedPointers, expose_by_box};
 use anyhow::anyhow;
 use qiskit_passmanager::{Pass, PassManager, Task};
 
@@ -68,13 +68,13 @@ pub unsafe extern "C" fn qk_passmanager_push_pass(
     pass: *mut CPass,
 ) -> ExitCode {
     // SAFETY: per documentation, `pm` points to a valid `PassManager`.
-    let pm = unsafe { mut_ptr_as_ref(pm) };
+    let pm = unsafe { &mut *pm };
     // SAFETY: per documentation, `pass` points to a valid owned `CPass`.
     let pass = unsafe { CPass::steal(pass) };
-    pm.try_push_task(Task::Transformation(pass as Box<dyn Pass>))
-        .map_err(|_| ExitCode::IncompatibleTypes)
-        .err()
-        .unwrap_or(ExitCode::Success)
+    match pm.try_push_task(Task::Transformation(pass as Box<dyn Pass>)) {
+        Ok(()) => ExitCode::Success,
+        Err(_) => ExitCode::IncompatibleTypes,
+    }
 }
 
 // TODO: should we move the "expose" logic into the core `qiskit-passmanager` crate, and remove the
@@ -104,10 +104,10 @@ pub unsafe extern "C" fn qk_passmanager_push_pass(
 ///
 /// Behavior is undefined if any of the following are violated:
 ///
-/// * `pm` is a valid pointer to  `QkPassManager`.
+/// * `pm` is a valid pointer to a `QkPassManager`.
 /// * `ir` is an owning data pointer of the type indicated by `ir_in_handle`.
-/// * `ir_in_handle` points a valid `IrHandle`.
-/// * `ir_out_handle` points a valid `IrHandle`.
+/// * `ir_in_handle` points to a valid `IrHandle`.
+/// * `ir_out_handle` points to a valid `IrHandle`.
 /// * `error` is either null, or points to a storage location valid for a single write of one
 ///   `QkCompilationError *`.
 #[unsafe(no_mangle)]
@@ -119,9 +119,9 @@ pub unsafe extern "C" fn qk_passmanager_run_simple(
     error: *mut *mut CompilationError,
 ) -> *mut c_void {
     // SAFETY: Per documentation, `pm` is non-null and valid
-    let pm = unsafe { mut_ptr_as_ref(pm) };
-    let ir_in_handle = unsafe { const_ptr_as_ref(ir_in_handle) };
-    let ir_out_handle = unsafe { const_ptr_as_ref(ir_out_handle) };
+    let pm = unsafe { &mut *pm };
+    let ir_in_handle = unsafe { &*ir_in_handle };
+    let ir_out_handle = unsafe { &*ir_out_handle };
     let ir = unsafe { ir_in_handle.0.steal(ir) };
 
     let parse_error = |e| {
@@ -142,6 +142,6 @@ pub unsafe extern "C" fn qk_passmanager_run_simple(
                 ir_out_handle.0.leak(ir_out)
             }
         }
-        Err(e) => parse_error(e),
+        Err(e) => parse_error(e.into()),
     }
 }
