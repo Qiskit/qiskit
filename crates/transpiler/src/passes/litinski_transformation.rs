@@ -27,8 +27,8 @@ use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::{BlocksMode, Clbit, Qubit, VarsMode};
 
 use super::common::{
-    MINIMUM_TOL, average_gate_fidelity_below_tol, is_angle_close_to_multiple_of_pi_k,
-    sparse_paulis_commute,
+    MINIMUM_TOL, SparsePauliView, average_gate_fidelity_below_tol,
+    is_angle_close_to_multiple_of_pi_k, sparse_paulis_commute,
 };
 use crate::TranspilerError;
 use num_complex::Complex64;
@@ -99,11 +99,11 @@ enum PauliBasedEntry {
 }
 
 impl PauliBasedEntry {
-    /// The Pauli of the entry in the sparse ZX format `(z, x, qubits)`.
-    fn sparse_pauli(&self) -> (&[bool], &[bool], &[u32]) {
+    /// The Pauli of the entry (as SparsePauliView)
+    fn sparse_pauli(&self) -> SparsePauliView<'_, u32> {
         match self {
-            Self::Rotation { ppr, qubits } => (&ppr.z, &ppr.x, qubits),
-            Self::Measurement { ppm, qubits, .. } => (&ppm.z, &ppm.x, qubits),
+            Self::Rotation { ppr, qubits } => SparsePauliView::new(&ppr.z, &ppr.x, qubits),
+            Self::Measurement { ppm, qubits, .. } => SparsePauliView::new(&ppm.z, &ppm.x, qubits),
         }
     }
 }
@@ -704,6 +704,12 @@ fn add_ppr(
         return;
     }
 
+    let new = SparsePauliView {
+        z: &ppr.z,
+        x: &ppr.x,
+        qargs: &qubits,
+    };
+
     for entry in state.pauli_based_ops.iter_mut().rev() {
         let Some(existing) = entry.as_ref() else {
             // The entry has already been removed.
@@ -773,8 +779,7 @@ fn add_ppr(
             return;
         }
 
-        let (entry_z, entry_x, entry_qubits) = existing.sparse_pauli();
-        if !sparse_paulis_commute(&ppr.z, &ppr.x, &qubits, entry_z, entry_x, entry_qubits) {
+        if !sparse_paulis_commute(&new, &existing.sparse_pauli()) {
             break;
         }
     }

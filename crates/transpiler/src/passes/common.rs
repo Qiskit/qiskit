@@ -74,32 +74,54 @@ pub fn is_angle_close_to_multiple_of_pi_k(
     }
 }
 
-/// Check whether two sparse Paulis commute.
-///
-/// Each Pauli is given in the sparse ZX format, that is by its Z and X components and the
+/// Pauli representation in the sparse ZX format, that is by its Z and X components and the
 /// indices of the qubits it acts on.
+#[derive(Debug, Clone)]
+pub struct SparsePauliView<'a, T> {
+    /// Pauli Z-component
+    pub z: &'a [bool],
+
+    /// Pauli X-component
+    pub x: &'a [bool],
+
+    /// Qubit indices
+    pub qargs: &'a [T],
+}
+
+impl<'a, T> SparsePauliView<'a, T> {
+    /// Create a view of a Pauli in the sparse ZX format.
+    #[inline]
+    pub fn new(z: &'a [bool], x: &'a [bool], qargs: &'a [T]) -> Self {
+        debug_assert_eq!(
+            z.len(),
+            qargs.len(),
+            "z-component and qargs differ in length"
+        );
+        debug_assert_eq!(
+            x.len(),
+            qargs.len(),
+            "x-component and qargs differ in length"
+        );
+        Self { z, x, qargs }
+    }
+}
+
+/// Check whether two sparse Paulis commute.
 ///
 /// The qubit indices of each Pauli must be sorted. This allows to check commutation in
 /// linear time, by computing the parity of anti-commuting terms on the common qubits.
-pub fn sparse_paulis_commute<T: Ord>(
-    z1: &[bool],
-    x1: &[bool],
-    qargs1: &[T],
-    z2: &[bool],
-    x2: &[bool],
-    qargs2: &[T],
-) -> bool {
+pub fn sparse_paulis_commute<T: Ord>(p: &SparsePauliView<T>, q: &SparsePauliView<T>) -> bool {
     let mut parity = false;
-    let (n1, n2) = (qargs1.len(), qargs2.len());
-    let (mut i1, mut i2) = (0, 0);
-    while i1 < n1 && i2 < n2 {
-        match qargs1[i1].cmp(&qargs2[i2]) {
-            std::cmp::Ordering::Less => i1 += 1,
-            std::cmp::Ordering::Greater => i2 += 1,
+    let (np, nq) = (p.qargs.len(), q.qargs.len());
+    let (mut ip, mut iq) = (0, 0);
+    while ip < np && iq < nq {
+        match p.qargs[ip].cmp(&q.qargs[iq]) {
+            std::cmp::Ordering::Less => ip += 1,
+            std::cmp::Ordering::Greater => iq += 1,
             std::cmp::Ordering::Equal => {
-                parity ^= (x1[i1] && z2[i2]) ^ (z1[i1] && x2[i2]);
-                i1 += 1;
-                i2 += 1;
+                parity ^= (p.x[ip] && q.z[iq]) ^ (p.z[ip] && q.x[iq]);
+                ip += 1;
+                iq += 1;
             }
         }
     }
@@ -108,7 +130,7 @@ pub fn sparse_paulis_commute<T: Ord>(
 
 #[cfg(test)]
 mod tests {
-    use super::sparse_paulis_commute;
+    use super::{SparsePauliView, sparse_paulis_commute};
 
     // Sparse ZX format of single-qubit Paulis: (z, x).
     const X: (bool, bool) = (false, true);
@@ -125,9 +147,11 @@ mod tests {
         };
         let (z1, x1, q1) = split(p1);
         let (z2, x2, q2) = split(p2);
-        let result = sparse_paulis_commute(&z1, &x1, &q1, &z2, &x2, &q2);
+        let sp1 = SparsePauliView::new(&z1, &x1, &q1);
+        let sp2 = SparsePauliView::new(&z2, &x2, &q2);
+        let result = sparse_paulis_commute(&sp1, &sp2);
         // Commutation is symmetric.
-        assert_eq!(result, sparse_paulis_commute(&z2, &x2, &q2, &z1, &x1, &q1));
+        assert_eq!(result, sparse_paulis_commute(&sp2, &sp1));
         result
     }
 
