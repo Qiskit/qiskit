@@ -77,7 +77,7 @@ pub fn is_angle_close_to_multiple_of_pi_k(
 /// Pauli representation in the sparse ZX format, that is by its Z and X components and the
 /// indices of the qubits it acts on.
 #[derive(Debug, Clone)]
-pub struct SparsePauliView<'a, T> {
+pub(crate) struct SparsePauliView<'a, T> {
     /// Pauli Z-component
     pub z: &'a [bool],
 
@@ -110,7 +110,7 @@ impl<'a, T> SparsePauliView<'a, T> {
 ///
 /// The qubit indices of each Pauli must be sorted. This allows to check commutation in
 /// linear time, by computing the parity of anti-commuting terms on the common qubits.
-pub fn sparse_paulis_commute<T: Ord>(p: &SparsePauliView<T>, q: &SparsePauliView<T>) -> bool {
+pub(crate) fn sparse_paulis_commute<T: Ord>(p: &SparsePauliView<T>, q: &SparsePauliView<T>) -> bool {
     let mut parity = false;
     let (np, nq) = (p.qargs.len(), q.qargs.len());
     let (mut ip, mut iq) = (0, 0);
