@@ -207,7 +207,7 @@ impl From<*mut ()> for PauliStringInner {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
@@ -362,24 +362,6 @@ Z Component: {:032b}
             self.0.x_component(),
             self.0.z_component()
         )
-    }
-}
-
-impl Clone for PauliString {
-    fn clone(&self) -> Self {
-        if self.0.is_inline() {
-            PauliString(self.0)
-        } else {
-            todo!()
-        }
-    }
-}
-
-impl Drop for PauliString {
-    fn drop(&mut self) {
-        if !self.0.is_inline() {
-            todo!()
-        }
     }
 }
 
