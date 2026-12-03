@@ -15,18 +15,24 @@
 //! A value is a dense array over one of a fixed set of [`DType`]s. Its type pairs a dtype with a
 //! shape whose axes are each either a fixed size or a size bounded above ([`Dim`]).
 
+mod bits;
 mod broadcast;
 mod dtype;
 mod error;
+mod pauli;
 mod rng;
 mod tensor_type;
 mod value;
 
+pub use bits::BitTensor;
 pub use broadcast::broadcast_shape;
 pub use dtype::{DType, promotion};
 pub use error::TensorError;
+pub use pauli::PauliTensor;
 pub use rng::{KeyTensor, PrngKind};
-pub use tensor_type::{Dim, TensorType, broadcast_dims, broadcast_dims_to, require_static};
+pub use tensor_type::{
+    Dim, TensorType, broadcast_dims, broadcast_dims_to, dim_shape, require_static,
+};
 pub use value::Tensor;
 
 pub(crate) use tensor_type::fmt_shape;
