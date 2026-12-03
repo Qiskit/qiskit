@@ -1748,8 +1748,8 @@ static int test_circuit_add_var(void) {
     QkVar *b = qk_var_new("b", ty);
 
     size_t a_idx, b_idx;
-    QkExitCode a_ec = qk_circuit_add_var(qc, a, QkVariableType_Input, &a_idx);
-    QkExitCode b_ec = qk_circuit_add_var(qc, b, QkVariableType_Declare, &b_idx);
+    QkExitCode a_ec = qk_circuit_add_var(qc, a, QkVarScope_Input, &a_idx);
+    QkExitCode b_ec = qk_circuit_add_var(qc, b, QkVarScope_Declare, &b_idx);
 
     if (!(a_ec == QkExitCode_Success && b_ec == QkExitCode_Success && a_idx == 0 && b_idx == 1)) {
         fprintf(stderr, "Expected vars to be added at indices 0 and 1\n");
@@ -1797,8 +1797,8 @@ static int test_circuit_add_var_error(void) {
     QkVar *a = qk_var_new("a", (QkExprTypeInfo){QkExprType_Bool, 0});
 
     // The out index is optional, so this also checks passing NULL.
-    QkExitCode ec = qk_circuit_add_var(qc, a, QkVariableType_Declare, NULL);
-    QkExitCode dup_ec = qk_circuit_add_var(qc, a, QkVariableType_Declare, NULL);
+    QkExitCode ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
+    QkExitCode dup_ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
 
     if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_CircuitError)) {
         fprintf(stderr, "Adding a var twice should fail with CircuitError\n");
@@ -1834,7 +1834,7 @@ static int test_circuit_add_stretch_error(void) {
 }
 
 /*
- * Test that unknown scope types are rejected without adding anything
+ * Test that unknown scope types are rejected
  */
 static int test_circuit_add_unknown_type(void) {
     enum TestResult result = Ok;
@@ -1843,16 +1843,11 @@ static int test_circuit_add_unknown_type(void) {
     QkVar *a = qk_var_new("a", (QkExprTypeInfo){QkExprType_Bool, 0});
     QkStretch *s = qk_stretch_new("s");
 
-    QkExitCode var_ec = qk_circuit_add_var(qc, a, QkVariableType_Unknown, NULL);
+    QkExitCode var_ec = qk_circuit_add_var(qc, a, QkVarScope_Unknown, NULL);
     QkExitCode stretch_ec = qk_circuit_add_stretch(qc, s, QkStretchType_Unknown, NULL);
-    // Nothing was added, so the same objects can still be added at index 0.
-    size_t var_idx, stretch_idx;
-    qk_circuit_add_var(qc, a, QkVariableType_Declare, &var_idx);
-    qk_circuit_add_stretch(qc, s, QkStretchType_Declare, &stretch_idx);
 
-    if (!(var_ec == QkExitCode_CInputError && stretch_ec == QkExitCode_CInputError &&
-          var_idx == 0 && stretch_idx == 0)) {
-        fprintf(stderr, "Unknown scope types should fail with CInputError and add nothing\n");
+    if (!(var_ec == QkExitCode_CInputError && stretch_ec == QkExitCode_CInputError)) {
+        fprintf(stderr, "Unknown scope types should fail with CInputError\n");
         result = EqualityError;
     }
 

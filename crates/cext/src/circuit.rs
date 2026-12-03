@@ -3808,10 +3808,10 @@ impl From<CBlocksMode> for BlocksMode {
 
 /// @ingroup QkCircuit
 ///
-/// The scope type of a classical variable within a circuit.
+/// The scope of a classical variable within a circuit.
 #[repr(u8)]
-pub enum CVariableType {
-    /// An unknown variable scope type.
+pub enum CVarScope {
+    /// An unknown variable scope.
     Unknown = 0,
     /// An input variable, whose value is provided when the circuit is run.
     Input = 1,
@@ -3821,14 +3821,14 @@ pub enum CVariableType {
     Declare = 3,
 }
 
-impl TryFrom<CVariableType> for VarType {
-    type Error = CVariableType;
-    fn try_from(value: CVariableType) -> Result<Self, Self::Error> {
+impl TryFrom<CVarScope> for VarType {
+    type Error = CVarScope;
+    fn try_from(value: CVarScope) -> Result<Self, Self::Error> {
         match value {
-            CVariableType::Input => Ok(VarType::Input),
-            CVariableType::Capture => Ok(VarType::Capture),
-            CVariableType::Declare => Ok(VarType::Declare),
-            CVariableType::Unknown => Err(value),
+            CVarScope::Input => Ok(VarType::Input),
+            CVarScope::Capture => Ok(VarType::Capture),
+            CVarScope::Declare => Ok(VarType::Declare),
+            CVarScope::Unknown => Err(value),
         }
     }
 }
@@ -3865,7 +3865,7 @@ impl TryFrom<CStretchType> for StretchType {
 /// @param circuit A pointer to the circuit.
 /// @param var A pointer to the variable to add. It must be a standalone variable, i.e.
 ///     not one wrapping a classical bit or register.
-/// @param var_type The scope type of the variable within the circuit.
+/// @param scope The scope of the variable within the circuit.
 /// @param out_var_idx An output parameter that will be set to the index of the added variable
 ///     on success, or ``NULL`` if the index is not needed.
 ///
@@ -3879,7 +3879,7 @@ impl TryFrom<CStretchType> for StretchType {
 /// QkCircuit *qc = qk_circuit_new(0, 0);
 /// QkExprTypeInfo ty = {QkExprType_Bool, 0};
 /// QkVar *var = qk_var_new("a", ty);
-/// qk_circuit_add_var(qc, var, QkVariableType_Declare, NULL);
+/// qk_circuit_add_var(qc, var, QkVarScope_Declare, NULL);
 /// qk_var_free(var);
 /// qk_circuit_free(qc);
 /// ```
@@ -3887,23 +3887,23 @@ impl TryFrom<CStretchType> for StretchType {
 /// # Safety
 ///
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
-/// ``var`` is not a valid, non-null pointer to a `QkVar`, ``var_type`` is not a valid
-/// `QkVariableType`, or ``out_var_idx`` is neither ``NULL`` nor a valid pointer to a ``size_t``.
+/// ``var`` is not a valid, non-null pointer to a `QkVar`, ``scope`` is not a valid
+/// `QkVarScope`, or ``out_var_idx`` is neither ``NULL`` nor a valid pointer to a ``size_t``.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_add_var(
     circuit: *mut CircuitData,
     var: *const expr::Var,
-    var_type: CVariableType,
+    scope: CVarScope,
     out_var_idx: *mut usize,
 ) -> ExitCode {
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
     let var = unsafe { &*var };
-    let Ok(var_type) = VarType::try_from(var_type) else {
+    let Ok(scope) = VarType::try_from(scope) else {
         return ExitCode::CInputError;
     };
 
-    match circuit.add_var(var.clone(), var_type) {
+    match circuit.add_var(var.clone(), scope) {
         Ok(var_idx) => {
             if !out_var_idx.is_null() {
                 // SAFETY: Per documentation, a non-null `out_var_idx` is valid for writes.
