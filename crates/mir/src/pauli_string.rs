@@ -342,6 +342,10 @@ impl From<PauliString> for Vec<Pauli> {
 }
 
 impl fmt::Display for PauliString {
+    // TODO: This needs to be fixed to print nicely before we start using this
+    //       implementation in Mir. For now this is explicitly printing out all
+    //       fields to help with debugging but should change once things
+    //       stabilize a bit.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
