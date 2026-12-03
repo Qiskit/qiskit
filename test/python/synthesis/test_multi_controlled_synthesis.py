@@ -13,11 +13,15 @@
 """Test synthesis algorithms for multi-controlled gates."""
 
 import unittest
+
+from qiskit_aer.backends.compatibility import Statevector
+
 from test import QiskitTestCase, combine
 
 import numpy as np
 from ddt import data, ddt
 
+from qiskit.quantum_info import random_statevector
 from qiskit.circuit import Gate, QuantumCircuit, Parameter
 from qiskit.circuit._utils import _compute_control_matrix, _ctrl_state_to_int
 from qiskit.circuit.library import (
@@ -62,6 +66,8 @@ from qiskit.synthesis.multi_controlled import (
     synth_mcx_1_dirty_kg24,
     synth_mcx_2_clean_kg24,
     synth_mcx_2_dirty_kg24,
+    synth_mcx_1_clean_nzs24,
+    synth_mcx_1_dirty_nzs24,
     synth_mcx_gray_code,
     synth_mcx_n_clean_m15,
     synth_mcx_n_dirty_i15,
@@ -125,6 +131,19 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
             ancilla_qubits,
         )
         self.assertTrue(result)
+
+    def assertEvolutionEquivalent(self, singleton_mc_gate, num_ctrl_qubits: int, synthesized_circuit: QuantumCircuit, clean_ancillas: bool):
+        num_qubits = synthesized_circuit.num_qubits
+        num_main = num_ctrl_qubits + 1 # exactly one target for a singleton mc gate
+        num_anc = num_qubits - num_main
+
+        if clean_ancillas:
+            psi = Statevector.from_label("0" * num_anc).tensor(
+                random_statevector(2 ** num_main, seed=num_ctrl_qubits)
+            )
+        else:
+            psi = random_statevector(2 ** num_qubits, seed=num_ctrl_qubits)
+        self.assertEqual(psi.evolve(synthesized_circuit), psi.evolve(singleton_mc_gate(num_ctrl_qubits)))
 
     @data(0, 1, 2, 3, 4, 5, 6)
     def test_mcp_noaux_v24(self, num_ctrl_qubits: int):
@@ -277,6 +296,37 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
         self.assertSynthesisCorrect(
             XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=False
         )
+
+    @data(0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15)
+    def test_mcx_1_clean_nzs24(self, num_ctrl_qubits: int):
+        """
+        Test synth_mcx_1_clean_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8,
+        and comparing evolutions of synthesized and reference implementation
+        on random state vector for num_ctrl_qubits > 8.
+        """
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        if num_ctrl_qubits <= 8:
+            self.assertSynthesisCorrect(
+                XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=True
+            )
+        else:
+            self.assertEvolutionEquivalent(singleton_mc_gate=MCXGate, num_ctrl_qubits=num_ctrl_qubits, synthesized_circuit=synthesized_circuit, clean_ancillas=True)
+
+    @data(0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 20)
+    def test_mcx_1_dirty_nzs24(self, num_ctrl_qubits: int):
+        """
+        Test synth_mcx_1_dirty_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8,
+        and comparing evolutions of synthesized and reference implementation
+        on random state vector for num_ctrl_qubits > 8.
+        """
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
+        if num_ctrl_qubits <= 8:
+            self.assertSynthesisCorrect(
+                XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=False
+            )
+        else:
+            self.assertEvolutionEquivalent(singleton_mc_gate=MCXGate, num_ctrl_qubits=num_ctrl_qubits, synthesized_circuit=synthesized_circuit, clean_ancillas=False)
+
 
     @data(0, 1, 2, 3, 4, 5, 6, 7, 8)
     def test_mcx_gray_code(self, num_ctrl_qubits: int):
