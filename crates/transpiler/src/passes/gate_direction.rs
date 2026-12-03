@@ -50,7 +50,7 @@ pub enum GateDirectionError {
         .params,
         .qargs
     )]
-    ParametricNoDirection {
+    NoDirection {
         name: String,
         qargs: Vec<Qubit>,
         params: Option<Parameters<Block>>,
@@ -372,7 +372,7 @@ where
             });
             // NOTE: Make sure to update the list of the supported gates if adding more replacements
         } else {
-            return Err(GateDirectionError::ParametricNoDirection {
+            return Err(GateDirectionError::NoDirection {
                 name: packed_inst.op.name().to_string(),
                 params: packed_inst.params.as_deref().cloned(),
                 qargs: op_args.to_vec(),
