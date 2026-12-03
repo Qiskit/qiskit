@@ -1089,7 +1089,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
             time=1,
         )
 
-        expected_label = "exp(-it [(IIXX + IYYI + ZZII), XXII])"
+        expected_label = "exp(-it (IIXX + IYYI + ZZII + XXII))"
 
         self.assertEqual(expected_label, evo.label)
 
