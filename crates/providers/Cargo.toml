@@ -13,6 +13,7 @@ enumflags2.workspace = true
 num-complex.workspace = true
 rand.workspace = true
 rand_philox.workspace = true
+rustworkx-core.workspace = true
 thiserror.workspace = true
 qiskit-circuit.workspace = true
 qiskit-util.workspace = true

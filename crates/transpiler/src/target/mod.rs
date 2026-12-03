@@ -53,11 +53,35 @@ use bounds::AngleBound;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
-#[derive(FromPyObject, Debug, Clone, IntoPyObjectRef)]
+#[derive(Debug, Clone, IntoPyObjectRef)]
 pub enum TargetOperation {
     Normal(NormalOperation),
     Variadic(Py<PyAny>),
 }
+
+// This is implemented manually just for the type hint, it's equivalent to #[derive].
+impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
+    type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation"),
+        pyo3::type_hint_subscript!(
+            <pyo3::types::PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+            pyo3::type_hint_identifier!("qiskit.circuit", "Operation")
+        )
+    );
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        Ok(match ob.extract::<NormalOperation>() {
+            Ok(op) => TargetOperation::Normal(op),
+            Err(_) => TargetOperation::Variadic(ob.to_owned().unbind()),
+        })
+    }
+}
+
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 
 impl TargetOperation {
     /// Get the name of the operation, if any.

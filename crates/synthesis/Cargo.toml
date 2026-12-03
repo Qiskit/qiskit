@@ -62,3 +62,4 @@ tempfile.workspace = true
 [features]
 py = ["qiskit-circuit/py", "dep:pyo3", "dep:numpy", "dep:rustiq-core"]
 cache_pygates = ["qiskit-circuit/cache_pygates", "py"]
+type_stubs = ["pyo3/experimental-inspect"]

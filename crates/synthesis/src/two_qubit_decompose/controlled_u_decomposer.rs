@@ -71,6 +71,13 @@ pub enum RXXEquivalent {
     CustomPython(Py<PyType>),
 }
 
+/// Both variants are returned to Python as a gate class.
+#[cfg(feature = "type_stubs")]
+const RXX_EQUIVALENT_TYPE_HINT: pyo3::inspect::PyStaticExpr = pyo3::type_hint_subscript!(
+    <PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+    pyo3::type_hint_identifier!("qiskit.circuit", "Gate")
+);
+
 impl RXXEquivalent {
     #[cfg(not(feature = "py"))]
     fn matrix(&self, param: f64) -> Array2<Complex64> {
@@ -99,6 +106,8 @@ impl<'a, 'py> IntoPyObject<'py> for &'a RXXEquivalent {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = RXX_EQUIVALENT_TYPE_HINT;
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             RXXEquivalent::Standard(gate) => Ok(gate.get_gate_class(py)?.bind_borrowed(py)),
@@ -111,6 +120,8 @@ impl<'py> IntoPyObject<'py> for RXXEquivalent {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = RXX_EQUIVALENT_TYPE_HINT;
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             RXXEquivalent::Standard(gate) => Ok(gate.get_gate_class(py)?.bind(py).clone()),
