@@ -16,7 +16,7 @@ use ndarray::{ArcArrayD, ArrayD, IxDyn};
 use num_complex::{Complex32, Complex64};
 
 use super::broadcast::{broadcast_elementwise, broadcast_shape};
-use super::{DType, Dim, KeyTensor, TensorError, TensorType, dim_shape};
+use super::{DType, Dim, KeyTensor, PauliTensor, TensorError, TensorType, dim_shape};
 
 /// A tensor of one of the supported dtypes.
 ///
@@ -37,6 +37,7 @@ pub enum Tensor {
     U64(ArcArrayD<u64>),
     Bit(ArcArrayD<u8>), // bool
     Key(KeyTensor),     // prng key
+    Pauli(PauliTensor), // single-qubit pauli
 }
 
 /// Return the error raised when an `op` has no implementation for some type(s).
@@ -58,7 +59,9 @@ fn dtype_error(op: &'static str, lhs: DType, rhs: DType) -> TensorError {
 macro_rules! cast_real {
     ($arr:expr, $src:ty, $target:expr) => {
         match $target {
-            DType::Key(_) => unreachable!("a key target is refused by Tensor::cast"),
+            DType::Key(_) | DType::Pauli => {
+                unreachable!("an opaque target is refused by Tensor::cast")
+            }
             DType::Bit => Tensor::Bit($arr.mapv(|x: $src| u8::from(x != 0 as $src)).into_shared()),
             DType::U8 => Tensor::U8($arr.mapv(|x: $src| x as u8).into_shared()),
             DType::U16 => Tensor::U16($arr.mapv(|x: $src| x as u16).into_shared()),
@@ -121,6 +124,7 @@ impl Tensor {
             Tensor::U8(_) => DType::U8,
             Tensor::Bit(_) => DType::Bit,
             Tensor::Key(keys) => DType::Key(keys.kind()),
+            Tensor::Pauli(_) => DType::Pauli,
         }
     }
 
@@ -141,6 +145,7 @@ impl Tensor {
             Tensor::U8(a) => a.shape(),
             Tensor::Bit(a) => a.shape(),
             Tensor::Key(keys) => keys.shape(),
+            Tensor::Pauli(paulis) => paulis.shape(),
         }
     }
 
@@ -256,6 +261,7 @@ impl Tensor {
             Tensor::U8(a) => broadcast!(U8, a),
             Tensor::Bit(a) => broadcast!(Bit, a),
             Tensor::Key(keys) => keys.broadcast_to(shape).map(Tensor::Key),
+            Tensor::Pauli(paulis) => return paulis.broadcast_to(shape).map(Tensor::Pauli),
         }
         .ok_or_else(|| TensorError::ShapeMismatch {
             lhs: self.shape().to_vec(),
@@ -267,11 +273,12 @@ impl Tensor {
     ///
     /// # Panics
     ///
-    /// Panics if either dtype is a [`DType::Key`] which does not support arithmetic and has an opaque
-    /// value type.
+    /// Panics if either dtype is a [`DType::Key`] or a [`DType::Pauli`], which do not support
+    /// arithmetic and have opaque value types.
     pub fn cast(self, target: DType) -> Tensor {
+        let opaque = |dtype| matches!(dtype, DType::Key(_) | DType::Pauli);
         assert!(
-            self.dtype().prng_kind().is_none() && target.prng_kind().is_none(),
+            !opaque(self.dtype()) && !opaque(target),
             "cannot cast {} to {target}",
             self.dtype()
         );
@@ -279,7 +286,7 @@ impl Tensor {
             return self;
         }
         match &self {
-            Tensor::Key(_) => unreachable!("a key dtype is refused above"),
+            Tensor::Key(_) | Tensor::Pauli(_) => unreachable!("an opaque dtype is refused above"),
             Tensor::Bit(a) | Tensor::U8(a) => cast_real!(a, u8, target),
             Tensor::U16(a) => cast_real!(a, u16, target),
             Tensor::U32(a) => cast_real!(a, u32, target),
@@ -1401,5 +1408,11 @@ mod test {
     #[should_panic(expected = "cannot cast Key<philox4x32> to Key<philox4x32>")]
     fn test_cast_of_a_key_to_its_own_dtype_panics() {
         let _ = key_tensor(&[3]).cast(DType::Key(PrngKind::Philox4x32));
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot cast U32 to Pauli")]
+    fn test_cast_to_a_pauli_panics() {
+        let _ = Tensor::from([1u32, 2]).cast(DType::Pauli);
     }
 }

@@ -87,8 +87,16 @@ enum BasisGatesPerQubit {
     Gates(HashSet<String>),
 }
 
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
+
 impl<'a, 'py> FromPyObject<'a, 'py> for BasisGatesPerQubit {
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <pyo3::types::PyString as pyo3::PyTypeInfo>::TYPE_HINT,
+        <HashSet<String> as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if let Ok(value) = obj.extract::<&str>() {
             if value == "All" {
@@ -112,6 +120,11 @@ impl<'py> IntoPyObject<'py> for BasisGatesPerQubit {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <pyo3::types::PyString as pyo3::PyTypeInfo>::TYPE_HINT,
+        <HashSet<String> as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match self {

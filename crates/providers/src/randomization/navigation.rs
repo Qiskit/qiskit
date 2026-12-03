@@ -10,28 +10,24 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Reading a circuit being randomized one wire and one scope at a time.
-//!
-//! Every pass here works within a single scope. A box that survives lowering is opaque, so the only
-//! way into a body is [`on_every_box`].
-//!
-//! What a walk finds is offered as data rather than as a circuit. A [`ContentKind`] is what one
-//! position looks like to a rule and [`WireContent`] is a wire's worth of them.
+//! Functions to help passes navigate DAG circuits.
+
+#![allow(dead_code)]
 
 use rustworkx_core::petgraph::Direction as PetDirection;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::EdgeRef;
 
-use qiskit_circuit::Qubit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, Wire};
-use qiskit_circuit::operations::{Operation, OperationRef};
+use qiskit_circuit::operations::{ControlFlow, Operation, OperationRef};
 use qiskit_circuit::packed_instruction::PackedInstruction;
+use qiskit_circuit::{Block, Qubit};
 
 use super::Direction;
 use super::emissions::{Collect, Emit};
 
 /// The [`Collect`] this instruction is if it is one.
-pub fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
+pub(crate) fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
     match inst.op.view() {
         OperationRef::CustomOperation(op) => op.downcast_ref::<Collect>(),
         _ => None,
@@ -39,61 +35,56 @@ pub fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
 }
 
 /// The [`Emit`] this instruction is if it is one.
-pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
+pub(crate) fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
     match inst.op.view() {
         OperationRef::CustomOperation(op) => op.downcast_ref::<Emit>(),
         _ => None,
     }
 }
 
-/// The collect at a node.
+/// The collect operation at an index.
 ///
-/// Panics if the node is not a collect. Ask [`as_collect`] where that is still the question.
-pub fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
-    as_collect(dag.dag()[node].unwrap_operation()).expect("only asked of a collect")
+/// Panics if the node is not a collect.
+pub(crate) fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
+    as_collect(dag.dag()[node].unwrap_operation()).expect("node must refer to a collect")
 }
 
 /// Run `pass` on this circuit and on every box body nested in it at any depth.
-pub fn on_every_box(dag: &mut DAGCircuit, pass: &mut impl FnMut(&mut DAGCircuit)) {
-    pass(dag);
-    let blocks: Vec<_> = dag
-        .op_nodes(true)
-        .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
-        .collect();
-    for block in blocks {
-        on_every_box(dag.view_block_mut(block), pass);
-    }
-}
-
-/// The fallible twin of [`on_every_box`].
 ///
 /// The first scope to refuse stops the walk.
-pub fn on_every_box_result<E>(
+pub(crate) fn on_every_box<E>(
     dag: &mut DAGCircuit,
     pass: &mut impl FnMut(&mut DAGCircuit) -> Result<(), E>,
 ) -> Result<(), E> {
     pass(dag)?;
-    let blocks: Vec<_> = dag
+    let bodies: Vec<_> = dag
         .op_nodes(true)
-        .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
+        .flat_map(|(_, inst)| box_bodies(inst).iter().copied())
         .collect();
-    for block in blocks {
-        on_every_box_result(dag.view_block_mut(block), pass)?;
+    for body in bodies {
+        on_every_box(dag.view_block_mut(body), pass)?;
     }
     Ok(())
 }
 
-/// Every collect in this scope in circuit order.
-pub fn collectors(dag: &DAGCircuit) -> Vec<NodeIndex> {
-    dag.topological_op_nodes(false)
-        .filter(|node| as_collect(dag.dag()[*node].unwrap_operation()).is_some())
-        .collect()
+/// The bodies this instruction holds if it is a box, and nothing for any other instruction.
+fn box_bodies(inst: &PackedInstruction) -> &[Block] {
+    match inst.op.view() {
+        OperationRef::ControlFlow(cf) if matches!(cf.control_flow, ControlFlow::Box { .. }) => {
+            inst.blocks_view()
+        }
+        _ => &[],
+    }
 }
 
-/// The next operation node along one wire or `None` at the end of it.
-///
-/// A box is the node reported rather than something stepped into.
-pub fn next_on_wire(
+/// Every collect in this scope in circuit order.
+pub(crate) fn collectors(dag: &DAGCircuit) -> impl Iterator<Item = NodeIndex> {
+    dag.topological_op_nodes(false)
+        .filter(|node| as_collect(dag.dag()[*node].unwrap_operation()).is_some())
+}
+
+/// The index of the next node with type `NodeType::Operation`, if it exists.
+pub(crate) fn next_on_wire(
     dag: &DAGCircuit,
     from: NodeIndex,
     qubit: Qubit,
@@ -115,15 +106,15 @@ pub fn next_on_wire(
 }
 
 /// The wires an instruction is on.
-pub fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
+pub(crate) fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
     dag.qargs_interner()
         .get(dag.dag()[node].unwrap_operation().qubits)
 }
 
-/// The one node every one of `wires` reaches next travelling `direction`.
+/// The node every one of `wires` reaches next travelling `direction`.
 ///
 /// `None` unless all of the wires arrive at the same node.
-pub fn common_next(
+pub(crate) fn common_next(
     dag: &DAGCircuit,
     from: NodeIndex,
     wires: &[Qubit],
@@ -142,21 +133,25 @@ pub fn common_next(
 }
 
 /// The kind of content at a given position.
+///
+/// The "easy" and "hard" designations are as defined in
+/// <https://arxiv.org/abs/1512.01098>, that is, they mark whether or
+/// not an operation is compiled with a random virtual gate.
+///
+/// Operations that are not obviously one of the other three (like barriers)
+/// should typically be marked as hard because they will not naturally be
+/// composable with virtual gates.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
-    /// A gate that can belong to an easy run.
     Easy,
-    /// An emit.
     Emit,
-    /// A collect.
     Collect,
-    /// Hard content. No collect absorbs it and nothing is moved across it.
     Hard,
 }
 
 impl ContentKind {
-    /// What this instruction is.
-    pub fn of(inst: &PackedInstruction) -> Self {
+    /// What kind of content this instruction represents.
+    pub(crate) fn of(inst: &PackedInstruction) -> Self {
         if as_emit(inst).is_some() {
             ContentKind::Emit
         } else if as_collect(inst).is_some() {
@@ -165,19 +160,17 @@ impl ContentKind {
         {
             ContentKind::Easy
         } else {
-            // Every other custom operation included and a box above all. One the user asked for
-            // is opaque so it is content nothing reaches into and nothing moves across.
             ContentKind::Hard
         }
     }
 
     /// Whether a dressing could fold this in.
-    pub fn is_absorbable(self) -> bool {
+    pub(crate) fn is_absorbable(self) -> bool {
         matches!(self, ContentKind::Easy)
     }
 }
 
-/// The content ahead of a position on one wire in the order that wire meets it.
+/// Iterator of a DAGCircuit along a given wire in the given direction.
 pub struct WireContent<'a> {
     dag: &'a DAGCircuit,
     at: NodeIndex,
@@ -187,7 +180,12 @@ pub struct WireContent<'a> {
 
 impl<'a> WireContent<'a> {
     /// The content `wire` meets ahead of the node `from` travelling `direction`.
-    pub fn ahead(dag: &'a DAGCircuit, from: NodeIndex, wire: Qubit, direction: Direction) -> Self {
+    pub(crate) fn ahead(
+        dag: &'a DAGCircuit,
+        from: NodeIndex,
+        wire: Qubit,
+        direction: Direction,
+    ) -> Self {
         WireContent {
             dag,
             at: from,
