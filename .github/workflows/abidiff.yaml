@@ -39,7 +39,7 @@ jobs:
 
       - name: Build baseline
         run: |
-          tag=$(git tag -l | grep -v rc | sort -V | tail -1)
+          tag=$(git -c versionsort.suffix=rc tag -l --sort=-v:refname | head -1)
           git checkout "${tag}"
           make cheader clib-dev
           mv dist/c/lib/libqiskit.so dist/c/lib/libqiskit.so.base
