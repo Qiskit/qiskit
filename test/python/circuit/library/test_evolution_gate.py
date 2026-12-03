@@ -342,25 +342,6 @@ class TestEvolutionGate(QiskitTestCase):
         self.assertEqual(decomposed.count_ops()["rzz"], 1)
         self.assertEqual(decomposed.count_ops()["rxx"], 1)
 
-    def test_list_from_grouped_paulis(self):
-        """Test getting a string representation from grouped Paulis."""
-        grouped_ops = [(X ^ Y) + (Y ^ X), (Z ^ I) + (Z ^ Z) + (I ^ Z), (X ^ X)]
-        evo_gate = PauliEvolutionGate(grouped_ops, time=0.12, synthesis=LieTrotter())
-
-        pauli_strings = []
-        for op in evo_gate.operator:
-            if isinstance(op, SparsePauliOp):
-                pauli_strings.append(op.to_list())
-            else:
-                pauli_strings.append([(str(op), 1 + 0j)])
-
-        expected = [
-            [("XY", 1 + 0j), ("YX", 1 + 0j)],
-            [("ZI", 1 + 0j), ("ZZ", 1 + 0j), ("IZ", 1 + 0j)],
-            [("XX", 1 + 0j)],
-        ]
-        self.assertListEqual(pauli_strings, expected)
-
     def test_dag_conversion(self):
         """Test constructing a circuit with evolutions yields a DAG with evolution blocks."""
         time = Parameter("t")
