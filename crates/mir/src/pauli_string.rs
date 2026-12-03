@@ -406,7 +406,7 @@ impl<'a> IntoIterator for &'a PauliString {
 
     fn into_iter(self) -> Self::IntoIter {
         PauliStringIter {
-            pauli: &self,
+            pauli: self,
             index: 0,
         }
     }
