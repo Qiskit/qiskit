@@ -1148,13 +1148,6 @@ impl TwoQubitWeylDecomposition {
         )?)
     }
 
-    // We use an explicit getter rather than `#[pyo3(get)]` because otherwise PyO3 will
-    // not forward the type hint properly.
-    #[getter(specialization)]
-    fn py_specialization(&self) -> Specialization {
-        self.specialization
-    }
-
     #[allow(non_snake_case)]
     #[getter]
     pub fn K1l(&self, py: Python) -> Py<PyAny> {
