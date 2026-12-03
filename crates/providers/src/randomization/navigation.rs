@@ -127,6 +127,10 @@ pub(crate) fn common_next(
 /// The "easy" and "hard" designations are as defined in
 /// <https://arxiv.org/abs/1512.01098>, that is, they mark whether or
 /// not an operation is compiled with a random virtual gate.
+///
+/// Operations that are not obviously one of the other three (like barriers) 
+/// should typically be marked as hard because they will not naturally be
+/// composable with virtual gates.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
     Easy,
