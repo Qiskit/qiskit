@@ -91,17 +91,14 @@ fn py_check_direction_coupling_map(
     Ok(check_direction_coupling_map(
         dag.try_read()?,
         coupling_edges,
-    )?)
+    ))
 }
 
-pub fn check_direction_coupling_map(
-    dag: &DAGCircuit,
-    coupling_edges: HashSet<[Qubit; 2]>,
-) -> Result<bool, GateDirectionError> {
+pub fn check_direction_coupling_map(dag: &DAGCircuit, coupling_edges: HashSet<[Qubit; 2]>) -> bool {
     let coupling_map_check =
         |_: &PackedInstruction, op_args: &[Qubit]| -> bool { coupling_edges.contains(op_args) };
 
-    Ok(check_gate_direction(dag, &coupling_map_check, None))
+    check_gate_direction(dag, &coupling_map_check, None)
 }
 
 /// Check if the two-qubit gates follow the right direction with respect to instructions supported in the given target.
