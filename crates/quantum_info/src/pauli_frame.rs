@@ -11,6 +11,7 @@
 // that they have been altered from the originals.
 
 use crate::clifford::Pauli1q;
+use fixedbitset::FixedBitSet;
 
 /// A Clifford operator `C`, stored as the images `C† X_q C` and `C† Z_q C` of the Pauli
 /// generators.
@@ -22,19 +23,16 @@ use crate::clifford::Pauli1q;
 ///
 /// Row `q` holds the image of `X_q` and row `num_qubits + q` holds the image of `Z_q`. Each row
 /// is the Pauli `i^phase X^x Z^z`. On each qubit, the `X` factor is on the left of the `Z` factor.
-/// A row has `words` 64-bit words for the `x` bits, followed by `words` 64-bit words for the `z`
-/// bits.
+/// A row keeps its `x` bits and its `z` bits in two [`FixedBitSet`]s.
 #[derive(Clone, Debug)]
 pub struct PauliFrame {
     num_qubits: usize,
-    /// The number of 64-bit words that hold the `x` bits (or the `z` bits) of one row.
-    words: usize,
-    /// The bits of all rows, one row after the other.
-    xz: Vec<u64>,
+    /// The bits of each row.
+    rows: Vec<Row>,
     /// The power of `i` in each row, modulo 4.
     phase: Vec<u8>,
     /// Scratch buffer for the image row in [`Self::append_ppr`], reused between calls.
-    scratch: Vec<u64>,
+    scratch: Row,
     /// Scratch buffer for the anticommuting rows in [`Self::append_ppr`], reused between calls.
     scratch_rows: Vec<usize>,
 }
@@ -42,59 +40,33 @@ pub struct PauliFrame {
 impl PauliFrame {
     /// Creates the frame of the identity Clifford on `num_qubits` qubits.
     pub fn identity(num_qubits: usize) -> Self {
-        let words = num_qubits.div_ceil(64);
-        let stride = 2 * words;
-        let mut xz = vec![0; 2 * num_qubits * stride];
+        let mut rows: Vec<Row> = (0..2 * num_qubits).map(|_| Row::new(num_qubits)).collect();
         for q in 0..num_qubits {
-            xz[q * stride + q / 64] |= 1 << (q % 64);
-            xz[(num_qubits + q) * stride + words + q / 64] |= 1 << (q % 64);
+            rows[q].x.insert(q);
+            rows[num_qubits + q].z.insert(q);
         }
         Self {
             num_qubits,
-            words,
-            xz,
+            rows,
             phase: vec![0; 2 * num_qubits],
-            scratch: vec![0; stride],
+            scratch: Row::new(num_qubits),
             scratch_rows: Vec::new(),
         }
     }
 
-    #[inline]
-    fn stride(&self) -> usize {
-        2 * self.words
-    }
-
-    #[inline]
-    fn row(&self, row: usize) -> &[u64] {
-        let stride = self.stride();
-        &self.xz[row * stride..(row + 1) * stride]
-    }
-
     /// Sets the row `target` to `i^extra * target * source`.
     fn multiply_rows(&mut self, target: usize, source: usize, extra: u8) {
-        let stride = self.stride();
-        let (target_row, source_row) = if target < source {
-            let (left, right) = self.xz.split_at_mut(source * stride);
-            (
-                &mut left[target * stride..(target + 1) * stride],
-                &right[..stride],
-            )
-        } else {
-            let (left, right) = self.xz.split_at_mut(target * stride);
-            (
-                &mut right[..stride],
-                &left[source * stride..(source + 1) * stride],
-            )
-        };
-        let sign = multiply(target_row, source_row, self.words);
+        let [target_row, source_row] = self
+            .rows
+            .get_disjoint_mut([target, source])
+            .expect("The target row and the source row are different rows of the frame.");
+        let sign = target_row.multiply(source_row);
         self.phase[target] = (self.phase[target] + self.phase[source] + sign + extra) & 3;
     }
 
     fn swap_rows(&mut self, a: usize, b: usize) {
-        let stride = self.stride();
-        let (low, high) = (a.min(b), a.max(b));
-        let (left, right) = self.xz.split_at_mut(high * stride);
-        left[low * stride..(low + 1) * stride].swap_with_slice(&mut right[..stride]);
+        // This swaps the bit sets, not their bits.
+        self.rows.swap(a, b);
         self.phase.swap(a, b);
     }
 
@@ -277,12 +249,7 @@ impl PauliFrame {
         let image_phase = self.image_into(pauli_z, pauli_x, indices, &mut image);
         let extra = if multiple == 1 { 3 } else { 1 };
         for &row in &rows {
-            let stride = self.stride();
-            let sign = multiply(
-                &mut self.xz[row * stride..(row + 1) * stride],
-                &image,
-                self.words,
-            );
+            let sign = self.rows[row].multiply(&image);
             self.phase[row] = (self.phase[row] + image_phase + sign + extra) & 3;
         }
         self.scratch = image;
@@ -291,8 +258,8 @@ impl PauliFrame {
 
     /// Returns the image `C† P C` of a Pauli `P` as the bits of one row and the power of `i`.
     /// The Pauli has the bits `pauli_z[j]` and `pauli_x[j]` on the qubit `indices[j]`.
-    fn image(&self, pauli_z: &[bool], pauli_x: &[bool], indices: &[u32]) -> (Vec<u64>, u8) {
-        let mut image = vec![0; self.stride()];
+    fn image(&self, pauli_z: &[bool], pauli_x: &[bool], indices: &[u32]) -> (Row, u8) {
+        let mut image = Row::new(self.num_qubits);
         let phase = self.image_into(pauli_z, pauli_x, indices, &mut image);
         (image, phase)
     }
@@ -304,19 +271,18 @@ impl PauliFrame {
         pauli_z: &[bool],
         pauli_x: &[bool],
         indices: &[u32],
-        image: &mut Vec<u64>,
+        image: &mut Row,
     ) -> u8 {
-        image.clear();
-        image.resize(self.stride(), 0);
+        image.reset(self.num_qubits);
         let mut phase = 0;
         for ((&z, &x), &qubit) in pauli_z.iter().zip(pauli_x).zip(indices) {
             let qubit = qubit as usize;
             if x {
-                phase += self.phase[qubit] + multiply(image, self.row(qubit), self.words);
+                phase += self.phase[qubit] + image.multiply(&self.rows[qubit]);
             }
             if z {
                 let row = self.num_qubits + qubit;
-                phase += self.phase[row] + multiply(image, self.row(row), self.words);
+                phase += self.phase[row] + image.multiply(&self.rows[row]);
             }
             if x && z {
                 // Y = i X Z.
@@ -342,7 +308,7 @@ impl PauliFrame {
             return (false, in_z.to_vec(), in_x.to_vec(), indices_in.to_vec());
         }
         let (image, phase) = self.image(in_z, in_x, indices_in);
-        to_sparse(&image, phase, self.words)
+        image.to_sparse(phase)
     }
 
     /// Evolves a single-qubit Pauli on the qubit `qbit` by the Clifford.
@@ -355,64 +321,74 @@ impl PauliFrame {
         qbit: usize,
     ) -> (bool, Vec<bool>, Vec<bool>, Vec<u32>) {
         match pauli {
-            Pauli1q::X => to_sparse(self.row(qbit), self.phase[qbit], self.words),
+            Pauli1q::X => self.rows[qbit].to_sparse(self.phase[qbit]),
             Pauli1q::Z => {
                 let row = self.num_qubits + qbit;
-                to_sparse(self.row(row), self.phase[row], self.words)
+                self.rows[row].to_sparse(self.phase[row])
             }
             Pauli1q::Y => self.evolve_pauli(&[true], &[true], &[qbit as u32]),
         }
     }
 }
 
-/// Sets `left` to the product `left * right` of two rows, and returns the power of `i` that the
-/// product adds, modulo 4.
-#[inline]
-fn multiply(left: &mut [u64], right: &[u64], words: usize) -> u8 {
-    let (left_x, left_z) = left.split_at_mut(words);
-    let (right_x, right_z) = right.split_at(words);
-    // Each Z bit of `left` must move to the right of an X bit of `right` on the same qubit.
-    // Each such move changes the sign.
-    let mut parity = 0;
-    for (left_z, right_x) in left_z.iter().zip(right_x) {
-        parity ^= left_z & right_x;
-    }
-    for (left_x, right_x) in left_x.iter_mut().zip(right_x) {
-        *left_x ^= right_x;
-    }
-    for (left_z, right_z) in left_z.iter_mut().zip(right_z) {
-        *left_z ^= right_z;
-    }
-    2 * (parity.count_ones() & 1) as u8
+/// The `x` bits and the `z` bits of one row of a [`PauliFrame`].
+#[derive(Clone, Debug, Default)]
+struct Row {
+    x: FixedBitSet,
+    z: FixedBitSet,
 }
 
-/// Converts a Hermitian row to the sparse ZX format `(sign, z, x, indices)`. The indices are in
-/// ascending order.
-fn to_sparse(row: &[u64], phase: u8, words: usize) -> (bool, Vec<bool>, Vec<bool>, Vec<u32>) {
-    let (row_x, row_z) = row.split_at(words);
-    let mut num_y = 0;
-    let mut num_terms = 0;
-    for (x, z) in row_x.iter().zip(row_z) {
-        num_y += (x & z).count_ones();
-        num_terms += (x | z).count_ones() as usize;
-    }
-    // The row is `i^phase X^x Z^z` and each Y is `i X Z`. Thus the sign is `i^(phase - num_y)`.
-    let sign = (phase as u32 + 4 - (num_y & 3)) & 3;
-    debug_assert!(sign == 0 || sign == 2, "The row is not Hermitian.");
-    let mut z = Vec::with_capacity(num_terms);
-    let mut x = Vec::with_capacity(num_terms);
-    let mut indices = Vec::with_capacity(num_terms);
-    for (word, (&word_x, &word_z)) in row_x.iter().zip(row_z).enumerate() {
-        let mut bits = word_x | word_z;
-        while bits != 0 {
-            let bit = bits.trailing_zeros();
-            bits &= bits - 1;
-            z.push((word_z >> bit) & 1 == 1);
-            x.push((word_x >> bit) & 1 == 1);
-            indices.push(64 * word as u32 + bit);
+impl Row {
+    /// Creates a row of `num_qubits` bits with no bit set.
+    fn new(num_qubits: usize) -> Self {
+        Self {
+            x: FixedBitSet::with_capacity(num_qubits),
+            z: FixedBitSet::with_capacity(num_qubits),
         }
     }
-    (sign == 2, z, x, indices)
+
+    /// Clears all bits of the row and makes it `num_qubits` bits long.
+    fn reset(&mut self, num_qubits: usize) {
+        self.x.clear();
+        self.x.grow(num_qubits);
+        self.z.clear();
+        self.z.grow(num_qubits);
+    }
+
+    /// Sets the row to the product `self * other`, and returns the power of `i` that the product
+    /// adds, modulo 4.
+    #[inline]
+    fn multiply(&mut self, other: &Row) -> u8 {
+        // Each Z bit of `self` must move to the right of an X bit of `other` on the same qubit.
+        // Each such move changes the sign.
+        let parity = self.z.intersection_count(&other.x) & 1;
+        self.x.symmetric_difference_with(&other.x);
+        self.z.symmetric_difference_with(&other.z);
+        2 * parity as u8
+    }
+
+    /// Converts a Hermitian row to the sparse ZX format `(sign, z, x, indices)`. The indices are
+    /// in ascending order.
+    fn to_sparse(&self, phase: u8) -> (bool, Vec<bool>, Vec<bool>, Vec<u32>) {
+        let num_y = self.x.intersection_count(&self.z) as u32;
+        // The row is `i^phase X^x Z^z` and each Y is `i X Z`. Thus the sign is `i^(phase - num_y)`.
+        let sign = (phase as u32 + 4 - (num_y & 3)) & 3;
+        debug_assert!(sign == 0 || sign == 2, "The row is not Hermitian.");
+        // `FixedBitSet::union` does not yield the indices in order, so we iterate over the ones of
+        // the union instead.
+        let mut support = self.x.clone();
+        support.union_with(&self.z);
+        let num_terms = support.count_ones(..);
+        let mut z = Vec::with_capacity(num_terms);
+        let mut x = Vec::with_capacity(num_terms);
+        let mut indices = Vec::with_capacity(num_terms);
+        for qubit in support.ones() {
+            z.push(self.z.contains(qubit));
+            x.push(self.x.contains(qubit));
+            indices.push(qubit as u32);
+        }
+        (sign == 2, z, x, indices)
+    }
 }
 
 #[cfg(test)]
