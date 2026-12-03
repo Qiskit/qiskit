@@ -103,14 +103,12 @@ pub fn get_matrix_from_inst(
         if inst.op.try_standard_gate().is_some() {
             return Err(MatrixFromInstError::ParameterizedGate);
         }
-        #[cfg(feature = "py")]
         let Some(ob) = inst.op.try_py_custom().and_then(PyInstruction::gate_object) else {
             return Err(MatrixFromInstError::NonUnitary);
         };
         // If the operation is a custom python gate, we will acquire the gil and use an
         // Operator. Otherwise, using op.matrix() should work.  A user should not be
         // able to reach this condition in Rust standalone mode.
-        #[cfg(feature = "py")]
         Python::attach(|py| {
             Ok(QI_OPERATOR
                 .get_bound(py)
