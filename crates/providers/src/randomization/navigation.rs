@@ -18,10 +18,10 @@ use rustworkx_core::petgraph::Direction as PetDirection;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::EdgeRef;
 
-use qiskit_circuit::Qubit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, Wire};
-use qiskit_circuit::operations::{Operation, OperationRef};
+use qiskit_circuit::operations::{ControlFlow, Operation, OperationRef};
 use qiskit_circuit::packed_instruction::PackedInstruction;
+use qiskit_circuit::{Block, Qubit};
 
 use super::Direction;
 use super::emissions::{Collect, Emit};
@@ -57,14 +57,24 @@ pub(crate) fn on_every_box<E>(
     pass: &mut impl FnMut(&mut DAGCircuit) -> Result<(), E>,
 ) -> Result<(), E> {
     pass(dag)?;
-    let blocks: Vec<_> = dag
+    let bodies: Vec<_> = dag
         .op_nodes(true)
-        .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
+        .flat_map(|(_, inst)| box_bodies(inst).iter().copied())
         .collect();
-    for block in blocks {
-        on_every_box(dag.view_block_mut(block), pass)?;
+    for body in bodies {
+        on_every_box(dag.view_block_mut(body), pass)?;
     }
     Ok(())
+}
+
+/// The bodies this instruction holds if it is a box, and nothing for any other instruction.
+fn box_bodies(inst: &PackedInstruction) -> &[Block] {
+    match inst.op.view() {
+        OperationRef::ControlFlow(cf) if matches!(cf.control_flow, ControlFlow::Box { .. }) => {
+            inst.blocks_view()
+        }
+        _ => &[],
+    }
 }
 
 /// Every collect in this scope in circuit order.
