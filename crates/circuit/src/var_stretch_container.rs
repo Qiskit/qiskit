@@ -33,7 +33,7 @@ pub enum VarScope {
 
 /// The scope type associated with a given stretch in the container.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub enum StretchType {
+pub enum StretchScope {
     Capture = 0,
     Declare = 1,
 }
@@ -134,7 +134,7 @@ impl VarStretchContainer {
                 .expect("Self should be in a consistent state");
         }
         for stretch in self.stretches.objects() {
-            res.add_stretch(stretch.clone(), StretchType::Capture)
+            res.add_stretch(stretch.clone(), StretchScope::Capture)
                 .expect("Self should be in a consistent state");
         }
 
@@ -183,7 +183,7 @@ impl VarStretchContainer {
         match var_type {
             VarScope::Input
                 if self.num_vars(VarScope::Capture) > 0
-                    || self.num_stretches(StretchType::Capture) > 0 =>
+                    || self.num_stretches(StretchScope::Capture) > 0 =>
             {
                 return Err(VarStretchContainerError::InputWithCaptureVars);
             }
@@ -224,7 +224,7 @@ impl VarStretchContainer {
     pub fn add_stretch(
         &mut self,
         stretch: expr::Stretch,
-        stretch_type: StretchType,
+        stretch_type: StretchScope,
     ) -> Result<Stretch, VarStretchContainerError> {
         match self.identifier_info.get(&stretch.name) {
             Some(IdentifierInfo::Stretch(info))
@@ -238,7 +238,7 @@ impl VarStretchContainer {
             _ => {}
         }
 
-        if let StretchType::Capture = stretch_type
+        if let StretchScope::Capture = stretch_type
             && self.num_vars(VarScope::Input) > 0
         {
             return Err(VarStretchContainerError::CaptureWithInputVars);
@@ -294,7 +294,7 @@ impl VarStretchContainer {
     /// Returns an iterator over the contained [expr::Stretch] objects of the specified stretch type.
     pub fn iter_stretches(
         &self,
-        stretch_type: StretchType,
+        stretch_type: StretchScope,
     ) -> impl ExactSizeIterator<Item = &expr::Stretch> {
         self.stretch_indices[stretch_type as usize]
             .iter()
@@ -313,7 +313,7 @@ impl VarStretchContainer {
 
     /// Returns the number of contained stretches of the specified type.
     #[inline(always)]
-    pub fn num_stretches(&self, stretch_type: StretchType) -> usize {
+    pub fn num_stretches(&self, stretch_type: StretchScope) -> usize {
         self.stretch_indices[stretch_type as usize].len()
     }
 
@@ -356,7 +356,7 @@ impl VarStretchContainer {
 
     /// Returns `true` is a stretch with the specified name and type exists in the container.
     #[inline(always)]
-    pub fn has_stretch_by_type(&self, name: &str, stretch_type: StretchType) -> bool {
+    pub fn has_stretch_by_type(&self, name: &str, stretch_type: StretchScope) -> bool {
         if let Some(IdentifierInfo::Stretch(info)) = self.identifier_info.get(name) {
             info.type_ == stretch_type
         } else {
@@ -436,8 +436,10 @@ impl PartialEq for VarStretchContainer {
         if self.num_vars(VarScope::Input) != other.num_vars(VarScope::Input)
             || self.num_vars(VarScope::Capture) != other.num_vars(VarScope::Capture)
             || self.num_vars(VarScope::Declare) != other.num_vars(VarScope::Declare)
-            || self.num_stretches(StretchType::Capture) != other.num_stretches(StretchType::Capture)
-            || self.num_stretches(StretchType::Declare) != other.num_stretches(StretchType::Declare)
+            || self.num_stretches(StretchScope::Capture)
+                != other.num_stretches(StretchScope::Capture)
+            || self.num_stretches(StretchScope::Declare)
+                != other.num_stretches(StretchScope::Declare)
         {
             return false;
         }
@@ -474,7 +476,7 @@ impl PartialEq for VarStretchContainer {
                     // declaration as in self. This is done by verifying that the indices of the declared stretches
                     // in `identifier_info` of the other container - which match the stretches encountered during the
                     // iteration here - are monotonically increasing.
-                    if let StretchType::Declare = rhs_stretch_info.type_ {
+                    if let StretchScope::Declare = rhs_stretch_info.type_ {
                         let rhs_stretch_idx = other.identifier_info.get_index_of(id_name).unwrap();
                         if rhs_stretch_idx < prev_rhs_stretch_idx {
                             return false;
@@ -520,7 +522,7 @@ impl VarInfo {
 #[derive(Clone, Debug, PartialEq)]
 struct StretchInfo {
     stretch: Stretch,
-    type_: StretchType,
+    type_: StretchScope,
 }
 
 #[cfg(feature = "py")]
@@ -534,8 +536,8 @@ impl StretchInfo {
         Ok(StretchInfo {
             stretch: Stretch(val_tuple.get_item(0)?.extract()?),
             type_: match val_tuple.get_item(1)?.extract::<u8>()? {
-                0 => StretchType::Capture,
-                1 => StretchType::Declare,
+                0 => StretchScope::Capture,
+                1 => StretchScope::Declare,
                 _ => return Err(PyValueError::new_err("Invalid stretch type")),
             },
         })
@@ -604,8 +606,8 @@ mod test {
         assert_eq!(VarScope::Input as usize, 0);
         assert_eq!(VarScope::Capture as usize, 1);
         assert_eq!(VarScope::Declare as usize, 2);
-        assert_eq!(StretchType::Capture as usize, 0);
-        assert_eq!(StretchType::Declare as usize, 1);
+        assert_eq!(StretchScope::Capture as usize, 0);
+        assert_eq!(StretchScope::Declare as usize, 1);
     }
 
     #[test]
@@ -614,7 +616,7 @@ mod test {
         let mut container = VarStretchContainer::new();
         container.add_var(new_var("in1"), VarScope::Input)?;
         container.add_var(new_var("v1"), VarScope::Declare)?;
-        container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
+        container.add_stretch(new_stretch("s1"), StretchScope::Declare)?;
 
         let cloned = container.clone_as_captures();
 
@@ -622,8 +624,8 @@ mod test {
         assert_eq!(cloned.num_vars(VarScope::Declare), 0);
         assert_eq!(cloned.num_vars(VarScope::Input), 0);
 
-        assert_eq!(cloned.num_stretches(StretchType::Capture), 1);
-        assert_eq!(cloned.num_stretches(StretchType::Declare), 0);
+        assert_eq!(cloned.num_stretches(StretchScope::Capture), 1);
+        assert_eq!(cloned.num_stretches(StretchScope::Declare), 0);
 
         Ok(())
     }
@@ -634,8 +636,8 @@ mod test {
         let mut container = VarStretchContainer::new();
         container.add_var(new_var("v1"), VarScope::Declare)?;
         container.add_var(new_var("v2"), VarScope::Capture)?;
-        container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
-        container.add_stretch(new_stretch("s2"), StretchType::Capture)?;
+        container.add_stretch(new_stretch("s1"), StretchScope::Declare)?;
+        container.add_stretch(new_stretch("s2"), StretchScope::Capture)?;
 
         let cloned = container.clone_as_captures();
 
@@ -643,8 +645,8 @@ mod test {
         assert_eq!(cloned.num_vars(VarScope::Declare), 0);
         assert_eq!(cloned.num_vars(VarScope::Input), 0);
 
-        assert_eq!(cloned.num_stretches(StretchType::Capture), 2);
-        assert_eq!(cloned.num_stretches(StretchType::Declare), 0);
+        assert_eq!(cloned.num_stretches(StretchScope::Capture), 2);
+        assert_eq!(cloned.num_stretches(StretchScope::Declare), 0);
 
         Ok(())
     }
@@ -686,7 +688,7 @@ mod test {
         // Cannot shadow an existing identifier
         assert!(
             container
-                .add_stretch(new_stretch("in1"), StretchType::Declare)
+                .add_stretch(new_stretch("in1"), StretchScope::Declare)
                 .is_err()
         );
 
@@ -706,26 +708,26 @@ mod test {
         // Test name and scope checking logic in add_stretch
         let mut container = VarStretchContainer::new();
         container.add_var(new_var("in1"), VarScope::Input)?;
-        container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
+        container.add_stretch(new_stretch("s1"), StretchScope::Declare)?;
 
         // Cannot add a stretch which already exists
         assert!(
             container
-                .add_stretch(new_stretch("s1"), StretchType::Declare)
+                .add_stretch(new_stretch("s1"), StretchScope::Declare)
                 .is_err()
         );
 
         // Cannot add an identifier which shadows another identifier
         assert!(
             container
-                .add_stretch(new_stretch("in1"), StretchType::Declare)
+                .add_stretch(new_stretch("in1"), StretchScope::Declare)
                 .is_err()
         );
 
         // Cannot a captured stretch if inputs already exist
         assert!(
             container
-                .add_stretch(new_stretch("s2"), StretchType::Capture)
+                .add_stretch(new_stretch("s2"), StretchScope::Capture)
                 .is_err()
         );
 
@@ -750,16 +752,16 @@ mod test {
         assert_ne!(container1, container2); // not the same number of captured vars
 
         container1 = VarStretchContainer::new();
-        container1.add_stretch(new_stretch("s1"), StretchType::Capture)?;
+        container1.add_stretch(new_stretch("s1"), StretchScope::Capture)?;
         assert_ne!(container1, container2); // not the same number of captured stretches
 
         container1 = VarStretchContainer::new();
-        container1.add_stretch(new_stretch("s1"), StretchType::Declare)?;
+        container1.add_stretch(new_stretch("s1"), StretchScope::Declare)?;
         assert_ne!(container1, container2); // not the same number of declared stretches
 
         container1.add_var(new_var("v1"), VarScope::Capture)?;
         container1.add_var(new_var("v2"), VarScope::Declare)?;
-        container1.add_stretch(new_stretch("s2"), StretchType::Capture)?;
+        container1.add_stretch(new_stretch("s2"), StretchScope::Capture)?;
         assert_eq!(container1, container1.clone()); // trivial equality
 
         let v1 = new_var("v1");
@@ -772,10 +774,10 @@ mod test {
         let s3 = new_stretch("s3");
         let s4 = new_stretch("s4");
         container2 = container1.clone();
-        container1.add_stretch(s3.clone(), StretchType::Declare)?;
-        container1.add_stretch(s4.clone(), StretchType::Declare)?;
-        container2.add_stretch(s4, StretchType::Declare)?;
-        container2.add_stretch(s3, StretchType::Declare)?;
+        container1.add_stretch(s3.clone(), StretchScope::Declare)?;
+        container1.add_stretch(s4.clone(), StretchScope::Declare)?;
+        container2.add_stretch(s4, StretchScope::Declare)?;
+        container2.add_stretch(s3, StretchScope::Declare)?;
         assert_ne!(container1, container2); // not the same order of declared stretches
 
         Ok(())

@@ -57,7 +57,7 @@ use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
 use crate::register_data::{RegisterAlreadyExists, RegisterData};
 use crate::var_stretch_container::{
-    StretchType, VarScope, VarStretchContainer, VarStretchContainerError,
+    StretchScope, VarScope, VarStretchContainer, VarStretchContainerError,
 };
 use crate::variable_mapper::VariableMapper;
 use crate::{Block, BlocksMode, Clbit, ControlFlowBlocks, Qubit, Stretch, Var, VarsMode};
@@ -4655,7 +4655,7 @@ impl PyDAGCircuit {
     #[pyo3(name = "add_captured_stretch")]
     fn py_add_captured_stretch(&mut self, stretch: expr::Stretch) -> PyResult<()> {
         self.inner
-            .add_stretch(stretch, StretchType::Capture)
+            .add_stretch(stretch, StretchScope::Capture)
             .map_err(Into::into)
     }
 
@@ -4676,7 +4676,7 @@ impl PyDAGCircuit {
     #[pyo3(name = "add_declared_stretch")]
     fn py_add_declared_stretch(&mut self, stretch: expr::Stretch) -> PyResult<()> {
         self.inner
-            .add_stretch(stretch, StretchType::Declare)
+            .add_stretch(stretch, StretchScope::Declare)
             .map_err(Into::into)
     }
 
@@ -5573,12 +5573,12 @@ impl DAGCircuit {
 
     /// Returns an iterator over the stretches captured by the circuit.
     pub fn captured_stretches(&self) -> impl ExactSizeIterator<Item = &expr::Stretch> {
-        self.vars_stretches.iter_stretches(StretchType::Capture)
+        self.vars_stretches.iter_stretches(StretchScope::Capture)
     }
 
     /// Returns an iterator over the stretches declared within the circuit.
     pub fn declared_stretches(&self) -> impl ExactSizeIterator<Item = &expr::Stretch> {
-        self.vars_stretches.iter_stretches(StretchType::Declare)
+        self.vars_stretches.iter_stretches(StretchScope::Declare)
     }
 
     pub fn remove_qubits<T: IntoIterator<Item = Qubit>>(
@@ -7041,15 +7041,15 @@ impl DAGCircuit {
             }
         }
 
-        for stretch in other.vars_stretches.iter_stretches(StretchType::Capture) {
+        for stretch in other.vars_stretches.iter_stretches(StretchScope::Capture) {
             if self.vars_stretches.stretches().find(stretch).is_none() {
-                self.add_stretch(stretch.clone(), StretchType::Capture)?;
+                self.add_stretch(stretch.clone(), StretchScope::Capture)?;
             }
         }
 
-        for stretch in other.vars_stretches.iter_stretches(StretchType::Declare) {
+        for stretch in other.vars_stretches.iter_stretches(StretchScope::Declare) {
             if self.vars_stretches.stretches().find(stretch).is_none() {
-                self.add_stretch(stretch.clone(), StretchType::Declare)?;
+                self.add_stretch(stretch.clone(), StretchScope::Declare)?;
             }
         }
 
@@ -7447,7 +7447,7 @@ impl DAGCircuit {
     fn add_stretch(
         &mut self,
         stretch: expr::Stretch,
-        stretch_type: StretchType,
+        stretch_type: StretchScope,
     ) -> Result<(), DAGError> {
         self.vars_stretches.add_stretch(stretch, stretch_type)?;
         Ok(())
@@ -8123,7 +8123,7 @@ impl DAGCircuit {
                     });
                 }
             }
-            for stretch in other.vars_stretches.iter_stretches(StretchType::Capture) {
+            for stretch in other.vars_stretches.iter_stretches(StretchScope::Capture) {
                 if self.vars_stretches.stretches().find(stretch).is_none() {
                     return Err(DAGError::VariableNotInlined {
                         name: stretch.name.clone(),
@@ -8135,15 +8135,15 @@ impl DAGCircuit {
             for var in other.vars_stretches.iter_vars(VarScope::Capture) {
                 self.add_var(var.clone(), VarScope::Capture)?;
             }
-            for stretch in other.vars_stretches.iter_stretches(StretchType::Capture) {
-                self.add_stretch(stretch.clone(), StretchType::Capture)?;
+            for stretch in other.vars_stretches.iter_stretches(StretchScope::Capture) {
+                self.add_stretch(stretch.clone(), StretchScope::Capture)?;
             }
         }
         for var in other.vars_stretches.iter_vars(VarScope::Declare) {
             self.add_var(var.clone(), VarScope::Declare)?;
         }
-        for stretch in other.vars_stretches.iter_stretches(StretchType::Declare) {
-            self.add_stretch(stretch.clone(), StretchType::Declare)?;
+        for stretch in other.vars_stretches.iter_stretches(StretchScope::Declare) {
+            self.add_stretch(stretch.clone(), StretchScope::Declare)?;
         }
         let build_var_mapper = |cregs: &RegisterData<ClassicalRegister>| -> VariableMapper {
             let mut edge_map = HashMap::new();
@@ -8503,12 +8503,12 @@ impl DAGCircuit {
 
     /// Number of captured stretches tracked by the circuit.
     fn num_captured_stretches(&self) -> usize {
-        self.vars_stretches.num_stretches(StretchType::Capture)
+        self.vars_stretches.num_stretches(StretchScope::Capture)
     }
 
     /// Number of declared local stretches tracked by the circuit.
     fn num_declared_stretches(&self) -> usize {
-        self.vars_stretches.num_stretches(StretchType::Declare)
+        self.vars_stretches.num_stretches(StretchScope::Declare)
     }
 
     /// Return the total number of qubits + clbits used by the circuit.

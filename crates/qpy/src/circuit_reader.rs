@@ -40,7 +40,7 @@ use qiskit_circuit::operations::{
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::SymbolVector;
-use qiskit_circuit::var_stretch_container::{StretchType, VarScope};
+use qiskit_circuit::var_stretch_container::{StretchScope, VarScope};
 use qiskit_circuit::{Block, classical, imports};
 use qiskit_circuit::{Clbit, Qubit};
 use std::str::FromStr;
@@ -1078,7 +1078,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::StretchLocal => {
                 let stretch = qpy_data.circuit_data.add_stretch(
                     classical::expr::Stretch { uuid, name },
-                    StretchType::Declare,
+                    StretchScope::Declare,
                 )?;
                 qpy_data.standalone_stretches.insert(index, stretch);
                 index += 1;
@@ -1086,7 +1086,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::StretchCapture => {
                 let stretch = qpy_data.circuit_data.add_stretch(
                     classical::expr::Stretch { uuid, name },
-                    StretchType::Capture,
+                    StretchScope::Capture,
                 )?;
                 qpy_data.standalone_stretches.insert(index, stretch);
                 index += 1;

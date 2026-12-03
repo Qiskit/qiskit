@@ -46,7 +46,7 @@ use crate::parameter::symbol_expr::{Symbol, Value};
 use crate::parameter_table::{ParameterTable, ParameterTableError, ParameterUse, ParameterUuid};
 use crate::register_data::{RegisterAlreadyExists, RegisterData};
 use crate::var_stretch_container::{
-    StretchType, VarScope, VarStretchContainer, VarStretchContainerError,
+    StretchScope, VarScope, VarStretchContainer, VarStretchContainerError,
 };
 
 #[cfg(feature = "py")]
@@ -1756,7 +1756,7 @@ impl CircuitData {
     pub fn add_stretch(
         &mut self,
         stretch: expr::Stretch,
-        stretch_type: StretchType,
+        stretch_type: StretchScope,
     ) -> Result<Stretch, CircuitDataError> {
         Ok(self.vars_stretches.add_stretch(stretch, stretch_type)?)
     }
@@ -3306,7 +3306,7 @@ impl PyCircuitData {
     ///     stretch: the stretch variable to add.
     #[pyo3(name = "add_captured_stretch")]
     fn py_add_captured_stretch(&mut self, stretch: expr::Stretch) -> PyResult<()> {
-        self.inner.add_stretch(stretch, StretchType::Capture)?;
+        self.inner.add_stretch(stretch, StretchScope::Capture)?;
         Ok(())
     }
 
@@ -3316,7 +3316,7 @@ impl PyCircuitData {
     ///     stretch: the stretch variable to add.
     #[pyo3(name = "add_declared_stretch")]
     fn py_add_declared_stretch(&mut self, stretch: expr::Stretch) -> PyResult<()> {
-        self.inner.add_stretch(stretch, StretchType::Declare)?;
+        self.inner.add_stretch(stretch, StretchScope::Declare)?;
         Ok(())
     }
 
@@ -3339,7 +3339,7 @@ impl PyCircuitData {
     fn py_has_captured_stretch(&self, name: &str) -> PyResult<bool> {
         Ok(self
             .vars_stretches
-            .has_stretch_by_type(name, StretchType::Capture))
+            .has_stretch_by_type(name, StretchScope::Capture))
     }
 
     /// Check if the circuit contains a local stretch with the specified name.
@@ -3347,7 +3347,7 @@ impl PyCircuitData {
     fn py_has_declared_stretch(&self, name: &str) -> PyResult<bool> {
         Ok(self
             .vars_stretches
-            .has_stretch_by_type(name, StretchType::Declare))
+            .has_stretch_by_type(name, StretchScope::Declare))
     }
 
     // Return the stretch in the circuit corresponding to the specified name, or None if no such variable.
@@ -3366,7 +3366,7 @@ impl PyCircuitData {
         Ok(PyList::new(
             py,
             self.vars_stretches
-                .iter_stretches(StretchType::Capture)
+                .iter_stretches(StretchScope::Capture)
                 .map(|stretch| stretch.clone().into_pyobject(py).unwrap()),
         )?
         .unbind())
@@ -3378,7 +3378,7 @@ impl PyCircuitData {
         Ok(PyList::new(
             py,
             self.vars_stretches
-                .iter_stretches(StretchType::Declare)
+                .iter_stretches(StretchScope::Declare)
                 .map(|stretch| stretch.clone().into_pyobject(py).unwrap()),
         )?
         .unbind())
@@ -3387,13 +3387,13 @@ impl PyCircuitData {
     /// Return the number of local stretch variables in the circuit.
     #[getter]
     pub fn num_declared_stretches(&self) -> usize {
-        self.vars_stretches.num_stretches(StretchType::Declare)
+        self.vars_stretches.num_stretches(StretchScope::Declare)
     }
 
     /// Return the number of captured stretch variables in the circuit.
     #[getter]
     pub fn num_captured_stretches(&self) -> usize {
-        self.vars_stretches.num_stretches(StretchType::Capture)
+        self.vars_stretches.num_stretches(StretchScope::Capture)
     }
 
     #[getter]

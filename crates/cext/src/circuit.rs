@@ -50,7 +50,7 @@ use qiskit_circuit::operations::{
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter_table::ParameterTableError;
-use qiskit_circuit::var_stretch_container::{StretchType, VarScope};
+use qiskit_circuit::var_stretch_container::{StretchScope, VarScope};
 use qiskit_circuit::{BlocksMode, Clbit, Qubit, VarsMode};
 use qiskit_transpiler::target::{Target, estimate_fidelity};
 use smallvec::smallvec;
@@ -3846,12 +3846,12 @@ pub enum CStretchScope {
     Declare = 2,
 }
 
-impl TryFrom<CStretchScope> for StretchType {
+impl TryFrom<CStretchScope> for StretchScope {
     type Error = CStretchScope;
     fn try_from(value: CStretchScope) -> Result<Self, Self::Error> {
         match value {
-            CStretchScope::Capture => Ok(StretchType::Capture),
-            CStretchScope::Declare => Ok(StretchType::Declare),
+            CStretchScope::Capture => Ok(StretchScope::Capture),
+            CStretchScope::Declare => Ok(StretchScope::Declare),
             CStretchScope::Unknown => Err(value),
         }
     }
@@ -3955,7 +3955,7 @@ pub unsafe extern "C" fn qk_circuit_add_stretch(
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
     let stretch = unsafe { &*stretch };
-    let Ok(scope) = StretchType::try_from(scope) else {
+    let Ok(scope) = StretchScope::try_from(scope) else {
         return ExitCode::CInputError;
     };
 
