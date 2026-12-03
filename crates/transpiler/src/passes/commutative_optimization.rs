@@ -21,7 +21,9 @@ use qiskit_circuit::instruction::Parameters;
 use smallvec::smallvec;
 
 use crate::commutation_checker::{CommutationChecker, try_matrix_with_definition};
-use crate::passes::common::{MINIMUM_TOL, average_gate_fidelity_below_tol};
+use crate::passes::common::{
+    MINIMUM_TOL, SparsePauliView, average_gate_fidelity_below_tol, sparse_paulis_commute,
+};
 use crate::passes::remove_identity_equiv::is_identity_equiv;
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
@@ -321,39 +323,25 @@ fn try_commute_pauli_based_with_sorted_qargs(
     //   the first instruction is never a PPM.
     // * All PPRs equivalent to the identity up to a global phase have already been removed.
     //   As a result, commutation of Pauli generators is both a necessary and sufficient condition.
-    let (z1, x1, z2, x2) = match (op1, op2) {
-        (OperationRef::PauliProductMeasurement(_), _) => {
+    let pp1 = match op1 {
+        OperationRef::PauliProductMeasurement(_) => {
             unreachable!(
                 "The commutative optimization pass does not merge Pauli product measurement instructions. \
                 Thus, the first instruction cannot be a PauliProductMeasurement."
             );
         }
-        (OperationRef::PauliProductRotation(pp1), OperationRef::PauliProductRotation(pp2)) => {
-            (&pp1.z, &pp1.x, &pp2.z, &pp2.x)
-        }
-        (OperationRef::PauliProductRotation(pp1), OperationRef::PauliProductMeasurement(pp2)) => {
-            (&pp1.z, &pp1.x, &pp2.z, &pp2.x)
-        }
-        _ => {
-            return None;
-        }
+        OperationRef::PauliProductRotation(pp1) => pp1,
+        _ => return None,
+    };
+    let (z2, x2) = match op2 {
+        OperationRef::PauliProductRotation(pp2) => (&pp2.z, &pp2.x),
+        OperationRef::PauliProductMeasurement(pp2) => (&pp2.z, &pp2.x),
+        _ => return None,
     };
 
-    let mut parity = false;
-    let (n1, n2) = (qargs1.len(), qargs2.len());
-    let (mut i1, mut i2) = (0, 0);
-    while i1 < n1 && i2 < n2 {
-        match qargs1[i1].cmp(&qargs2[i2]) {
-            std::cmp::Ordering::Less => i1 += 1,
-            std::cmp::Ordering::Greater => i2 += 1,
-            std::cmp::Ordering::Equal => {
-                parity ^= (x1[i1] && z2[i2]) ^ (z1[i1] && x2[i2]);
-                i1 += 1;
-                i2 += 1;
-            }
-        }
-    }
-    Some(!parity)
+    let view1 = SparsePauliView::new(&pp1.z, &pp1.x, qargs1);
+    let view2 = SparsePauliView::new(z2, x2, qargs2);
+    Some(sparse_paulis_commute(&view1, &view2))
 }
 
 /// Return `true` if two instructions commute (up to the specified tolerance).
