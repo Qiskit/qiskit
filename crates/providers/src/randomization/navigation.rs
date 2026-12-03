@@ -134,15 +134,15 @@ pub fn common_next(
 }
 
 /// The kind of content at a given position.
+///
+/// The "easy" and "hard" designations are as defined in 
+/// <https://arxiv.org/abs/1512.01098>, that is, they mark whether or 
+/// not an operation is compiled with a random virtual gate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
-    /// A gate that can belong to an easy run.
     Easy,
-    /// An emit.
     Emit,
-    /// A collect.
     Collect,
-    /// Hard content. No collect absorbs it and nothing is moved across it.
     Hard,
 }
 
