@@ -102,14 +102,13 @@ class CommutativeCancellation(TransformationPass):
                 When both ``basis_gates`` and ``target`` are provided,
                 ``target`` takes precedence and ``basis_gates`` is ignored entirely.
             approximation_degree: Threshold for treating two gates as commuting or
-                cancelling even when they only do so approximately. It sets a
-                tolerance of ``max(1e-12, 1 - approximation_degree)`` on the average
-                gate fidelity between the two gate orderings; anything within that
-                tolerance counts as commuting. The default, ``1.0``, means exact
-                commutativity (up to floating-point rounding). Lowering it below
-                ``1.0`` lets more gates be grouped and cancelled, at the cost of a
-                small unitary error. This doesn't affect the separate, fixed check for
-                whether a merged angle is close enough to 2π to drop.
+                cancelling even when they only do so approximately.
+                The default, ``1.0``, means exact
+                commutativity (up to numerical tolerance). Smaller values
+                allow more gates grouped and cancelled, potentially introducing
+                unitary error.
+                This does not affect the separate tolerance used to determine whether
+                a merged rotation is equivalent to the identity.
 
         """
         super().__init__()
