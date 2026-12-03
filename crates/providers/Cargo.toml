@@ -35,3 +35,6 @@ workspace = true
 [dependencies.ndarray]
 workspace = true
 features = ["rayon", "approx"]
+
+[features]
+cache_pygates = ["qiskit-circuit/cache_pygates"]

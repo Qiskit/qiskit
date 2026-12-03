@@ -498,7 +498,15 @@ fn append(
     qargs: &[Qubit],
     cargs: &[Clbit],
 ) -> Result<()> {
-    out.apply_operation_back(op, qargs, cargs, params, None)?;
+    out.apply_operation_back(
+        op,
+        qargs,
+        cargs,
+        params,
+        None,
+        #[cfg(feature = "cache_pygates")]
+        None,
+    )?;
     Ok(())
 }
 
@@ -578,6 +586,8 @@ pub(crate) mod tests {
                 &[],
                 None,
                 None,
+                #[cfg(feature = "cache_pygates")]
+                None,
             )
             .expect("an entangler on qubits the circuit has");
     }
@@ -589,6 +599,8 @@ pub(crate) mod tests {
                 &[Qubit(qubit)],
                 &[],
                 None,
+                None,
+                #[cfg(feature = "cache_pygates")]
                 None,
             )
             .expect("a gate on a qubit the circuit has");
@@ -1097,6 +1109,8 @@ pub(crate) mod tests {
                     &[Qubit(0)],
                     &[],
                     None,
+                    None,
+                    #[cfg(feature = "cache_pygates")]
                     None,
                 )
                 .expect("a break on a real wire");
