@@ -2,6 +2,7 @@ name: Compare C ABI
 
 on:
   pull_request:
+    branches: [main]
     paths:
       - "crates/bindgen/**"
       - "crates/bindgen-cli/**"
@@ -66,6 +67,6 @@ jobs:
             dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so
           code=$?
           if (( code & 12 )); then
-            exit 0
+            exit 1
           fi
             exit 0
