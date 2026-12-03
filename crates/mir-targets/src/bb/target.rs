@@ -28,8 +28,8 @@ pub struct GrossModule {
     table_id: usize,
     /// All twelve individual logical qubits.
     qubits: [Qid; 12],
-    /// A qid representing both pivot qubits in the code.
-    pivots: Qid,
+    /// A qid representing both directly measurable qubits in the code.
+    measures: Qid,
     /// A qid representing the eleven data qubits, in index order.
     data: Qid,
     /// A qid representing all twelve logical qubits, in index order.
@@ -58,26 +58,26 @@ impl GrossModule {
     pub const fn data_qubits(&self) -> [Qid; 11] {
         *self.qubits.split_last_chunk::<11>().unwrap().1
     }
-    /// The qids of the two logical qubits that can be used as pivots.
+    /// The qids of the two logical qubits that can be used for direct measurements.
     ///
-    /// [`Self::pivots`] is the single qid that addresses the same logical qubits in the same order,
-    /// as an atom.
+    /// [`Self::measures`] is the single qid that addresses the same logical qubits in the same
+    /// order, as an atom.
     #[inline]
-    pub const fn pivot_qubits(&self) -> [Qid; 2] {
+    pub const fn measure_qubits(&self) -> [Qid; 2] {
         [self.qubits[0], self.qubits[6]]
     }
     /// The qid of the intermodule pivot (in-module index 0).
     #[inline]
-    pub const fn intermodule_pivot(&self) -> Qid {
+    pub const fn pivot(&self) -> Qid {
         self.qubits[0]
     }
 
-    /// A single qid that represents the two pivot qubits.
+    /// A single qid that represents the two directly measurable qubits.
     ///
-    /// For the explicit-list form, see [`Self::pivot_qubits`].
+    /// For the explicit-list form, see [`Self::measure_qubits`].
     #[inline]
-    pub const fn pivots(&self) -> Qid {
-        self.pivots
+    pub const fn measures(&self) -> Qid {
+        self.measures
     }
     /// A single qid that represents the eleven data qubits in order.
     ///
@@ -110,7 +110,7 @@ impl GrossModule {
             self.qubits[9],
             self.qubits[10],
             self.qubits[11],
-            self.pivots,
+            self.measures,
             self.data,
             self.module,
         ]
@@ -168,7 +168,7 @@ pub struct GrossTarget {
     module_from_qid: HashMap<Qid, usize>,
 }
 impl GrossTarget {
-    // 12 qubit qids, then one each for the pivots, data and module.
+    // 12 qubit qids, then one each for the measures, data and module.
     const QIDS_PER_MODULE: usize = 15;
 
     /// Create a target from a sequence of individual module configurations.
@@ -214,14 +214,14 @@ impl GrossTarget {
                         (1..12).map(as_bit).collect(),
                     )))
                     .expect("length was checked and this layout is complete and acyclic");
-                let pivots = qids
+                let measures = qids
                     .add_qid(qid::QidInfo::new(qid::BitLayout::Alias(
                         [0, 6].iter().copied().map(as_bit).collect(),
                     )))
                     .expect("length was checked and this layout is complete and acyclic");
                 module_from_qid.insert(module, i);
                 module_from_qid.insert(data, i);
-                module_from_qid.insert(pivots, i);
+                module_from_qid.insert(measures, i);
                 // We don't need to explicitly `mark_contains` the various qids against each other;
                 // the implicit relationships via their bit layouts will do it.
                 GrossModule {
@@ -229,7 +229,7 @@ impl GrossTarget {
                         .get_index_of(config)
                         .expect("we just added all the configs"),
                     qubits: array::from_fn(|qubit| Qid::phys((i * 12 + qubit) as u32)),
-                    pivots,
+                    measures,
                     module,
                     data,
                 }
@@ -311,14 +311,14 @@ mod tests {
                 .iter()
                 .all(|q| table.info(*q).is_some_and(|info| info.width() == Some(1)))
         );
-        assert_eq!(table.info(first.pivots()).unwrap().width(), Some(2));
+        assert_eq!(table.info(first.measures()).unwrap().width(), Some(2));
         assert_eq!(table.info(first.data()).unwrap().width(), Some(11));
         assert_eq!(table.info(first.module()).unwrap().width(), Some(12));
 
         assert!(!table.overlap(first.all_qubits()));
         assert!(table.overlap([first.data(), first.module()]));
-        assert!(table.overlap([first.pivots(), first.data()]));
-        assert!(table.overlap([first.module(), first.pivots()]));
+        assert!(table.overlap([first.measures(), first.data()]));
+        assert!(table.overlap([first.module(), first.measures()]));
 
         assert!(!table.overlap(iter::chain(first.all_qubits(), second.all_qubits())));
         assert!(!table.overlap([first.module(), second.module()]));
