@@ -1,0 +1,44 @@
+---
+# Delete all sections that you do not need.  You can have more than one section in a file, and
+# more than one bullet point per section.  This is a regular YAML file, and all text should use
+# Sphinx's flavor of rST (restructured text).  Each bullet point is a separate "release note".
+#
+# Each public bug fix, feature, deprecation, and behavior change needs a release note.
+# Documentation- or internal-only changes do not need release notes.
+#
+# Each bullet point appears without any context, so make sure each can be read in isolation.  The
+# reader will not see your code change, the issue, or any other bullet points in this file.  You
+# might need to repeat yourself between bullets.
+#
+# Use Sphinx cross-references like :meth:`.YourClass.your_method` whenever mentioning a
+# function/class/method by name.
+#
+# Use `- |` for multiline YAML strings (like in the "fixes" example in this template) to preserve
+# newlines, which you need for Sphinx syntax.
+#
+# There are some rare additional sections listed in `releasenotes/config.yaml` not included here.
+
+
+# A feature is a new user-visible functionality. It can come in the form of a new function,
+# class, parameter, environment variable or any other user accessible and publicly documented
+# endpoint. In addition, new capabilities (for example "Qiskit can now compile to Clifford+T"),
+# newly supported workflows and new types of language interoperability are considered features.
+# Choose only the "features" sections you need and delete the rest.  Try to be concise.  You may
+# use a code example for complicated features.
+
+features_transpiler:
+  - |
+    Added high-level-synthesis plugins for synthesizing an :class:`.MCXGate`:
+
+    * :class:`.MCXSynthesis1CleanNZS24`, based on :func:`.synth_mcx_1_clean_nzs24`.
+    * :class:`.MCXSynthesis1DirtyNZS24`, based on :func:`.synth_mcx_1_dirty_nzs24`.
+
+
+features_synthesis:
+  - |
+    Added high-level-synthesis functions for synthesizing an :class:`.MCXGate`:
+    
+    * :func:`.synth_mcx_1_clean_nzs24`.
+    * :func:`.synth_mcx_1_dirty_nzs24`.
+
+    based on `arxiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
