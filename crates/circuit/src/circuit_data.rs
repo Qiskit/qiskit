@@ -46,7 +46,7 @@ use crate::parameter::symbol_expr::{Symbol, Value};
 use crate::parameter_table::{ParameterTable, ParameterTableError, ParameterUse, ParameterUuid};
 use crate::register_data::{RegisterAlreadyExists, RegisterData};
 use crate::var_stretch_container::{
-    StretchType, VarStretchContainer, VarStretchContainerError, VarType,
+    StretchType, VarScope, VarStretchContainer, VarStretchContainerError,
 };
 
 #[cfg(feature = "py")]
@@ -1738,7 +1738,7 @@ impl CircuitData {
     ///
     /// The [Var] index of the newly added var within the circuit on success, or an error otherwise.
     #[inline]
-    pub fn add_var(&mut self, var: expr::Var, var_type: VarType) -> Result<Var, CircuitDataError> {
+    pub fn add_var(&mut self, var: expr::Var, var_type: VarScope) -> Result<Var, CircuitDataError> {
         Ok(self.vars_stretches.add_var(var, var_type)?)
     }
 
@@ -3181,7 +3181,7 @@ impl PyCircuitData {
     ///     var: the variable to add.
     #[pyo3(name = "add_input_var")]
     fn py_add_input_var(&mut self, var: expr::Var) -> PyResult<()> {
-        self.inner.add_var(var, VarType::Input)?;
+        self.inner.add_var(var, VarScope::Input)?;
         Ok(())
     }
 
@@ -3191,7 +3191,7 @@ impl PyCircuitData {
     ///     var: the variable to add.
     #[pyo3(name = "add_captured_var")]
     fn py_add_captured_var(&mut self, var: expr::Var) -> PyResult<()> {
-        self.inner.add_var(var, VarType::Capture)?;
+        self.inner.add_var(var, VarScope::Capture)?;
         Ok(())
     }
 
@@ -3201,7 +3201,7 @@ impl PyCircuitData {
     ///     var: the variable to add.
     #[pyo3(name = "add_declared_var")]
     fn py_add_declared_var(&mut self, var: expr::Var) -> PyResult<()> {
-        self.inner.add_var(var, VarType::Declare)?;
+        self.inner.add_var(var, VarScope::Declare)?;
         Ok(())
     }
 
@@ -3222,19 +3222,19 @@ impl PyCircuitData {
     /// Check if the circuit contains an input variable with the given name.
     #[pyo3(name = "has_input_var")]
     fn py_has_input_var(&self, name: &str) -> PyResult<bool> {
-        Ok(self.vars_stretches.has_var_by_type(name, VarType::Input))
+        Ok(self.vars_stretches.has_var_by_type(name, VarScope::Input))
     }
 
     /// Check if the circuit contains a local variable with the given name.
     #[pyo3(name = "has_declared_var")]
     fn py_has_declared_var(&self, name: &str) -> PyResult<bool> {
-        Ok(self.vars_stretches.has_var_by_type(name, VarType::Declare))
+        Ok(self.vars_stretches.has_var_by_type(name, VarScope::Declare))
     }
 
     /// Check if the circuit contains a capture variable with the given name.
     #[pyo3(name = "has_captured_var")]
     fn py_has_captured_var(&self, name: &str) -> PyResult<bool> {
-        Ok(self.vars_stretches.has_var_by_type(name, VarType::Capture))
+        Ok(self.vars_stretches.has_var_by_type(name, VarScope::Capture))
     }
 
     /// Return a list of the captured variables tracked in this circuit.
@@ -3243,7 +3243,7 @@ impl PyCircuitData {
         Ok(PyList::new(
             py,
             self.vars_stretches
-                .iter_vars(VarType::Capture)
+                .iter_vars(VarScope::Capture)
                 .map(|var| var.clone().into_pyobject(py).unwrap()),
         )?
         .unbind())
@@ -3255,7 +3255,7 @@ impl PyCircuitData {
         Ok(PyList::new(
             py,
             self.vars_stretches
-                .iter_vars(VarType::Declare)
+                .iter_vars(VarScope::Declare)
                 .map(|var| var.clone().into_pyobject(py).unwrap()),
         )?
         .unbind())
@@ -3276,7 +3276,7 @@ impl PyCircuitData {
         Ok(PyList::new(
             py,
             self.vars_stretches
-                .iter_vars(VarType::Input)
+                .iter_vars(VarScope::Input)
                 .map(|var| var.clone().into_pyobject(py).unwrap()),
         )?
         .unbind())
@@ -3285,19 +3285,19 @@ impl PyCircuitData {
     /// Return the number of classical input variables in the circuit.
     #[getter]
     pub fn num_input_vars(&self) -> usize {
-        self.vars_stretches.num_vars(VarType::Input)
+        self.vars_stretches.num_vars(VarScope::Input)
     }
 
     /// Return the number of captured variables in the circuit.
     #[getter]
     pub fn num_captured_vars(&self) -> usize {
-        self.vars_stretches.num_vars(VarType::Capture)
+        self.vars_stretches.num_vars(VarScope::Capture)
     }
 
     /// Return the number of local variables in the circuit.
     #[getter]
     pub fn num_declared_vars(&self) -> usize {
-        self.vars_stretches.num_vars(VarType::Declare)
+        self.vars_stretches.num_vars(VarScope::Declare)
     }
 
     /// Add a captured stretch to the circuit.

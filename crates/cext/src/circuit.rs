@@ -50,7 +50,7 @@ use qiskit_circuit::operations::{
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter_table::ParameterTableError;
-use qiskit_circuit::var_stretch_container::{StretchType, VarType};
+use qiskit_circuit::var_stretch_container::{StretchType, VarScope};
 use qiskit_circuit::{BlocksMode, Clbit, Qubit, VarsMode};
 use qiskit_transpiler::target::{Target, estimate_fidelity};
 use smallvec::smallvec;
@@ -3558,12 +3558,12 @@ unsafe fn append_for_loop(
     if let Some(LoopParam::Variable(loop_var)) = &loop_param {
         if !body
             .vars_stretches_view()
-            .iter_vars(VarType::Input)
+            .iter_vars(VarScope::Input)
             .eq([loop_var])
         {
             return ExitCode::LoopVariableMismatch;
         }
-    } else if body.vars_stretches_view().num_vars(VarType::Input) > 0 {
+    } else if body.vars_stretches_view().num_vars(VarScope::Input) > 0 {
         return ExitCode::LoopVariableMismatch;
     }
 
@@ -3821,13 +3821,13 @@ pub enum CVarScope {
     Declare = 3,
 }
 
-impl TryFrom<CVarScope> for VarType {
+impl TryFrom<CVarScope> for VarScope {
     type Error = CVarScope;
     fn try_from(value: CVarScope) -> Result<Self, Self::Error> {
         match value {
-            CVarScope::Input => Ok(VarType::Input),
-            CVarScope::Capture => Ok(VarType::Capture),
-            CVarScope::Declare => Ok(VarType::Declare),
+            CVarScope::Input => Ok(VarScope::Input),
+            CVarScope::Capture => Ok(VarScope::Capture),
+            CVarScope::Declare => Ok(VarScope::Declare),
             CVarScope::Unknown => Err(value),
         }
     }
@@ -3899,7 +3899,7 @@ pub unsafe extern "C" fn qk_circuit_add_var(
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
     let var = unsafe { &*var };
-    let Ok(scope) = VarType::try_from(scope) else {
+    let Ok(scope) = VarScope::try_from(scope) else {
         return ExitCode::CInputError;
     };
 
@@ -4392,7 +4392,7 @@ mod test {
         let mut body = CircuitData::with_capacity(2, 0, 1, Param::Float(0.0)).unwrap();
         body.push_standard_gate(StandardGate::Y, &[], &[Qubit(0)])
             .unwrap();
-        body.add_var(var.clone(), VarType::Input).unwrap();
+        body.add_var(var.clone(), VarScope::Input).unwrap();
 
         let qubits = [2_u32, 0];
         let values = [1_isize, 3, 7];

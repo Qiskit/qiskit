@@ -25,7 +25,7 @@ use pyo3::{IntoPyObjectExt, prelude::*};
 
 /// The scope type associated with a given variable in the container.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub enum VarType {
+pub enum VarScope {
     Input = 0,
     Capture = 1,
     Declare = 2,
@@ -130,7 +130,7 @@ impl VarStretchContainer {
         };
 
         for var in self.vars.objects() {
-            res.add_var(var.clone(), VarType::Capture)
+            res.add_var(var.clone(), VarScope::Capture)
                 .expect("Self should be in a consistent state");
         }
         for stretch in self.stretches.objects() {
@@ -164,7 +164,7 @@ impl VarStretchContainer {
     pub fn add_var(
         &mut self,
         var: expr::Var,
-        var_type: VarType,
+        var_type: VarScope,
     ) -> Result<Var, VarStretchContainerError> {
         let expr::Var::Standalone { name, .. } = &var else {
             return Err(VarStretchContainerError::VarWrappingClbit);
@@ -181,13 +181,13 @@ impl VarStretchContainer {
         }
 
         match var_type {
-            VarType::Input
-                if self.num_vars(VarType::Capture) > 0
+            VarScope::Input
+                if self.num_vars(VarScope::Capture) > 0
                     || self.num_stretches(StretchType::Capture) > 0 =>
             {
                 return Err(VarStretchContainerError::InputWithCaptureVars);
             }
-            VarType::Capture if self.num_vars(VarType::Input) > 0 => {
+            VarScope::Capture if self.num_vars(VarScope::Input) > 0 => {
                 return Err(VarStretchContainerError::CaptureWithInputVars);
             }
             _ => {}
@@ -239,7 +239,7 @@ impl VarStretchContainer {
         }
 
         if let StretchType::Capture = stretch_type
-            && self.num_vars(VarType::Input) > 0
+            && self.num_vars(VarScope::Input) > 0
         {
             return Err(VarStretchContainerError::CaptureWithInputVars);
         }
@@ -283,7 +283,7 @@ impl VarStretchContainer {
     }
 
     /// Returns an iterator over the contained [expr::Var] objects of the specified variable type.
-    pub fn iter_vars(&self, var_type: VarType) -> impl ExactSizeIterator<Item = &expr::Var> {
+    pub fn iter_vars(&self, var_type: VarScope) -> impl ExactSizeIterator<Item = &expr::Var> {
         self.var_indices[var_type as usize].iter().map(|idx| {
             self.vars
                 .get(*idx)
@@ -307,7 +307,7 @@ impl VarStretchContainer {
 
     /// Returns the number of contained variables of the specified type.
     #[inline(always)]
-    pub fn num_vars(&self, var_type: VarType) -> usize {
+    pub fn num_vars(&self, var_type: VarScope) -> usize {
         self.var_indices[var_type as usize].len()
     }
 
@@ -337,7 +337,7 @@ impl VarStretchContainer {
 
     /// Returns `true` is a variable with the specified name and type exists in the container.
     #[inline(always)]
-    pub fn has_var_by_type(&self, name: &str, var_type: VarType) -> bool {
+    pub fn has_var_by_type(&self, name: &str, var_type: VarScope) -> bool {
         if let Some(IdentifierInfo::Var(info)) = self.identifier_info.get(name) {
             info.type_ == var_type
         } else {
@@ -433,9 +433,9 @@ impl Default for VarStretchContainer {
 /// variables and stretches, and the declaration order of declared stretches matches in both containers.
 impl PartialEq for VarStretchContainer {
     fn eq(&self, other: &Self) -> bool {
-        if self.num_vars(VarType::Input) != other.num_vars(VarType::Input)
-            || self.num_vars(VarType::Capture) != other.num_vars(VarType::Capture)
-            || self.num_vars(VarType::Declare) != other.num_vars(VarType::Declare)
+        if self.num_vars(VarScope::Input) != other.num_vars(VarScope::Input)
+            || self.num_vars(VarScope::Capture) != other.num_vars(VarScope::Capture)
+            || self.num_vars(VarScope::Declare) != other.num_vars(VarScope::Declare)
             || self.num_stretches(StretchType::Capture) != other.num_stretches(StretchType::Capture)
             || self.num_stretches(StretchType::Declare) != other.num_stretches(StretchType::Declare)
         {
@@ -494,7 +494,7 @@ impl PartialEq for VarStretchContainer {
 #[derive(Clone, Debug, PartialEq)]
 struct VarInfo {
     var: Var,
-    type_: VarType,
+    type_: VarScope,
 }
 
 #[cfg(feature = "py")]
@@ -508,9 +508,9 @@ impl VarInfo {
         Ok(VarInfo {
             var: Var(val_tuple.get_item(0)?.extract()?),
             type_: match val_tuple.get_item(1)?.extract::<u8>()? {
-                0 => VarType::Input,
-                1 => VarType::Capture,
-                2 => VarType::Declare,
+                0 => VarScope::Input,
+                1 => VarScope::Capture,
+                2 => VarScope::Declare,
                 _ => return Err(PyValueError::new_err("Invalid var type")),
             },
         })
@@ -601,9 +601,9 @@ mod test {
         // Currently changing the variants order will only affect performance-wise the [clone_as_captures]
         // function as it assumes specific indices for the captured vars and stretches vectors inside var_indices and
         // var_stretches, respectively.
-        assert_eq!(VarType::Input as usize, 0);
-        assert_eq!(VarType::Capture as usize, 1);
-        assert_eq!(VarType::Declare as usize, 2);
+        assert_eq!(VarScope::Input as usize, 0);
+        assert_eq!(VarScope::Capture as usize, 1);
+        assert_eq!(VarScope::Declare as usize, 2);
         assert_eq!(StretchType::Capture as usize, 0);
         assert_eq!(StretchType::Declare as usize, 1);
     }
@@ -612,15 +612,15 @@ mod test {
     fn test_clone_as_captures1() -> Result<(), VarStretchContainerError> {
         // Test that all variable/stretch types are converted to captures
         let mut container = VarStretchContainer::new();
-        container.add_var(new_var("in1"), VarType::Input)?;
-        container.add_var(new_var("v1"), VarType::Declare)?;
+        container.add_var(new_var("in1"), VarScope::Input)?;
+        container.add_var(new_var("v1"), VarScope::Declare)?;
         container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
 
         let cloned = container.clone_as_captures();
 
-        assert_eq!(cloned.num_vars(VarType::Capture), 2);
-        assert_eq!(cloned.num_vars(VarType::Declare), 0);
-        assert_eq!(cloned.num_vars(VarType::Input), 0);
+        assert_eq!(cloned.num_vars(VarScope::Capture), 2);
+        assert_eq!(cloned.num_vars(VarScope::Declare), 0);
+        assert_eq!(cloned.num_vars(VarScope::Input), 0);
 
         assert_eq!(cloned.num_stretches(StretchType::Capture), 1);
         assert_eq!(cloned.num_stretches(StretchType::Declare), 0);
@@ -632,16 +632,16 @@ mod test {
     fn test_clone_as_captures2() -> Result<(), VarStretchContainerError> {
         // Test that all variable/stretch types are converted to captures
         let mut container = VarStretchContainer::new();
-        container.add_var(new_var("v1"), VarType::Declare)?;
-        container.add_var(new_var("v2"), VarType::Capture)?;
+        container.add_var(new_var("v1"), VarScope::Declare)?;
+        container.add_var(new_var("v2"), VarScope::Capture)?;
         container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
         container.add_stretch(new_stretch("s2"), StretchType::Capture)?;
 
         let cloned = container.clone_as_captures();
 
-        assert_eq!(cloned.num_vars(VarType::Capture), 2);
-        assert_eq!(cloned.num_vars(VarType::Declare), 0);
-        assert_eq!(cloned.num_vars(VarType::Input), 0);
+        assert_eq!(cloned.num_vars(VarScope::Capture), 2);
+        assert_eq!(cloned.num_vars(VarScope::Declare), 0);
+        assert_eq!(cloned.num_vars(VarScope::Input), 0);
 
         assert_eq!(cloned.num_stretches(StretchType::Capture), 2);
         assert_eq!(cloned.num_stretches(StretchType::Declare), 0);
@@ -661,7 +661,7 @@ mod test {
                     expr::Var::Bit {
                         bit: ShareableClbit::new_anonymous(),
                     },
-                    VarType::Capture,
+                    VarScope::Capture,
                 )
                 .is_err()
         );
@@ -674,15 +674,15 @@ mod test {
                         register: ClassicalRegister::new_owning("r1", 1),
                         ty: Type::Bool
                     },
-                    VarType::Declare
+                    VarScope::Declare
                 )
                 .is_err()
         );
 
-        container.add_var(new_var("in1"), VarType::Input)?;
+        container.add_var(new_var("in1"), VarScope::Input)?;
 
         // Cannot add an already existing var
-        assert!(container.add_var(new_var("in1"), VarType::Input).is_err());
+        assert!(container.add_var(new_var("in1"), VarScope::Input).is_err());
         // Cannot shadow an existing identifier
         assert!(
             container
@@ -691,12 +691,12 @@ mod test {
         );
 
         // Cannot add captured vars if input vars already exist
-        assert!(container.add_var(new_var("c1"), VarType::Capture).is_err());
+        assert!(container.add_var(new_var("c1"), VarScope::Capture).is_err());
 
         let mut container = container.clone_as_captures();
 
         // Cannot add input vars if there exist captured vars
-        assert!(container.add_var(new_var("in2"), VarType::Input).is_err());
+        assert!(container.add_var(new_var("in2"), VarScope::Input).is_err());
 
         Ok(())
     }
@@ -705,7 +705,7 @@ mod test {
     fn test_add_strech() -> Result<(), VarStretchContainerError> {
         // Test name and scope checking logic in add_stretch
         let mut container = VarStretchContainer::new();
-        container.add_var(new_var("in1"), VarType::Input)?;
+        container.add_var(new_var("in1"), VarScope::Input)?;
         container.add_stretch(new_stretch("s1"), StretchType::Declare)?;
 
         // Cannot add a stretch which already exists
@@ -738,15 +738,15 @@ mod test {
         let mut container1 = VarStretchContainer::new();
         let mut container2 = VarStretchContainer::new();
 
-        container1.add_var(new_var("v1"), VarType::Input)?;
+        container1.add_var(new_var("v1"), VarScope::Input)?;
         assert_ne!(container1, container2); // not the same number of inputs vars
 
         container1 = VarStretchContainer::new();
-        container1.add_var(new_var("v1"), VarType::Declare)?;
+        container1.add_var(new_var("v1"), VarScope::Declare)?;
         assert_ne!(container1, container2); // not the same number of declared vars
 
         container1 = VarStretchContainer::new();
-        container1.add_var(new_var("v1"), VarType::Capture)?;
+        container1.add_var(new_var("v1"), VarScope::Capture)?;
         assert_ne!(container1, container2); // not the same number of captured vars
 
         container1 = VarStretchContainer::new();
@@ -757,16 +757,16 @@ mod test {
         container1.add_stretch(new_stretch("s1"), StretchType::Declare)?;
         assert_ne!(container1, container2); // not the same number of declared stretches
 
-        container1.add_var(new_var("v1"), VarType::Capture)?;
-        container1.add_var(new_var("v2"), VarType::Declare)?;
+        container1.add_var(new_var("v1"), VarScope::Capture)?;
+        container1.add_var(new_var("v2"), VarScope::Declare)?;
         container1.add_stretch(new_stretch("s2"), StretchType::Capture)?;
         assert_eq!(container1, container1.clone()); // trivial equality
 
         let v1 = new_var("v1");
         container1 = VarStretchContainer::new();
-        container1.add_var(v1, VarType::Declare)?;
+        container1.add_var(v1, VarScope::Declare)?;
         container2 = VarStretchContainer::new();
-        container2.add_var(new_var("v1"), VarType::Declare)?;
+        container2.add_var(new_var("v1"), VarScope::Declare)?;
         assert_ne!(container1, container2); // not the same UUID for "v1"
 
         let s3 = new_stretch("s3");
