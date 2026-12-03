@@ -99,9 +99,9 @@ class CommutativeCancellation(TransformationPass):
                 happens, just written as ``rx`` instead. Has no effect on which gates are
                 eligible for cancellation in the first place; that set is fixed.
             target (Target): The :class:`~.Target` representing the target backend.
-                Its operation names are extracted and used exactly like ``basis_gates``
-                above — as a source of gate names for choosing the merged-rotation
-                output gate. When both ``basis_gates`` and ``target`` are provided,
+                Its operation names are used instead of ``basis_gates`` when selecting
+                the output gates for merged rotations.
+                When both ``basis_gates`` and ``target`` are provided,
                 ``target`` takes precedence and ``basis_gates`` is ignored entirely.
             approximation_degree: Threshold for treating two gates as commuting or
                 cancelling even when they only do so approximately. It sets a
