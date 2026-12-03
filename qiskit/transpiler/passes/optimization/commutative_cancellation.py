@@ -34,11 +34,12 @@ class CommutativeCancellation(TransformationPass):
     This pass uses commutation rules to identify operations that can be
     brought together and apply the following optimizations:
 
-    * **Self-inverse gates** (``h, y, cx, cy, cz``): if an even number of copies
-      of the *same* self-inverse gate on the *same* qubit(s) commute together, they
-      cancel completely; an odd number leaves a single copy behind.
-    * **Same-axis rotations**: consecutive Z-rotations (``z, p, u1, rz, s, sdg, t, tdg``)
-      or X-rotations (``x, rx, sx, sxdg``) on a qubit are summed into a single gate.
+    * **Self-inverse gates** (``h, y, cx, cy, cz``): an even number
+      of the *same* self-inverse gate on the *same* qubit(s) cancel
+      completely; an odd number leaves a single copy behind.
+    * **Same-axis rotations**: Z-rotations (``z, p, u1, rz, s, sdg, t, tdg``)
+      and X-rotations (``x, rx, sx, sxdg``) on the same qubit are merged into
+      a single rotation with the summed angle.
       A total angle that is a multiple of :math:`2\pi` removes all of them entirely
       (up to global phase), so inverse pairs like ``t`` + ``tdg`` cancel out naturally.
 
