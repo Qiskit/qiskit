@@ -277,7 +277,7 @@ pub enum CLoopCollectionType {
 #[repr(C)]
 pub struct CLoopElements {
     /// Pointer to the array of loop elements.
-    pub elements: *const usize,
+    pub elements: *const isize,
     /// Number of elements in the array.
     pub len: usize,
 }
@@ -1020,7 +1020,7 @@ pub unsafe extern "C" fn qk_control_flow_loop_elements(
     } = &cf_inst.control_flow_inst().control_flow
     {
         CLoopElements {
-            elements: elements.as_ptr() as *mut usize,
+            elements: elements.as_ptr(),
             len: elements.len(),
         }
     } else {

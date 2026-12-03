@@ -1543,7 +1543,7 @@ pub struct CInstruction {
     /// A pointer to an array of clbit indices this instruction operates on.
     clbits: *mut u32,
     /// A pointer to an array of parameter values for this instruction.
-    params: *mut *mut Param,
+    params: *mut *mut Complex64,
     /// The number of qubits for this instruction.
     num_qubits: u32,
     /// The number of clbits for this instruction.
@@ -1586,7 +1586,7 @@ impl CInstruction {
             num_clbits: cargs.len() as u32,
             clbits: Box::leak(cargs.iter().map(|c| c.0).collect::<Box<[u32]>>()).as_mut_ptr(),
             num_params: params.len() as u32,
-            params: Box::leak(params).as_mut_ptr(),
+            params: Box::leak(params).as_mut_ptr() as *mut *mut Complex64,
         }
     }
 }

@@ -1320,7 +1320,7 @@ pub unsafe extern "C" fn qk_dag_op_node_pauli_product_measurement(
 pub unsafe extern "C" fn qk_dag_op_node_gate_op(
     dag: *const DAGCircuit,
     node: u32,
-    out_params: *mut i64,
+    out_params: *mut f64,
 ) -> StandardGate {
     // SAFETY: Per documentation, the pointer is to valid data.
     let dag = unsafe { &*dag };
@@ -1342,7 +1342,7 @@ pub unsafe extern "C" fn qk_dag_op_node_gate_op(
         {
             // SAFETY: Per documentation, the buffer is large enough to hold all params.
             unsafe {
-                out_params.add(i).write(param as i64);
+                out_params.add(i).write(param);
             }
         }
     }
