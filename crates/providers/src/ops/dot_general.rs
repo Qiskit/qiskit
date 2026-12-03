@@ -152,6 +152,17 @@ impl DotDims {
             .expect("the group sizes multiply to the element count");
 
         let mut out = Array3::<T>::zeros((b, l.rows, r.rows));
+        // Spike: a stack of 2x2 products is computed in one pass over the buffers.
+        if (l.rows, l.columns, r.rows) == (2, 2, 2)
+            && let (Some(a), Some(c), Some(o)) =
+                (lhs.as_slice(), rhs.as_slice(), out.as_slice_mut())
+            && T::products_2x2(a, c, o)
+        {
+            return out
+                .into_shape_with_order(IxDyn(out_shape))
+                .expect("the result has B * M * N elements")
+                .into_shared();
+        }
         for t in 0..b {
             let product = T::product(lhs.index_axis(Axis(0), t), rhs.index_axis(Axis(0), t));
             out.index_axis_mut(Axis(0), t).assign(&product);
@@ -341,6 +352,12 @@ fn numeric(dtype: DType) -> bool {
 trait Element: LinalgScalar {
     /// Return `lhs` times the transpose of `rhs`, where `lhs` is `(M, K)` and `rhs` is `(N, K)`.
     fn product(lhs: ArrayView2<'_, Self>, rhs: ArrayView2<'_, Self>) -> Array2<Self>;
+
+    /// Spike: multiply stacks of 2x2 matrices (row-major, the right ones transposed) into `out`.
+    /// Returns `false` if this type has no such kernel.
+    fn products_2x2(_lhs: &[Self], _rhs: &[Self], _out: &mut [Self]) -> bool {
+        false
+    }
 }
 
 /// Floating point and complex numbers use the matrix product of `ndarray`.
@@ -350,6 +367,21 @@ macro_rules! impl_element_with_dot {
             impl Element for $t {
                 fn product(lhs: ArrayView2<'_, Self>, rhs: ArrayView2<'_, Self>) -> Array2<Self> {
                     lhs.dot(&rhs.t())
+                }
+
+                fn products_2x2(lhs: &[Self], rhs: &[Self], out: &mut [Self]) -> bool {
+                    for ((a, b), o) in lhs
+                        .chunks_exact(4)
+                        .zip(rhs.chunks_exact(4))
+                        .zip(out.chunks_exact_mut(4))
+                    {
+                        // `b` holds the transpose of the right matrix: b[2 * j + k] is entry (k, j).
+                        o[0] = a[0] * b[0] + a[1] * b[1];
+                        o[1] = a[0] * b[2] + a[1] * b[3];
+                        o[2] = a[2] * b[0] + a[3] * b[1];
+                        o[3] = a[2] * b[2] + a[3] * b[3];
+                    }
+                    true
                 }
             }
         )*
