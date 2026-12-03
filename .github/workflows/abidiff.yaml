@@ -58,11 +58,12 @@ jobs:
       - name: Compare ABI
         run: |
           set +e
-          abidiff dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so \
+          abidiff \
             --headers-dir1 dist/c_base/include \
             --headers-dir2 dist/c/include \
             --keep-fn '^qk_' \
-            --drop-private-types
+            --drop-private-types \
+            dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so
           code=$?
           if (( code & 12 )); then
             exit 0
