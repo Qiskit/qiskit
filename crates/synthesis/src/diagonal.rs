@@ -10,13 +10,17 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use crate::ucrz::get_ucrz;
 use crate::utils::append_with_qubit_map;
 use qiskit_circuit::Qubit;
-use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::operations::Param;
 
 /// Synthesize a `CircuitData` implementing a diagonal gate with phases `diag_phases`,
@@ -24,6 +28,7 @@ use qiskit_circuit::operations::Param;
 /// consumed/overwritten as scratch space during the recursion.
 ///
 /// [1]: https://arxiv.org/pdf/quant-ph/0406176.pdf
+#[allow(dead_code)] // To enable testing without the py feature
 pub(crate) fn diagonal_gate_circuit(diag_phases: &[f64]) -> Result<CircuitData, CircuitDataError> {
     let num_qubits = diag_phases.len().trailing_zeros() as usize;
     let mut diag_phases = diag_phases.to_vec();
@@ -58,6 +63,7 @@ pub(crate) fn diagonal_gate_circuit(diag_phases: &[f64]) -> Result<CircuitData, 
 
 /// Python-exposed entry point for synthesizing a `DiagonalGate`. `diag_phases` must have
 /// exactly `2^num_qubits` entries.
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn synth_diagonal(diag_phases: Vec<f64>, num_qubits: u32) -> PyResult<PyCircuitData> {
     let expected = 1usize
@@ -73,6 +79,7 @@ pub fn synth_diagonal(diag_phases: Vec<f64>, num_qubits: u32) -> PyResult<PyCirc
     Ok(circuit.into())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod diagonal {
     #[pymodule_export]

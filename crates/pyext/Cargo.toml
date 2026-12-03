@@ -48,10 +48,10 @@ qiskit-mir-passes = { workspace = true, features = ["py"] }
 qiskit-passmanager.workspace = true
 qiskit-qasm2.workspace = true
 qiskit-qasm3.workspace = true
-qiskit-qpy.workspace = true
+qiskit-qpy = { workspace = true, features = ["py"] }
 qiskit-cext = { workspace = true, features = ["python_binding"] }
 qiskit-cext-vtable = { workspace = true, features = ["python_binding", "addr"] }
 qiskit-transpiler.workspace = true
 qiskit-util.workspace = true
 qiskit-quantum-info = { workspace = true, features = ["python"] }
-qiskit-synthesis.workspace = true
+qiskit-synthesis = { workspace = true, features = ["py"] }

@@ -9,21 +9,22 @@
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
-
+#[cfg(feature = "py")]
+use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::types::PyAnyMethods;
-use pyo3::{PyResult, Python};
+use qiskit_circuit::BlocksMode;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
-use qiskit_circuit::operations::{
-    Operation, OperationRef, Param, PyInstruction, PyOpKind, StandardGate, multiply_param,
-};
-use qiskit_circuit::{BlocksMode, imports};
+#[cfg(feature = "py")]
+use qiskit_circuit::imports;
+use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate, multiply_param};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::{PyInstruction, PyOpKind};
 use qiskit_circuit::{Clbit, Qubit, VarsMode};
 use smallvec::SmallVec;
 
 use qiskit_circuit::instruction::Parameters;
 use std::f64::consts::PI;
-
-use crate::QiskitError;
 const PI2: f64 = PI / 2.0;
 
 /// Definition circuit for CCX.
@@ -89,6 +90,7 @@ trait CircuitDataForSynthesis {
     fn cp(&mut self, theta: impl Into<Param>, q1: u32, q2: u32) -> Result<(), CircuitDataError>;
 
     /// Appends CCPhase to the circuit.
+    #[cfg(feature = "py")]
     fn ccp(&mut self, theta: f64, q1: u32, q2: u32, q3: u32) -> Result<(), CircuitDataError>;
 
     /// Appends CCX to the circuit.
@@ -101,6 +103,7 @@ trait CircuitDataForSynthesis {
     fn crx(&mut self, theta: impl Into<Param>, q1: u32, q2: u32) -> Result<(), CircuitDataError>;
 
     /// Appends CRY to the circuit.
+    #[cfg(feature = "py")]
     fn cry(&mut self, theta: impl Into<Param>, q1: u32, q2: u32) -> Result<(), CircuitDataError>;
 
     /// Appends CRZ to the circuit.
@@ -191,6 +194,7 @@ impl CircuitDataForSynthesis for CircuitData {
     }
 
     /// Appends CRY to the circuit.
+    #[cfg(feature = "py")]
     #[inline]
     fn cry(&mut self, theta: impl Into<Param>, q1: u32, q2: u32) -> Result<(), CircuitDataError> {
         self.push_standard_gate(StandardGate::CRY, &[theta.into()], &[Qubit(q1), Qubit(q2)])
@@ -202,6 +206,7 @@ impl CircuitDataForSynthesis for CircuitData {
         self.push_standard_gate(StandardGate::CRZ, &[theta.into()], &[Qubit(q1), Qubit(q2)])
     }
 
+    #[cfg(feature = "py")]
     fn ccp(&mut self, theta: f64, q1: u32, q2: u32, q3: u32) -> Result<(), CircuitDataError> {
         self.cx(q1, q3)?;
         self.p(-theta / 4., q3)?;
@@ -457,11 +462,15 @@ pub fn synth_mcx_n_dirty_i15(
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
+#[cfg(feature = "py")]
 fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), CircuitDataError> {
     let k = num_controls;
 
     if k < 3 {
-        return Err(QiskitError::new_err("linear_depth_ladder_ops requires >= 3 controls.").into());
+        return Err(CircuitDataError::BitExceedsCapacity(
+            "linear_depth_ladder_ops requires >= 3 controls.".to_string(),
+            num_controls as usize,
+        ));
     }
 
     // At most k-2 rungs, each RCCX (9 gates) + X (1 gate); pre-size to avoid reallocation.
@@ -517,6 +526,7 @@ fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), Circ
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
+#[cfg(feature = "py")]
 pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         synth_mcx_explicit(num_controls)
@@ -584,9 +594,13 @@ pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
+#[cfg(feature = "py")]
 fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), CircuitDataError> {
     if num_controls < 3 {
-        return Err(QiskitError::new_err("log_depth_ladder_ops requires >= 3 controls.").into());
+        return Err(CircuitDataError::BitExceedsCapacity(
+            "log_depth_ladder_ops requires >= 3 controls.".to_string(),
+            num_controls as usize,
+        ));
     }
 
     // Rough upper bound: at most (num_controls-1) X+RCCX pairs across all rounds, 10 gates each.
@@ -673,6 +687,7 @@ fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), Ci
 /// Called once per pass (twice in the dirty-ancilla case).
 ///
 /// [1]: Khattar and Gidney, arXiv:2407.17966
+#[cfg(feature = "py")]
 fn synth_mcx_2_finish(
     circuit: &mut CircuitData,
     ancilla0: u32,
@@ -704,6 +719,7 @@ fn synth_mcx_2_finish(
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
+#[cfg(feature = "py")]
 pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         synth_mcx_explicit(num_controls)
@@ -798,6 +814,7 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 ///
 /// A quantum circuit with :math:`k + 1` qubits.
 ///
+#[cfg(feature = "py")]
 #[allow(dead_code)]
 pub fn synth_mcx_mcp_noaux(
     py: Python,
@@ -858,6 +875,7 @@ pub fn synth_mcx_mcp_noaux(
 ///    [arXiv:quant-ph/9503016] (https://arxiv.org/abs/quant-ph/9503016).
 /// 2. Iten et al., *Quantum Circuits for Isometries*, Phys. Rev. A 93, 032318 (2016),
 ///    [arXiv:1501.06911] (https://arxiv.org/abs/1501.06911).
+#[cfg(feature = "py")]
 pub fn synth_mcx_1_clean_b95(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 4 {
         synth_mcx_explicit(num_controls)
@@ -978,6 +996,7 @@ fn rt4s() -> Result<CircuitData, CircuitDataError> {
 /// 1. D. Maslov, Phys. Rev. A 93, 022311 (2016), "Advantages of using
 ///    relative-phase Toffoli gates with an application to multiple control Toffoli optimization",
 ///    [arXiv:1508.03273](https://arxiv.org/abs/1508.03273).
+#[allow(dead_code)] // To enable testing without the py feature
 pub fn synth_mcx_n_clean_m15(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         synth_mcx_explicit(num_controls)
@@ -1072,6 +1091,7 @@ pub fn synth_mcx_n_clean_m15(num_controls: usize) -> Result<CircuitData, Circuit
 /// 1. D. Maslov, *Advantages of using relative-phase Toffoli gates with an application to
 ///    multiple control Toffoli optimization*, Phys. Rev. A 93, 022311 (2016),
 ///    [arXiv:1508.03273](https://arxiv.org/abs/1508.03273).
+#[allow(dead_code)] // To enable testing without the py feature
 pub fn synth_mcx_n_dirty_m15(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         return synth_mcx_explicit(num_controls);
@@ -1225,9 +1245,10 @@ pub fn synth_mcx_n_dirty_m15(num_controls: usize) -> Result<CircuitData, Circuit
 /// The construction appears in Fig. 18 in the supplementary material [2].
 ///
 /// Best suitable when n is large.
-fn increment_n_dirty_large(n: u32) -> PyResult<CircuitData> {
+#[allow(dead_code)] // To enable testing without needing the py feature
+fn increment_n_dirty_large(n: u32) -> Result<CircuitData, CircuitDataError> {
     // U_x^3-gate from Fig. 22 in [2].
-    fn ux(circuit: &mut CircuitData, q1: u32, q2: u32, q3: u32) -> PyResult<()> {
+    fn ux(circuit: &mut CircuitData, q1: u32, q2: u32, q3: u32) -> Result<(), CircuitDataError> {
         circuit.cx(q1, q3)?;
         circuit.cx(q1, q2)?;
         circuit.ccx(q2, q3, q1)?;
@@ -1235,7 +1256,7 @@ fn increment_n_dirty_large(n: u32) -> PyResult<CircuitData> {
     }
 
     // U_z^3-gate from Fig. 24 in [2].
-    fn uz(circuit: &mut CircuitData, q1: u32, q2: u32, q3: u32) -> PyResult<()> {
+    fn uz(circuit: &mut CircuitData, q1: u32, q2: u32, q3: u32) -> Result<(), CircuitDataError> {
         circuit.ccx(q2, q3, q1)?;
         circuit.cx(q1, q2)?;
         circuit.cx(q2, q3)?;
@@ -1313,7 +1334,8 @@ fn increment_n_dirty_large(n: u32) -> PyResult<CircuitData> {
 /// The construction appears in Fig. 10 in the main paper [1].
 ///
 /// Best suitable for when n is small.
-fn increment_n_dirty_small(n: u32) -> PyResult<CircuitData> {
+#[allow(dead_code)] // To enable testing without needing the py feature
+fn increment_n_dirty_small(n: u32) -> Result<CircuitData, CircuitDataError> {
     let mut circuit = CircuitData::with_capacity(2 * n, 0, 0, Param::Float(0.0))?;
 
     for k in (1..n).rev() {
@@ -1334,7 +1356,8 @@ fn increment_n_dirty_small(n: u32) -> PyResult<CircuitData> {
 /// # Returns
 ///
 /// A quantum circuit with :math:`2 * n` qubits.
-fn increment_n_dirty(n: u32) -> PyResult<CircuitData> {
+#[cfg(feature = "py")]
+fn increment_n_dirty(n: u32) -> Result<CircuitData, CircuitDataError> {
     if n <= 10 {
         increment_n_dirty_small(n)
     } else {
@@ -1347,6 +1370,7 @@ fn increment_n_dirty(n: u32) -> PyResult<CircuitData> {
 /// The construction appears as Fig. 10 in the main paper [1].
 ///
 /// Best suitable for when `num_controls` is small.
+#[cfg(feature = "py")]
 fn synth_relative_mcx(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     let num_qubits = (num_controls + 1) as u32;
     let target = num_controls as u32;
@@ -1409,6 +1433,7 @@ fn synth_relative_mcx(num_controls: usize) -> Result<CircuitData, CircuitDataErr
 }
 
 /// Synthesize a relative MCX gate using up to `num_controls` dirty ancilla qubits.
+#[cfg(feature = "py")]
 fn synth_relative_mcx_n_dirty(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     // For small values of num_controls, it is more efficient to use a relative MCX
     // gate that does not require any auxiliary qubits, while for large values it is
@@ -1434,10 +1459,12 @@ fn synth_relative_mcx_n_dirty(num_controls: usize) -> Result<CircuitData, Circui
 /// # Returns
 ///
 /// A quantum circuit with :math:`n+1` qubits.
-fn increment_1_dirty(n: u32, flag_add: bool) -> PyResult<CircuitData> {
+#[cfg(feature = "py")]
+fn increment_1_dirty(n: u32, flag_add: bool) -> Result<CircuitData, CircuitDataError> {
     if n.is_multiple_of(2) {
-        return Err(QiskitError::new_err(
-            "increment_1_dirty_large requires an odd number of qubits.",
+        return Err(CircuitDataError::BitExceedsCapacity(
+            "increment_1_dirty_large requires an odd number of qubits.".to_string(),
+            n as usize,
         ));
     }
 
@@ -1532,7 +1559,8 @@ fn increment_1_dirty(n: u32, flag_add: bool) -> PyResult<CircuitData> {
 /// # Returns
 ///
 /// A quantum circuit with :math:`n+2` qubits.
-fn increment_2_dirty(n: u32, flag_add: bool) -> PyResult<CircuitData> {
+#[cfg(feature = "py")]
+fn increment_2_dirty(n: u32, flag_add: bool) -> Result<CircuitData, CircuitDataError> {
     let k = (n + 2) / 2; // same as (n+1)/2 for n odd, and (n+2)/2 for n even
 
     // This construction is a slight modification of the construction described
@@ -1638,10 +1666,11 @@ fn increment_2_dirty(n: u32, flag_add: bool) -> PyResult<CircuitData> {
 ///
 /// 1. Huang and Palsberg, *Compiling Conditional Quantum Gates without Using Helper Qubits*, PLDI (2024),
 ///    https://dl.acm.org/doi/10.1145/3656436.
-pub fn synth_mcx_noaux_hp24(num_controls: usize) -> PyResult<CircuitData> {
+#[cfg(feature = "py")]
+pub fn synth_mcx_noaux_hp24(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     // Handle small cases explicitly.
     if num_controls <= 1 {
-        synth_mcx_explicit(num_controls).map_err(Into::into)
+        synth_mcx_explicit(num_controls)
     } else {
         let n: usize = num_controls + 1;
         let mut circuit = CircuitData::with_capacity(n as u32, 0, 0, Param::Float(0.0))?;
@@ -1731,6 +1760,7 @@ pub fn synth_mcx_noaux_hp24(num_controls: usize) -> PyResult<CircuitData> {
 ///    [Phys. Rev. A 106, 042602](https://journals.aps.org/pra/abstract/10.1103/PhysRevA.106.042602).
 ///
 /// 2. <https://github.com/qclib/qclib/blob/master/qclib/gates/ldmcu.py>
+#[cfg(feature = "py")]
 pub fn synth_mcx_noaux_sp22(num_ctrl_qubits: usize) -> Result<CircuitData, CircuitDataError> {
     if num_ctrl_qubits <= 4 {
         synth_mcx_explicit(num_ctrl_qubits)
@@ -2092,6 +2122,7 @@ pub fn synth_mc_rot_noaux(
 /// # Returns
 ///
 /// A quantum circuit implementing the multi-controlled RX gate.
+#[cfg(feature = "py")]
 pub fn synth_mcrx_noaux(
     num_ctrl_qubits: usize,
     phase: Param,
@@ -2119,6 +2150,7 @@ pub fn synth_mcrx_noaux(
 /// # Returns
 ///
 /// A quantum circuit implementing the multi-controlled RY gate.
+#[cfg(feature = "py")]
 pub fn synth_mcry_noaux(
     num_ctrl_qubits: usize,
     phase: Param,
