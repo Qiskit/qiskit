@@ -1037,8 +1037,8 @@ impl TwoQubitWeylDecomposition {
         TwoQubitWeylDecomposition::new_inner(unitary_matrix.as_array(), fidelity, _specialization)
     }
 
-    // An explicit getter rather than `#[pyo3(get)]`: PyO3 does not carry the enum's type hint
-    // through a field getter, so the stub would say `Incomplete`.
+    // We use an explicit getter rather than `#[pyo3(get)]` because otherwise PyO3 will
+    // not forward the type hint properly. 
     #[getter(specialization)]
     fn py_specialization(&self) -> Specialization {
         self.specialization

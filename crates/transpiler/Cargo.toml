@@ -66,5 +66,4 @@ cache_pygates = [
     "qiskit-circuit/cache_pygates",
     "qiskit-synthesis/cache_pygates",
 ]
-# Set the PyO3 type-hint constants used to generate the type stubs.
 type_stubs = ["pyo3/experimental-inspect"]

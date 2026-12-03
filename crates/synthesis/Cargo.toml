@@ -60,5 +60,4 @@ tempfile.workspace = true
 
 [features]
 cache_pygates = ["qiskit-circuit/cache_pygates"]
-# Set the PyO3 type-hint constants used to generate the type stubs.
 type_stubs = ["pyo3/experimental-inspect"]

@@ -70,6 +70,4 @@ optional = true
 passmanager = ["dep:qiskit-passmanager"]
 py = ["dep:pyo3", "dep:numpy", "qiskit-util/py", "qiskit-quantum-info/python"]
 cache_pygates = ["py"]
-# Set the PyO3 type-hint constants (`INPUT_TYPE`/`OUTPUT_TYPE`) used to generate the type stubs.
-# They only exist when `pyo3/experimental-inspect` is enabled.
 type_stubs = ["py", "pyo3/experimental-inspect"]

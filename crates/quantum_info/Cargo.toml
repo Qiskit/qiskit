@@ -48,7 +48,6 @@ workspace = true
 
 [features]
 python = ["qiskit-util/py", "dep:pyo3", "dep:numpy"]
-# Set the PyO3 type-hint constants used to generate the type stubs.
 type_stubs = ["python", "pyo3/experimental-inspect"]
 
 

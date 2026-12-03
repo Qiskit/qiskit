@@ -87,7 +87,6 @@ enum BasisGatesPerQubit {
     Gates(HashSet<String>),
 }
 
-/// `"All"`, or the set of gate names.
 #[cfg(feature = "type_stubs")]
 use pyo3::type_hint_union;
 

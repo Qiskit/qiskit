@@ -59,10 +59,7 @@ pub enum TargetOperation {
     Variadic(Py<PyAny>),
 }
 
-// Written by hand rather than derived only to give it a type hint: a derived impl would hint
-// `NormalOperation | Any`, and the `Any` from `Py<PyAny>` swallows the rest of the union.  The
-// behavior is the same as the derive: try an operation instance, otherwise keep the object as a
-// variadic operation class (which always succeeds).
+// This is implemented manually just for the type hint, it's equivalent to #[derive].
 impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
     type Error = PyErr;
 
@@ -83,7 +80,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
     }
 }
 
-// `type_hint_union!` recurses by its bare name (PyO3 0.30), so it must be imported.
 #[cfg(feature = "type_stubs")]
 use pyo3::type_hint_union;
 

@@ -1157,7 +1157,6 @@ impl<'py> IntoPyObject<'py> for QuantumRegister {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
-    // Ancilla registers are returned as the `AncillaRegister` subclass.
     #[cfg(feature = "type_stubs")]
     const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr = <PyQuantumRegister as PyTypeInfo>::TYPE_HINT;
 

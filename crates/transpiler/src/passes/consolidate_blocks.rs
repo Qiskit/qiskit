@@ -70,7 +70,6 @@ pub enum DecomposerType {
 // `TwoQubitControlledUDecomposer`; that clone is usually a mistake.  Using a reference type within
 // this code would require a greater refactor so that the Python-space method
 // `py_run_consolidate_blocks` is not the actual worker function.
-// `type_hint_union!` recurses by its bare name (PyO3 0.30), so it must be imported.
 #[cfg(feature = "type_stubs")]
 use pyo3::type_hint_union;
 

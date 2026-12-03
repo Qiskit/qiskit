@@ -1021,8 +1021,7 @@ impl<'py> IntoPyObject<'py> for Pauli {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
-    // The values are members of a Python `IntEnum` created at runtime, so `int` is the most
-    // specific type a stub can name.
+    // The values are Python `IntEnum`s, so `int` is the most specific we can manage.
     #[cfg(feature = "type_stubs")]
     const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <isize as IntoPyObject<'py>>::OUTPUT_TYPE;
 
