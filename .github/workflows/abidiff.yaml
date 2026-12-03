@@ -62,6 +62,7 @@ jobs:
             --headers-dir1 dist/c_base/include \
             --headers-dir2 dist/c/include \
             --drop-private-types \
+            --suppressions .github/abidiff/suppressions.abignore \
             dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so
           code=$?
           if (( code & 12 )); then
