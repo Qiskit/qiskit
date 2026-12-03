@@ -46,8 +46,8 @@ class SamplerPubResult(PubResult):
                 0 is displayed at the right.
                 For example, given ``["alpha", "beta"]`` the returned bitstrings
                 are formatted as the bits from ``beta`` given from right to left,
-                followed by the bits from ``alpha``. For NumPy array data, the arrays are 
-                concatenated in the given order along the last axis. 
+                followed by the bits from ``alpha``. For NumPy array data, the arrays are
+                concatenated in the given order along the last axis.
                 When ``None`` is given, this value is set to the ordered list of register
                 names, which will have been preserved from the input circuit order.
 
