@@ -12,8 +12,14 @@
 
 //! Generate randomizations of quantum circuits and programs.
 
+pub mod annotations;
+pub mod distributions;
+pub mod emissions;
 pub mod partition;
+pub mod synths;
 pub mod virtual_type;
+
+pub use distributions::{Distribution, DistributionKind};
 
 /// Which way virtual state flows temporally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

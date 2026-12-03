@@ -11,26 +11,34 @@
 // that they have been altered from the originals.
 
 use std::fmt::Debug;
+
+#[cfg(feature = "py")]
 use std::hash::Hash;
+#[cfg(feature = "py")]
 use std::ops::Deref;
 #[cfg(feature = "cache_pygates")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "py")]
+use crate::bit::PyBit;
 use crate::bit::{
-    BitLocations, ClassicalRegister, PyBit, QuantumRegister, Register, ShareableClbit,
-    ShareableQubit,
+    BitLocations, ClassicalRegister, QuantumRegister, Register, ShareableClbit, ShareableQubit,
 };
 use crate::bit_locator::BitLocator;
+#[cfg(feature = "py")]
 use crate::circuit_instruction::{CircuitInstruction, OperationFromPython};
 use crate::classical::expr;
 use crate::dag_circuit::{DAGCircuit, add_global_phase};
+#[cfg(feature = "py")]
 use crate::imports::{ANNOTATED_OPERATION, QUANTUM_CIRCUIT};
 use crate::instruction::Parameters;
 use crate::interner::{Interned, InternedMap, Interner};
 use crate::object_registry::{self, ObjectRegistry};
+#[cfg(feature = "py")]
+use crate::operations::{BoxedCustomOperation, PyOpKind, PythonOperation};
 use crate::operations::{
-    BoxedCustomOperation, ControlFlow, ControlFlowView, LoopParam, Operation, OperationRef, Param,
-    PauliBased, PauliProductRotation, PyOpKind, PythonOperation, StandardGate,
+    ControlFlow, ControlFlowView, LoopParam, Operation, OperationRef, Param, ParamError,
+    PauliBased, PauliProductRotation, StandardGate,
 };
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::{ParameterError, ParameterExpression};
@@ -40,28 +48,39 @@ use crate::register_data::{RegisterAlreadyExists, RegisterData};
 use crate::var_stretch_container::{
     StretchType, VarStretchContainer, VarStretchContainerError, VarType,
 };
+
+#[cfg(feature = "py")]
+use crate::instruction;
 use crate::{
     Block, BlocksMode, CapacityError, Clbit, ControlFlowBlocks, Qubit, Stretch, Var, VarsMode,
-    instruction,
 };
+#[cfg(feature = "py")]
 use qiskit_util::py::{PySequenceIndex, SequenceIndex};
 
 use ndarray::ArrayView1;
+#[cfg(feature = "py")]
 use num_complex::Complex64;
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray1;
+#[cfg(feature = "py")]
 use pyo3::IntoPyObjectExt;
+#[cfg(feature = "py")]
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict, PyList, PyNone, PySet, PyTuple, PyType};
+#[cfg(feature = "py")]
 use pyo3::{PyTraverseError, PyVisit, import_exception, intern};
 
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use qiskit_util::IndexMap;
 use smallvec::SmallVec;
 use thiserror::Error;
 
 use crate::error::TryReserveError;
 
+#[cfg(feature = "py")]
 import_exception!(qiskit.circuit.exceptions, CircuitError);
 
 /// This struct models the error conditions that can be raised from the
@@ -88,6 +107,7 @@ pub enum CircuitDataError {
     #[error("{0} at index {1} exceeds circuit capacity.")]
     BitExceedsCapacity(String, usize),
     // Explicitly an error returned from calling Python
+    #[cfg(feature = "py")]
     #[error(transparent)]
     ErrorFromPython(#[from] PyErr),
     #[error(transparent)]
@@ -106,6 +126,8 @@ pub enum CircuitDataError {
     StandardGateParameterIsComplex(String, String),
     #[error(transparent)]
     TryReserveError(TryReserveError),
+    #[error(transparent)]
+    ParamError(#[from] ParamError),
 }
 impl<T: Debug> From<object_registry::AbsentObject<T>> for CircuitDataError {
     fn from(val: object_registry::AbsentObject<T>) -> Self {
@@ -124,6 +146,7 @@ impl From<TryReserveError> for CircuitDataError {
     }
 }
 
+#[cfg(feature = "py")]
 impl From<CircuitDataError> for PyErr {
     fn from(error: CircuitDataError) -> Self {
         match error {
@@ -153,11 +176,13 @@ impl From<CircuitDataError> for PyErr {
                 ))
             }
             CircuitDataError::TryReserveError(error) => error.into(),
+            CircuitDataError::ParamError(param_error) => param_error.into(),
         }
     }
 }
 
 /// A tuple of a `CircuitData`'s internal state used for pickle's `__setstate__()` method.
+#[cfg(feature = "py")]
 type CircuitDataState<'py> = (
     Vec<QuantumRegister>,
     Vec<ClassicalRegister>,
@@ -243,24 +268,28 @@ mod passmanager {
 ///
 /// This object is usable as a :class:`.passmanager.IR` corresponding to the Rust/C-native
 /// components of :class:`.QuantumCircuit`.
+#[cfg(feature = "py")]
 #[pyclass(name = "CircuitData", sequence, module = "qiskit.circuit")]
 #[derive(Clone, Debug)]
 pub struct PyCircuitData {
     pub inner: CircuitData,
 }
 
+#[cfg(feature = "py")]
 impl From<CircuitData> for PyCircuitData {
     fn from(data: CircuitData) -> Self {
         PyCircuitData { inner: data }
     }
 }
 
+#[cfg(feature = "py")]
 impl From<PyCircuitData> for CircuitData {
     fn from(data: PyCircuitData) -> Self {
         data.inner
     }
 }
 
+#[cfg(feature = "py")]
 impl Deref for PyCircuitData {
     type Target = CircuitData;
 
@@ -469,6 +498,7 @@ impl CircuitData {
         self.data.reserve(additional);
     }
 
+    #[cfg(feature = "py")]
     /// Move this [CircuitData] into a complete Python `QuantumCircuit` object.
     pub fn into_py_quantum_circuit(self, py: Python) -> PyResult<Bound<PyAny>> {
         let py_circuit_data: PyCircuitData = self.into();
@@ -490,6 +520,7 @@ impl CircuitData {
     /// to this circuit.
     ///
     /// Returns the parameters in terms of block references.
+    #[cfg(feature = "py")]
     fn take_parameter_blocks(
         &mut self,
         params: Option<Parameters<CircuitData>>,
@@ -645,6 +676,7 @@ impl CircuitData {
         Ok(out)
     }
 
+    #[cfg(feature = "py")]
     /// Clone a new [CircuitData] from a [DAGCircuit], but applying a Python deepcopy
     ///
     /// This is the logical equivalent of Python's `dag_to_circuit`.
@@ -934,6 +966,7 @@ impl CircuitData {
             .iter()
             .for_each(|block| self.blocks.increment(*block))
     }
+    #[cfg(feature = "py")]
     #[inline]
     fn untrack_instruction_blocks(&mut self, index: usize) {
         self.data[index]
@@ -962,7 +995,11 @@ impl CircuitData {
                         instruction: instruction_index,
                         parameter: index as u32,
                     };
-                    for symbol in param.iter_parameters()? {
+                    #[cfg(feature = "py")]
+                    let symbols = param.iter_parameters()?;
+                    #[cfg(not(feature = "py"))]
+                    let Ok(symbols) = param.iter_parameters();
+                    for symbol in symbols {
                         self.param_table.track(&symbol, Some(usage))?;
                     }
                 }
@@ -981,6 +1018,7 @@ impl CircuitData {
 
     /// Remove the entries from the `PackedInstruction` at the given index from the internal
     /// parameter table.
+    #[cfg(feature = "py")]
     fn untrack_instruction_parameters(
         &mut self,
         instruction_index: usize,
@@ -999,7 +1037,13 @@ impl CircuitData {
                         instruction: instruction_index,
                         parameter: index as u32,
                     };
-                    for symbol in param.iter_parameters()? {
+                    #[cfg(feature = "py")]
+                    let symbols = param.iter_parameters()?;
+                    #[cfg(not(feature = "py"))]
+                    let symbols = match param.iter_parameters() {
+                        Ok(symbols) => symbols,
+                    };
+                    for symbol in symbols {
                         self.param_table.untrack(&symbol, usage)?;
                     }
                 }
@@ -1029,7 +1073,12 @@ impl CircuitData {
         if matches!(self.global_phase, Param::Float(_)) {
             return Ok(());
         }
-        for symbol in self.global_phase.iter_parameters()? {
+        #[cfg(feature = "py")]
+        let param_iter = self.global_phase.iter_parameters()?;
+
+        #[cfg(not(feature = "py"))]
+        let Ok(param_iter) = self.global_phase.iter_parameters();
+        for symbol in param_iter {
             self.param_table
                 .track(&symbol, Some(ParameterUse::GlobalPhase))?;
         }
@@ -1039,6 +1088,7 @@ impl CircuitData {
     /// Native internal driver of `__delitem__` that uses a Rust-space version of the
     /// `SequenceIndex`.  This assumes that the `SequenceIndex` contains only in-bounds indices, and
     /// panics if not.
+    #[cfg(feature = "py")]
     fn delitem(&mut self, indices: SequenceIndex) -> Result<(), CircuitDataError> {
         // We need to delete in reverse order so we don't invalidate higher indices with a deletion.
         for index in indices.descending() {
@@ -1069,6 +1119,11 @@ impl CircuitData {
     /// Get the unsorted symbols in this circuit.
     pub fn iter_parameters(&self) -> impl Iterator<Item = &Symbol> {
         self.param_table.iter_symbols()
+    }
+
+    /// Look up the parameter object by name.
+    pub fn parameter_by_name(&self, name: &str) -> Option<&Symbol> {
+        self.param_table.parameter_by_name(name)
     }
 
     /// Assigns parameters to circuit data based on a mapping of `ParameterUuid` : `Param`.
@@ -1254,26 +1309,24 @@ impl CircuitData {
          -> Result<Param, CircuitDataError> {
             let new_expr = match value {
                 Param::Float(f) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Real(*f))]);
+                    let map = [(symbol, Value::Real(*f))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
                 Param::ParameterExpression(e) => {
-                    let map: HashMap<Symbol, ParameterExpression> =
-                        HashMap::from([(symbol.clone(), e.as_ref().clone())]);
+                    let map = [(symbol.clone(), e.as_ref().clone())].into_iter().collect();
                     expr.subs(&map, false)?
                 }
+                #[cfg(feature = "py")]
                 Param::Obj(ob) => {
                     Python::attach(|py| -> Result<_, CircuitDataError> {
                         // The integer handling is only needed to support the case where an int is
                         // passed in directly instead of a float. This will be handled when we add
                         // int to the param enum to support dt target.
                         if let Ok(int) = ob.extract::<i64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Int(int))]);
+                            let map = [(symbol, Value::Int(int))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else if let Ok(c) = ob.extract::<Complex64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Complex(c))]);
+                            let map = [(symbol, Value::Complex(c))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else {
                             Err(PyTypeError::new_err(format!(
@@ -1284,7 +1337,7 @@ impl CircuitData {
                     })?
                 }
                 Param::Int(u) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Int(*u))]);
+                    let map = [(symbol, Value::Int(*u))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
             };
@@ -1292,7 +1345,8 @@ impl CircuitData {
             Ok(Param::from_expr(new_expr, coerce)?)
         };
 
-        let mut user_operations = HashMap::new();
+        #[cfg(feature = "py")]
+        let mut user_operations = hashbrown::HashMap::new();
         let mut uuids = Vec::new();
         // Mark blocks that we've already edited.
         let mut seen_blocks = HashSet::new();
@@ -1300,8 +1354,15 @@ impl CircuitData {
             debug_assert!(!uses.is_empty());
             seen_blocks.clear();
             uuids.clear();
-            for inner_symbol in value.as_ref().iter_parameters()? {
-                uuids.push(self.param_table.track(&inner_symbol, None)?)
+
+            #[cfg(feature = "py")]
+            let param_iter = value.as_ref().iter_parameters()?;
+
+            #[cfg(not(feature = "py"))]
+            let Ok(param_iter) = value.as_ref().iter_parameters();
+
+            for inner_symbol in param_iter {
+                uuids.push(self.param_table.track(&inner_symbol, None)?);
             }
             for usage in uses {
                 let (instruction, parameter) = match usage {
@@ -1344,6 +1405,7 @@ impl CircuitData {
                         let new_param = bind_expr(expr, &symbol, value.as_ref(), true)?;
 
                         // standard gates don't allow for complex parameters
+                        #[cfg(feature = "py")]
                         if let Param::Obj(expr) = &new_param {
                             return Err(CircuitDataError::StandardGateParameterIsComplex(
                                 previous.op.name().to_string(),
@@ -1408,6 +1470,7 @@ impl CircuitData {
                             previous.py_op.take();
                         }
                     }
+                    #[cfg(feature = "py")]
                     OperationRef::PyCustom(inst) => {
                         // Track user operations we've seen so we can rebind their definitions.
                         // Strictly this can add the same binding pair more than once, if an
@@ -1512,6 +1575,7 @@ impl CircuitData {
         }
 
         // handle custom gates, this can only happen in Py-space
+        #[cfg(feature = "py")]
         if !user_operations.is_empty() {
             Python::attach(|py| -> PyResult<()> {
                 let _definition_attr = intern!(py, "_definition");
@@ -1657,6 +1721,7 @@ impl CircuitData {
     /// Add a param to the current global phase of the circuit
     pub fn add_global_phase(&mut self, value: &Param) -> Result<(), CircuitDataError> {
         match value {
+            #[cfg(feature = "py")]
             Param::Obj(_) => Err(CircuitDataError::InvalidGlobalPhaseType),
             _ => self.set_global_phase_param(add_global_phase(&self.global_phase, value)),
         }
@@ -1819,7 +1884,7 @@ impl CircuitData {
         self.param_table.clear();
     }
 
-    /// Counts the number of times each operation is used in the circuit.
+    /// Counts the number of operations acting on the circuit.
     ///
     /// # Parameters
     /// - `self` - A mutable reference to the CircuitData struct.
@@ -1835,6 +1900,23 @@ impl CircuitData {
         ops_count
     }
 
+    /// Counts the number of operations acting on each qubit.
+    ///
+    /// # Returns
+    /// Per-qubit operation counts as a list indexed by qubit position.
+    /// Multi-qubit operations are counted for each qubit they affect.
+    pub fn count_ops_per_qubit(&self) -> Vec<IndexMap<&str, usize>> {
+        let mut ops_per_qubit = vec![IndexMap::default(); self.num_qubits()];
+        for instruction in &self.data {
+            let name = instruction.op.name();
+            for qubit in self.qargs_interner.get(instruction.qubits) {
+                *ops_per_qubit[qubit.index()].entry(name).or_insert(0) += 1;
+            }
+        }
+        ops_per_qubit
+    }
+
+    #[cfg(feature = "py")]
     fn clear_all(&mut self) {
         // Clear anything that could have a reference cycle.
         self.data.clear();
@@ -1891,7 +1973,9 @@ impl CircuitData {
 /// Helper struct for `assign_parameters` to allow use of `Param::extract_no_coerce` in
 /// PyO3-provided `FromPyObject` implementations on containers.
 #[repr(transparent)]
+#[cfg(feature = "py")]
 struct AssignParam(Param);
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for AssignParam {
     type Error = PyErr;
 
@@ -1916,6 +2000,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for AssignParam {
 ///     A list of the specified bits from `bits`. The `PyResult` error will contain a Python
 ///     `CircuitError` if an incorrect type or index is encountered, if the same bit is specified
 ///     more than once, or if the specifier is to a bit not in the `bit_set`.
+#[cfg(feature = "py")]
 fn bit_argument_conversion<B, R>(
     specifier: &Bound<PyAny>,
     bit_sequence: &[B],
@@ -1983,6 +2068,7 @@ where
     }
 }
 
+#[cfg(feature = "py")]
 fn bit_argument_conversion_scalar<B, R>(
     specifier: &Bound<PyAny>,
     bit_sequence: &[B],
@@ -2085,6 +2171,7 @@ fn for_each_symbol_use_in_control_flow(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyCircuitData {
     #[new]
@@ -2239,6 +2326,12 @@ impl PyCircuitData {
     ///     clbits (Iterable[:class:`.Clbit] | None):
     ///         The clbit sequence which should replace the container's
     ///         existing qubits, or ``None`` to skip replacement.
+    ///     qregs (Iterable[:class:`.QuantumRegister`] | None):
+    ///         The quantum registers to use with the replacement ``qubits``.
+    ///         These only take effect when ``qubits`` is given.
+    ///     cregs (Iterable[:class:`.ClassicalRegister`] | None):
+    ///         The classical registers to use with the replacement ``clbits``.
+    ///         These only take effect when ``clbits`` is given.
     ///
     /// Raises:
     ///     ValueError: A replacement sequence is smaller than the bit list
@@ -2379,19 +2472,6 @@ impl PyCircuitData {
         self.inner.num_qubits()
     }
 
-    /// The list of registered :class:`.ClassicalRegisters` instances.
-    ///
-    /// .. warning::
-    ///
-    ///     Do not modify this list yourself.  It will invalidate/corrupt :attr:`.data` for this circuit.
-    ///
-    /// Returns:
-    ///     list[:class:`.ClassicalRegister`]: The current sequence of registered qubits.
-    #[getter("cregs")]
-    pub fn py_cregs<'py>(&'py self, py: Python<'py>) -> Bound<'py, PyList> {
-        self.inner.cregs.cached_list(py)
-    }
-
     /// A dict mapping Clbit instances to tuple comprised of 0) the corresponding index in
     /// circuit.clbits and 1) a list of Register-int pairs for each Register containing the Bit and
     /// its index within that register.
@@ -2516,7 +2596,9 @@ impl PyCircuitData {
     /// Registers a :class:`.QuantumRegister` instance.
     ///
     /// Args:
-    ///     bit (:class:`.QuantumRegister`): The register to add.
+    ///     register (:class:`.QuantumRegister`): The register to add.
+    ///     strict (bool): When set, raises an error if a register with the same name is already
+    ///         present.
     #[pyo3(signature = (register, *,strict = true))]
     pub fn add_qreg(&mut self, register: QuantumRegister, strict: bool) -> PyResult<()> {
         Ok(self.inner.add_qreg(register, strict)?)
@@ -2525,7 +2607,9 @@ impl PyCircuitData {
     /// Registers a :class:`.ClassicalRegister` instance.
     ///
     /// Args:
-    ///     bit (:class:`.ClassicalRegister`): The register to add.
+    ///     register (:class:`.ClassicalRegister`): The register to add.
+    ///     strict (bool): When set, raises an error if a register with the same name is already
+    ///         present.
     #[pyo3(signature = (register, *,strict = true))]
     pub fn add_creg(&mut self, register: ClassicalRegister, strict: bool) -> PyResult<()> {
         Ok(self.inner.add_creg(register, strict)?)
@@ -2887,7 +2971,7 @@ impl PyCircuitData {
             .blocks
             .items()
             .map(|(bid, block)| (bid, self.inner.add_block(block.clone())))
-            .collect::<HashMap<_, _>>();
+            .collect::<hashbrown::HashMap<_, _>>();
         self.inner.data.reserve(other.data.len());
         for inst in other.iter() {
             self.inner.push(PackedInstruction {
@@ -2940,7 +3024,7 @@ impl PyCircuitData {
         self.inner.clear();
     }
 
-    /// Counts the number of times each operation is used in the circuit.
+    /// Counts the number of operations acting on the circuit.
     ///
     /// # Parameters
     /// - `self` - A mutable reference to the CircuitData struct.
@@ -2949,6 +3033,15 @@ impl PyCircuitData {
     /// An IndexMap containing the operation names as keys and their respective counts as values.
     pub fn count_ops(&self) -> IndexMap<&str, usize> {
         self.inner.count_ops()
+    }
+
+    /// Counts the number of operations acting on each qubit.
+    ///
+    /// # Returns
+    /// Per-qubit operation counts as a list indexed by qubit position.
+    /// Multi-qubit operations are counted for each qubit they affect.
+    pub fn count_ops_per_qubit(&self) -> Vec<IndexMap<&str, usize>> {
+        self.inner.count_ops_per_qubit()
     }
 
     // Marks this pyclass as NOT hashable.
@@ -3308,6 +3401,14 @@ impl PyCircuitData {
         self.inner.qregs()
     }
 
+    /// The list of registered :class:`.ClassicalRegisters` instances.
+    ///
+    /// .. warning::
+    ///
+    ///     Do not modify this list yourself.  It will invalidate/corrupt :attr:`.data` for this circuit.
+    ///
+    /// Returns:
+    ///     list[:class:`.ClassicalRegister`]: The current sequence of registered qubits.
     #[getter]
     pub fn cregs(&self) -> &[ClassicalRegister] {
         self.inner.cregs()
@@ -3328,6 +3429,7 @@ impl PyCircuitData {
     }
 }
 
+#[cfg(feature = "py")]
 impl PyCircuitData {
     pub fn pack(&mut self, py: Python, inst: &CircuitInstruction) -> PyResult<PackedInstruction> {
         let qubits = self.inner.qargs_interner.insert_owned(
@@ -3447,13 +3549,12 @@ impl PyCircuitData {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::converters::py_dag_to_circuit;
     use crate::dag_circuit::DAGCircuit;
     use crate::operations::{ArrayType, PauliProductMeasurement, UnitaryGate};
     use nalgebra::{Matrix2, Matrix4};
 
     #[test]
-    fn packed_pointer_types_behave() -> PyResult<()> {
+    fn packed_pointer_types_behave() -> Result<(), CircuitDataError> {
         // This is largely to exercise the packed-pointer logic under debug builds (since the
         // Python-space tests run with Rust in release mode) and Miri.
 
@@ -3519,11 +3620,45 @@ mod test {
         };
         let other = qc.clone();
         check(&qc, &other);
-        let roundtrip = py_dag_to_circuit(
-            &DAGCircuit::from_circuit_data(&qc, false, None, None)?.into(),
-            false,
+        let roundtrip = CircuitData::from_dag_ref(
+            &DAGCircuit::from_circuit_data(&qc, false, None, None).unwrap(),
         )?;
         check(&qc, &roundtrip);
+        Ok(())
+    }
+
+    #[test]
+    fn test_count_ops() -> Result<(), CircuitDataError> {
+        let mut qc = CircuitData::with_capacity(2, 0, 3, Param::Float(0.0))?;
+
+        qc.push_standard_gate(StandardGate::H, &[], &[Qubit(0)])?;
+        qc.push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])?;
+
+        let counts = qc.count_ops();
+
+        assert_eq!(counts, IndexMap::from_iter([("h", 1), ("cx", 1)]));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_count_ops_per_qubit() -> Result<(), CircuitDataError> {
+        let mut qc = CircuitData::with_capacity(2, 0, 3, Param::Float(0.0))?;
+
+        qc.push_standard_gate(StandardGate::H, &[], &[Qubit(0)])?;
+        qc.push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])?;
+        qc.push_standard_gate(StandardGate::CX, &[], &[Qubit(1), Qubit(0)])?;
+
+        let per_qubit = qc.count_ops_per_qubit();
+
+        assert_eq!(
+            per_qubit,
+            vec![
+                IndexMap::from_iter([("h", 1), ("cx", 2)]),
+                IndexMap::from_iter([("cx", 2)]),
+            ]
+        );
+
         Ok(())
     }
 }

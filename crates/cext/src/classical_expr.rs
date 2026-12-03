@@ -13,17 +13,20 @@
 use std::ptr;
 
 use crate::util;
+
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use qiskit_circuit::{
-    bit::{ClassicalRegister, ShareableClbit},
+    Clbit,
+    bit::ClassicalRegister,
+    circuit_data::CircuitData,
     classical::{
         expr::{Binary, BinaryOp, Cast, Expr, Index, Stretch, Unary, UnaryOp, Value, Var},
         types::Type,
     },
     duration::Duration,
 };
-use std::ffi::c_char;
+use std::ffi::{CStr, c_char};
 use uuid::Uuid;
 
 /// The different types of expression nodes that can appear in a classical expression tree.
@@ -57,6 +60,25 @@ impl From<&Expr> for CExprNodeKind {
             Expr::Var(_) => Self::Var,
         }
     }
+}
+
+/// The different kinds of variable that can appear in a classical expression.
+///
+/// A variable is either a new-style ``Standalone`` variable, which owns its own storage and has
+/// an associated name, or one of the two legacy variants, which wrap a classical bit or a
+/// classical register owned by some containing circuit.
+#[repr(u8)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum CVarKind {
+    /// No variable kind. ``qk_var_kind`` never returns this. It is the value a fallible function
+    /// reports when it has no variable to describe.
+    Unknown = 0,
+    /// A new-style variable that owns its own backing storage and has a name.
+    Standalone = 1,
+    /// A legacy variable that wraps a single classical bit of a circuit.
+    Bit = 2,
+    /// A legacy variable that wraps a classical register of a circuit.
+    Register = 3,
 }
 
 /// The data types that can be used in classical expressions.
@@ -136,6 +158,234 @@ impl From<Type> for CExprTypeInfo {
             },
         }
     }
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new standalone classical variable.
+///
+/// Each call creates a distinct variable, even if ``name`` and ``ty`` match those of an
+/// existing variable.
+///
+/// @param name The name of the variable, as a null-terminated string. Invalid UTF-8 sequences
+///     are replaced with the Unicode replacement character.
+/// @param ty The type of the variable. ``ty.width`` is the bit width when ``ty.ty`` is
+///     `QkExprType_Uint`, and is ignored otherwise.
+///
+/// @return The new variable, or ``NULL`` if ``name`` is ``NULL``. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo ty = {QkExprType_Uint, 8};
+/// QkVar *var = qk_var_new("a", ty);
+/// // Use the variable...
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``name`` is not null and is not a pointer to a valid
+/// null-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_new(name: *const c_char, ty: CExprTypeInfo) -> *mut Var {
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Per documentation, `name` points to a valid string.
+    let name = unsafe { CStr::from_ptr(name) };
+    let var = Var::Standalone {
+        uuid: Uuid::new_v4().as_u128(),
+        name: name.to_string_lossy().to_string(),
+        ty: ty.into(),
+    };
+    Box::into_raw(Box::new(var))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Free a variable created by `qk_var_new`.
+///
+/// @param var A pointer to the variable to free.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not either null or a valid pointer to a `QkVar`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_free(var: *mut Var) {
+    if var.is_null() {
+        return;
+    }
+    drop(unsafe { Box::from_raw(var) });
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new stretch.
+///
+/// Each call creates a distinct stretch, even if ``name`` matches that of an existing stretch.
+///
+/// @param name The name of the stretch, as a null-terminated string. Invalid UTF-8 sequences
+///     are replaced with the Unicode replacement character.
+///
+/// @return The new stretch, or ``NULL`` if ``name`` is ``NULL``. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkStretch *stretch = qk_stretch_new("s");
+/// // Use the stretch...
+/// qk_stretch_free(stretch);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``name`` is not null and is not a pointer to a valid
+/// null-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_stretch_new(name: *const c_char) -> *mut Stretch {
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Per documentation, `name` points to a valid string.
+    let name = unsafe { CStr::from_ptr(name) };
+    let stretch = Stretch {
+        uuid: Uuid::new_v4().as_u128(),
+        name: name.to_string_lossy().to_string(),
+    };
+    Box::into_raw(Box::new(stretch))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Free a stretch created by `qk_stretch_new`.
+///
+/// @param stretch A pointer to the stretch to free.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``stretch`` is not either null or a valid pointer to a `QkStretch`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_stretch_free(stretch: *mut Stretch) {
+    if stretch.is_null() {
+        return;
+    }
+    drop(unsafe { Box::from_raw(stretch) });
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new duration value.
+///
+/// @param duration The duration. ``duration.value.dt`` is read when ``duration.ty`` is
+///     `QkDurationType_Dt`, and ``duration.value.time`` is read otherwise.
+///
+/// @return The new value. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkDurationInfo duration = {QkDurationType_Ns, {.time = 100.0}};
+/// QkValue *value = qk_value_new_duration(duration);
+/// // Use the value...
+/// qk_value_free(value);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``duration.ty`` is not a valid `QkDurationType`, or if the member
+/// of ``duration.value`` selected by ``duration.ty`` is not initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_value_new_duration(duration: CDurationInfo) -> *mut Value {
+    let duration = Duration::from(duration);
+    let value = Value::Duration(duration);
+    Box::into_raw(Box::new(value))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new floating-point value.
+///
+/// @param val The ``double`` to store.
+///
+/// @return The new value. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkValue *value = qk_value_new_float(1.5);
+/// // Use the value...
+/// qk_value_free(value);
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn qk_value_new_float(val: f64) -> *mut Value {
+    let value = Value::Float {
+        raw: val,
+        ty: Type::Float,
+    };
+    Box::into_raw(Box::new(value))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new unsigned integer value from a ``uint64_t``.
+///
+/// To construct a value that does not fit in ``uint64_t``, use `qk_value_new_biguint`.
+///
+/// @param uint The integer to store.
+/// @param bit_width The bit width of the value's `QkExprType_Uint` type.
+///
+/// @return The new value. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkValue *value = qk_value_new_uint(5, 8);
+/// // Use the value...
+/// qk_value_free(value);
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn qk_value_new_uint(uint: u64, bit_width: u32) -> *mut Value {
+    let value = Value::Uint {
+        raw: BigUint::from(uint),
+        ty: Type::Uint(bit_width),
+    };
+    Box::into_raw(Box::new(value))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a new unsigned integer value from a `QkBigUint`.
+///
+/// @param biguint The integer value for `QkValue`. The buffer is copied, not stored.
+/// @param bit_width The bit width of the value's `QkExprType_Uint` type.
+///
+/// @return The new value. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// uint64_t limbs[3] = {7, 8, 9};
+/// QkBigUint biguint = {limbs, 3};
+/// QkValue *value = qk_value_new_biguint(biguint, 192);
+/// // Use the value...
+/// qk_value_free(value);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``biguint`` is not a valid `QkBigUint`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_value_new_biguint(biguint: CBigUint, bit_width: u32) -> *mut Value {
+    // SAFETY: Per documentation, the `CBigUint` buffer is valid.
+    let biguint_cloned = unsafe { biguint.to_biguint() };
+    let value = Value::Uint {
+        raw: biguint_cloned,
+        ty: Type::Uint(bit_width),
+    };
+    Box::into_raw(Box::new(value))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Free a value created by one of the `qk_value_new_*` functions.
+///
+/// @param value A pointer to the value to free.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``value`` is not either null or a valid pointer to a `QkValue`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_value_free(value: *mut Value) {
+    if value.is_null() {
+        return;
+    }
+    drop(unsafe { Box::from_raw(value) });
 }
 
 /// The operation types a unary expression can hold.
@@ -359,9 +609,9 @@ impl From<&Duration> for CDurationType {
 #[derive(Copy, Clone)]
 pub union CDurationValue {
     /// System time units (active when `ty` in `QkDurationInfo` is `QkDurationType_Dt`)
-    dt: i64,
+    pub dt: i64,
     /// Real time value (active for all other duration types)
-    time: f64,
+    pub time: f64,
 }
 
 /// The complete representation of a duration value.
@@ -376,9 +626,9 @@ pub union CDurationValue {
 #[derive(Copy, Clone)]
 pub struct CDurationInfo {
     /// The duration unit type (discriminant for the union)
-    ty: CDurationType,
+    pub ty: CDurationType,
     /// The duration value
-    value: CDurationValue,
+    pub value: CDurationValue,
 }
 
 impl From<&Duration> for CDurationInfo {
@@ -855,7 +1105,7 @@ pub struct CBigUint {
 }
 
 impl CBigUint {
-    const ZERO: CBigUint = CBigUint {
+    pub const ZERO: CBigUint = CBigUint {
         limbs: ptr::null_mut(),
         num_limbs: 0,
     };
@@ -872,11 +1122,51 @@ impl CBigUint {
         CBigUint { limbs, num_limbs }
     }
 
+    /// Create [`num_bigint::BigUint`] from a [`CBigUint`]. The buffer is copied.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must be valid for the lifetime of the returned slice.
+    pub(crate) unsafe fn to_biguint(&self) -> BigUint {
+        // SAFETY: Guaranteed by the caller.
+        Self::biguint_from_u64_slice(unsafe { self.as_slice() })
+    }
+
+    /// Create [`num_bigint::BigUint`] from a `&[u64]`. The buffer is copied.
+    ///
+    /// Note: this really belongs on `BigUint` and not here. I expect eventually
+    /// they will add a function that can be used instead of this one.
+    fn biguint_from_u64_slice(u64_slice: &[u64]) -> BigUint {
+        BigUint::new(
+            u64_slice
+                .iter()
+                .flat_map(|&d| [d as u32, (d >> 32) as u32])
+                .collect(),
+        )
+    }
+
     /// Free the limb buffer allocation.
-    pub(crate) unsafe fn free(self) {
+    ///
+    /// # Safety
+    ///
+    /// The buffer must be valid for freeing.
+    unsafe fn free(self) {
         let slice = ptr::slice_from_raw_parts_mut(self.limbs, self.num_limbs);
         // SAFETY: Caller must pass a valid allocation.
         drop(unsafe { Box::from_raw(slice) });
+    }
+
+    /// View the limbs as a slice.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must be valid for the lifetime of the returned slice.
+    unsafe fn as_slice(&self) -> &[u64] {
+        if self.num_limbs == 0 {
+            return &[];
+        }
+        // SAFETY: Non-empty, and pointer validity is guaranteed by the caller.
+        unsafe { std::slice::from_raw_parts(self.limbs, self.num_limbs) }
     }
 }
 
@@ -981,12 +1271,60 @@ pub unsafe extern "C" fn qk_value_bool(value: *const Value) -> bool {
 }
 
 /// @ingroup QkClassicalExpressions
+/// Return the kind of a variable.
+///
+/// @param var A pointer to the variable to inspect.
+///
+/// @return The kind enum describing which concrete variable variant ``var`` contains.
+///
+/// # Example
+/// ```c
+/// switch (qk_var_kind(var)) {
+/// case QkVarKind_Standalone: {
+///     char *name = qk_var_name(var);
+///     // Use the name...
+///     qk_str_free(name);
+///     break;
+/// }
+/// case QkVarKind_Bit: {
+///     uint32_t clbit = qk_var_clbit(var, circuit);
+///     // Use the clbit index...
+///     break;
+/// }
+/// case QkVarKind_Register: {
+///     const QkClassicalRegister *creg = qk_var_register(var);
+///     // Use the register...
+///     break;
+/// }
+/// default:
+///     break;
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_kind(var: *const Var) -> CVarKind {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+
+    match var {
+        Var::Standalone { .. } => CVarKind::Standalone,
+        Var::Bit { .. } => CVarKind::Bit,
+        Var::Register { .. } => CVarKind::Register,
+    }
+}
+
+/// @ingroup QkClassicalExpressions
 /// Return the name of a variable as a newly allocated C string.
 ///
 /// @param var A pointer to the variable to inspect.
 ///
 /// @return A null-terminated string containing the variable name, or ``NULL``
-/// if ``var`` refers to a non-standalone variable (i.e. based on a classical bit or a classical register).
+/// if ``var`` refers to a non-standalone variable (i.e. based on a classical bit or a classical
+/// register). Use ``qk_var_kind`` to distinguish the cases, and ``qk_var_clbit`` or
+/// ``qk_var_register`` to inspect the source of an old-style variable.
 /// The caller owns the returned string and must free it with `qk_str_free`.
 ///
 /// # Example
@@ -1016,7 +1354,8 @@ pub unsafe extern "C" fn qk_var_name(var: *const Var) -> *mut c_char {
 ///
 /// @param var A pointer to the variable to inspect.
 ///
-/// @return A `QkExprTypeInfo` struct containing the variable type information.
+/// @return A `QkExprTypeInfo` struct containing the variable type information. Variables of kind
+/// ``QkVarKind_Bit`` always report ``QkExprType_Bool``.
 ///
 /// # Example
 /// ```c
@@ -1044,6 +1383,83 @@ pub unsafe extern "C" fn qk_var_type_info(var: *const Var) -> CExprTypeInfo {
             _ => 0,
         },
     }
+}
+
+/// @ingroup QkClassicalExpressions
+/// Return the index of the classical bit that an old-style bit variable wraps.
+///
+/// A ``QkVarKind_Bit`` variable is identified solely by the classical bit it wraps, and is not
+/// registered with any circuit, so this function maps the variable onto the clbits of
+/// ``circuit``: it reports where that bit sits in ``circuit``, and ``UINT32_MAX`` if the bit is
+/// not one of them.
+///
+/// @param var A pointer to the variable to inspect.
+/// @param circuit A pointer to the circuit to resolve the classical bit against.
+///
+/// @return The index of the classical bit in ``circuit``, or ``UINT32_MAX`` if ``var`` is not of
+/// kind ``QkVarKind_Bit``, or if the bit is not part of ``circuit``.
+///
+/// # Example
+/// ```c
+/// if (qk_var_kind(var) == QkVarKind_Bit) {
+///     uint32_t clbit = qk_var_clbit(var, circuit);
+///     if (clbit != UINT32_MAX) {
+///         printf("Variable wraps clbit %u\n", clbit);
+///     }
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``, or if
+/// ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_clbit(var: *const Var, circuit: *const CircuitData) -> u32 {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let circuit = unsafe { &*circuit };
+
+    let Var::Bit { bit } = var else {
+        return u32::MAX;
+    };
+
+    circuit.clbit_index(bit).unwrap_or(u32::MAX)
+}
+
+/// @ingroup QkClassicalExpressions
+/// Return a view of the classical register that an old-style register variable wraps.
+///
+/// @param var A pointer to the variable to inspect. Must be of kind ``QkVarKind_Register``.
+///
+/// @return A borrowed pointer to the ``QkClassicalRegister`` stored inside ``var``, or ``NULL``
+/// if ``var`` is not a register variable. The pointer remains valid as long as the expression
+/// tree containing ``var`` is alive, and must not be freed by the caller.
+///
+///
+/// # Example
+/// ```c
+/// if (qk_var_kind(var) == QkVarKind_Register) {
+///     const QkClassicalRegister *creg = qk_var_register(var);
+///     char *name = qk_classical_register_name(creg);
+///     printf("Variable wraps register %s\n", name);
+///     qk_str_free(name);
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_register(var: *const Var) -> *const ClassicalRegister {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+
+    let Var::Register { register, .. } = var else {
+        return ptr::null();
+    };
+
+    ptr::from_ref(register)
 }
 
 /// @ingroup QkClassicalExpressions
@@ -1312,13 +1728,30 @@ pub unsafe extern "C" fn inner_test_value_biguint(
     Box::into_raw(Box::new(value))
 }
 
+/// Build the two legacy variable expressions used in the C tests.
+///
+/// The bit variable wraps the clbit of ``circuit`` at index ``clbit``, and the register variable
+/// wraps a register equal to one named ``c1`` with two bits, so both can be resolved back against
+/// ``circuit`` by the public API.
+///
 /// cbindgen:qk-vtable-rules=[no-export]
 /// cbindgen:no-export
 #[allow(clippy::missing_safety_doc)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn inned_test_old_style_vars(out_vars: *mut *mut Expr) {
+pub unsafe extern "C" fn inner_test_old_style_vars(
+    circuit: *const CircuitData,
+    clbit: u32,
+    out_vars: *mut *mut Expr,
+) {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let circuit = unsafe { &*circuit };
+
     let bit_var = Var::Bit {
-        bit: ShareableClbit::new_anonymous(),
+        bit: circuit
+            .clbits()
+            .get(Clbit(clbit))
+            .expect("clbit should be in the circuit")
+            .clone(),
     };
     let reg_var = Var::Register {
         register: ClassicalRegister::new_owning("c1", 2),

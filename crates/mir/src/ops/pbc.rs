@@ -24,13 +24,28 @@ use std::{f64, fmt};
 /// I have not yet looked at the existing implementation pwdin Qiskit to know
 /// whether the same could be done with them.
 #[derive(Debug, Copy, Clone, Default, PartialEq)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 pub enum Pauli {
     #[default]
     I,
     X,
     Z,
     Y,
+}
+
+impl Pauli {
+    pub const fn from_xz(x: bool, z: bool) -> Self {
+        match (x, z) {
+            (false, false) => Pauli::I,
+            (true, false) => Pauli::X,
+            (false, true) => Pauli::Z,
+            (true, true) => Pauli::Y,
+        }
+    }
 }
 
 impl fmt::Display for Pauli {
@@ -54,12 +69,26 @@ impl PauliString {
         PauliString(paulis)
     }
 
+    #[inline]
+    pub fn as_slice(&self) -> &[Pauli] {
+        // TODO: this method will not survive as-is, but while this `Vec`-backed version of
+        // `PauliString` still exists, we need a way to get at the Paulis _somehow_.
+        &self.0
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+impl fmt::Display for PauliString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let items: Vec<String> = self.0.iter().map(|p| p.to_string()).collect();
+        write!(f, "{}", items.join(""))
     }
 }
 
@@ -80,7 +109,11 @@ impl PauliString {
 /// and simple arithmetic on them is exact.  This is not the case with raw radians, which incur
 /// round-off error due to the irrational `pi`.
 #[derive(Debug, Copy, Clone, PartialEq)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 pub struct AngleType(f64);
 
 impl AngleType {
@@ -127,6 +160,17 @@ impl AngleType {
     }
 }
 
+impl fmt::Display for AngleType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let val = self.0;
+        if val.fract() == 0.0 {
+            write!(f, "{val:.1}")
+        } else {
+            write!(f, "{val}")
+        }
+    }
+}
+
 /// An arbitrary-qubit Pauli rotation.
 ///
 /// This uses the convention `exp(-i P angle / 2)`, where `P` is the Pauli string and `angle` is the
@@ -154,7 +198,7 @@ impl PauliRotation {
 
 impl fmt::Display for PauliRotation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "pauli_rotation({:?}, {:?}", self.paulis, self.angle)
+        write!(f, "PauliRotation({}, {})", self.paulis, self.angle)
     }
 }
 
@@ -167,6 +211,7 @@ impl fmt::Display for PauliRotation {
 /// length as `paulis` (one qid per Pauli), `args` must be empty, and `returns`
 /// must contain exactly one `SymbolId` for the boolean result.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliMeasure {
     paulis: PauliString,
 }
@@ -183,7 +228,7 @@ impl PauliMeasure {
 
 impl fmt::Display for PauliMeasure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "pauli_measure({:?})", self.paulis)
+        write!(f, "PauliMeasure({})", self.paulis)
     }
 }
 

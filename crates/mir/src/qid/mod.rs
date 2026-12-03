@@ -16,7 +16,7 @@ use std::{cmp, fmt, num};
 
 pub mod table;
 
-pub use table::ResourceTable;
+pub use table::{OverlapChecker, ResourceTable};
 
 /// A single quantum identifier, representing some sort of "quantum resource" which follows the
 /// [quantum semantics](#quantum-semantics) defined below.
@@ -44,7 +44,11 @@ pub use table::ResourceTable;
 /// leave reachable instructions in place that violate the overlap rules.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, bytemuck::Zeroable)]
 #[repr(transparent)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 pub struct Qid(u32);
 impl Qid {
     /// The bitwidth allowed for use by values.
@@ -110,6 +114,12 @@ impl Qid {
         Self::from_parts_checked(QidSpace::Physical, val)
     }
 
+    /// Shorthand creation of a [`QidBit`].
+    #[inline]
+    pub const fn bit(self, bit: u32) -> QidBit {
+        QidBit::new(self, bit)
+    }
+
     /// Get the integer "value" of the [`Qid`], stripping off the [`space`](Self::space) component.
     #[inline]
     pub const fn value(self) -> u32 {
@@ -157,7 +167,7 @@ impl fmt::Display for Qid {
             QidSpace::Virtual => "v",
             QidSpace::Physical => "p",
         };
-        write!(f, "Qid({}{})", key, self.value())
+        write!(f, "{}{}", key, self.value())
     }
 }
 
@@ -165,7 +175,11 @@ impl fmt::Display for Qid {
 ///
 /// The semantics of the [`Qid`] in a complete program varies based on what space it is in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, bytemuck::Zeroable, bytemuck::Contiguous)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 #[repr(u8)]
 pub enum QidSpace {
     /// Qids that can be freely created and manipulated within transformations on MIR itself.
@@ -199,7 +213,11 @@ impl QidSpace {
 /// Logically this is just a two-tuple of `(Qid, u32)`, but with an internal trick to make
 /// `Option<QidBit>` the same size as `QidBit`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 pub struct QidBit {
     qid: Qid,
     /// The bitwise negation of the index.
@@ -256,6 +274,11 @@ impl Ord for QidBit {
         self.cmp_key().cmp(&other.cmp_key())
     }
 }
+impl fmt::Display for QidBit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.qid(), self.bit())
+    }
+}
 
 /// A layout for the internal bits of a [`Qid`].
 ///
@@ -299,6 +322,24 @@ impl BitLayout {
         }
     }
 }
+impl fmt::Display for BitLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BitLayout::Abstract => write!(f, "Abstract"),
+            BitLayout::Base(w) => write!(f, "Base({w})"),
+            BitLayout::Alias(bits) => {
+                let items: Vec<String> = bits
+                    .iter()
+                    .map(|b| match b {
+                        Some(bit) => bit.to_string(),
+                        None => "_".to_string(),
+                    })
+                    .collect();
+                write!(f, "Alias([{}])", items.join(", "))
+            }
+        }
+    }
+}
 
 /// Generic MIR information about what a [`Qid`] represents.
 ///
@@ -317,6 +358,24 @@ impl QidInfo {
         Self { layout }
     }
 
+    /// Helper to create a new leaf qid with a given width.
+    #[inline]
+    pub const fn base(width: u32) -> Self {
+        Self {
+            layout: BitLayout::Base(width),
+        }
+    }
+
+    /// Helper to create a new abstract widthless qid.
+    ///
+    /// This corresponds to [`BitLayout::Abstract`] (but `abstract` is an unused keyword in Rust).
+    #[inline]
+    pub const fn widthless() -> Self {
+        Self {
+            layout: BitLayout::Abstract,
+        }
+    }
+
     /// Get the bit width (if defined) of this qid.
     #[inline]
     pub const fn width(&self) -> Option<u32> {
@@ -329,7 +388,7 @@ impl QidInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct QidList(Vec<Qid>);
 
@@ -337,14 +396,23 @@ impl QidList {
     pub fn new(qids: Vec<Qid>) -> Self {
         QidList(qids)
     }
-    pub fn inner(&self) -> &Vec<Qid> {
+    pub fn inner(&self) -> &[Qid] {
         &self.0
+    }
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Qid> {
+        self.0.iter_mut()
     }
     pub fn len(&self) -> usize {
         self.0.len()
     }
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+impl fmt::Display for QidList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let items: Vec<String> = self.0.iter().map(|q| q.to_string()).collect();
+        write!(f, "[{}]", items.join(","))
     }
 }
 
@@ -356,19 +424,19 @@ mod tests {
     fn qid_bit_order() {
         // We use a non-standard storage form and custom `Ord`.
         let mut weird = [
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 1),
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(1), 0),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(1).bit(0),
         ];
         weird.sort();
         let expected = [
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 0),
-            QidBit::new(Qid::phys(1), 1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(0),
+            Qid::phys(1).bit(1),
         ];
         assert_eq!(weird, expected);
     }
