@@ -89,11 +89,6 @@ pub struct NotSingleBitBaseError(pub Qid);
 ///
 /// Generally, one can consider a [`Qid`] to be a key into an instance of this table.  The table is
 /// associated with exactly one [`QidSpace`].  All qids stored in the table must match this space.
-///
-/// Derives `Serialize`/`Deserialize` using petgraph `serde-1` support directly.
-/// `rustworkx-core` re-exports petgraph, but without serde-1. So qiskit-mir depends on petgraph
-/// directly.
-/// If rustworkx-core forwards serde-1 in the future, we can remove this dependency.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResourceTable {
