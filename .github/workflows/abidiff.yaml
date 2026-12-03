@@ -61,6 +61,7 @@ jobs:
           set +e
           abidiff libqiskit.so.base libqiskit.so \
             --headers-dir1 ../include \
+            --keep '^(Qk|qk_|QK_)' \
             --drop-private-types
           code=$?
           if (( code & 12 )); then

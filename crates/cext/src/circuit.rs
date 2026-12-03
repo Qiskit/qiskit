@@ -1539,7 +1539,7 @@ pub struct CInstruction {
     /// The instruction name
     name: *mut c_char,
     /// A pointer to an array of qubit indices this instruction operates on.
-    qubits: *mut u64,
+    qubits: *mut u32,
     /// A pointer to an array of clbit indices this instruction operates on.
     clbits: *mut u32,
     /// A pointer to an array of parameter values for this instruction.
@@ -1564,6 +1564,8 @@ impl CInstruction {
         qargs_interner: &Interner<[Qubit]>,
         cargs_interner: &Interner<[Clbit]>,
     ) -> Self {
+        dbg!("keep changed");
+
         let name = util::cstring_from_utf8_lossy(packed.op.name()).into_raw();
         let qargs = qargs_interner.get(packed.qubits);
         let cargs = cargs_interner.get(packed.clbits);
@@ -1582,7 +1584,7 @@ impl CInstruction {
         Self {
             name,
             num_qubits: qargs.len() as u32,
-            qubits: Box::into_raw(Box::new(0)),
+            qubits: Box::leak(qargs.iter().map(|q| q.0).collect::<Box<[u32]>>()).as_mut_ptr(),
             num_clbits: cargs.len() as u32,
             clbits: Box::leak(cargs.iter().map(|c| c.0).collect::<Box<[u32]>>()).as_mut_ptr(),
             num_params: params.len() as u32,
@@ -2088,7 +2090,7 @@ pub unsafe extern "C" fn qk_circuit_instruction_clear(inst: *mut CInstruction) {
     if inst.num_qubits > 0 && !inst.qubits.is_null() {
         let qubits =
             unsafe { std::slice::from_raw_parts_mut(inst.qubits, inst.num_qubits as usize) };
-        let _: Box<[u64]> = unsafe { Box::from_raw(qubits as *mut [u64]) };
+        let _: Box<[u32]> = unsafe { Box::from_raw(qubits as *mut [u32]) };
         inst.qubits = std::ptr::null_mut();
     }
     inst.num_qubits = 0;
