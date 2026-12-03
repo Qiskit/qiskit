@@ -367,10 +367,20 @@ def _operator_label(operator):
     if isinstance(operator, SparseObservable):
         operator = SparsePauliOp.from_sparse_observable(operator)
 
-    # else: is a SparsePauliOp
     if len(operator.paulis) == 1:
         return operator.paulis.to_labels()[0]
+
     return "(" + " + ".join(operator.paulis.to_labels()) + ")"
+
+
+def _operator_label_list(operator):
+    if isinstance(operator, SparseObservable):
+        operator = SparsePauliOp.from_sparse_observable(operator)
+
+    if len(operator.paulis) == 1:
+        return operator.paulis.to_labels()[0]
+
+    return " + ".join(operator.paulis.to_labels())
 
 
 def _sparse_term_label(term) -> str:
@@ -381,7 +391,7 @@ def _sparse_term_label(term) -> str:
 
 def _get_default_label(operator):
     if isinstance(operator, list):
-        return "exp(-it [" + ", ".join(_operator_label(op) for op in operator) + "])"
+        return "exp(-it (" + " + ".join(_operator_label_list(op) for op in operator) + "))"
     return f"exp(-it {_operator_label(operator)})"
 
 
