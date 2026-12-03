@@ -147,7 +147,7 @@ pub enum ContentKind {
 }
 
 impl ContentKind {
-    /// What this instruction is.
+    /// What kind of content this instruction represents.
     pub fn of(inst: &PackedInstruction) -> Self {
         if as_emit(inst).is_some() {
             ContentKind::Emit
