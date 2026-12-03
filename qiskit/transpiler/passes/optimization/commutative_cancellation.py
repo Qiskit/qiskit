@@ -86,8 +86,6 @@ class CommutativeCancellation(TransformationPass):
         approximation_degree: float = 1.0,
     ):
         """
-        CommutativeCancellation initializer.
-
         Args:
             basis_gates (list[str]): Specifies which gate to use when writing back a
                 merged same-axis rotation result, but only when the circuit itself does
