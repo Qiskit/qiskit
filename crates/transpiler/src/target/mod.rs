@@ -33,7 +33,7 @@ use hashbrown::HashMap;
 use hashbrown::HashSet;
 use pyo3::{
     IntoPyObjectExt,
-    exceptions::{PyAttributeError, PyIndexError, PyKeyError, PyValueError},
+    exceptions::{PyAttributeError, PyIndexError, PyKeyError},
     prelude::*,
     pyclass,
     types::{PyDict, PyList, PySet},
@@ -309,13 +309,19 @@ impl Target {
         qubit_properties: Option<Vec<QubitProperties>>,
         concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
     ) -> PyResult<Self> {
-        let mut builder = TargetBuilder {
-            description,
-            num_qubits,
-            dt,
-            qubit_properties,
-            ..Default::default()
-        };
+        let mut builder = Target::builder();
+        if let Some(description) = description {
+            builder = builder.description(description);
+        }
+        if let Some(num_qubits) = num_qubits {
+            builder = builder.num_qubits(num_qubits);
+        }
+        if let Some(qubit_properties) = qubit_properties {
+            builder = builder.qubit_properties(qubit_properties);
+        }
+        if let Some(dt) = dt {
+            builder = builder.dt(dt);
+        }
         if let Some(granularity) = granularity {
             builder = builder.granularity(granularity);
         }
@@ -333,9 +339,7 @@ impl Target {
                 builder = builder.concurrent_measurements(measurements);
             }
         }
-        builder
-            .build()
-            .map_err(|err| PyValueError::new_err(err.to_string()))
+        Ok(builder.build()?)
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.

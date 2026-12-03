@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use pyo3::exceptions::PyValueError;
 use thiserror::Error;
 
 /// A collection of the Errors possible in the [Target].
@@ -58,6 +59,17 @@ pub enum TargetError {
 
 impl From<TargetError> for ::pyo3::PyErr {
     fn from(val: TargetError) -> Self {
-        crate::TranspilerError::new_err(val.to_string())
+        match val {
+            err @ TargetError::NumQubitsMismatch(_, __) => PyValueError::new_err(err.to_string()),
+            err @ (TargetError::InvalidKey(..)
+            | TargetError::AlreadyExists(..)
+            | TargetError::QargsMismatch { .. }
+            | TargetError::ParamsMismatch { .. }
+            | TargetError::InvalidQargsKey { .. }
+            | TargetError::QargsWithoutInstruction(..)
+            | TargetError::InvalidBounds { .. }) => {
+                crate::TranspilerError::new_err(err.to_string())
+            }
+        }
     }
 }

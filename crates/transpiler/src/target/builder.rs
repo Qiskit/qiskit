@@ -41,15 +41,15 @@ use super::{QubitProperties, Target, TargetError};
 /// ```
 #[derive(Debug, Clone)]
 pub struct TargetBuilder {
-    pub(super) description: Option<String>,
-    pub(super) num_qubits: Option<u32>,
-    pub(super) dt: Option<f64>,
-    pub(super) granularity: u32,
-    pub(super) min_length: u32,
-    pub(super) pulse_alignment: u32,
-    pub(super) acquire_alignment: u32,
-    pub(super) qubit_properties: Option<Vec<QubitProperties>>,
-    pub(super) concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
+    description: Option<String>,
+    num_qubits: Option<u32>,
+    dt: Option<f64>,
+    granularity: u32,
+    min_length: u32,
+    pulse_alignment: u32,
+    acquire_alignment: u32,
+    qubit_properties: Option<Vec<QubitProperties>>,
+    concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
 }
 
 impl Default for TargetBuilder {
