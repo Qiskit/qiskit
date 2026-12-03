@@ -61,7 +61,6 @@ jobs:
           abidiff \
             --headers-dir1 dist/c_base/include \
             --headers-dir2 dist/c/include \
-            --keep-fn '^qk_' \
             --drop-private-types \
             dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so
           code=$?
