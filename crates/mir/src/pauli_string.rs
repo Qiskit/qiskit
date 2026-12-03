@@ -23,7 +23,7 @@ use std::convert::Into;
 /// evolve.
 #[derive(thiserror::Error, Clone, Copy, Debug)]
 pub enum PauliStringErrorKind {
-    #[error("Itwalid Pauli: {0}")]
+    #[error("Invalid Pauli: {0}")]
     InvalidPauli(u8),
     #[error("Invalid Phase: {0}")]
     InvalidPhase(u8),
