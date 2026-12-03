@@ -71,7 +71,7 @@ impl PauliString {
         PauliString(paulis)
     }
 
-    pub fn inner(&self) -> &Vec<Pauli> {
+    pub fn inner(&self) -> &[Pauli] {
         &self.0
     }
 
