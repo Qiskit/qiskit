@@ -25,7 +25,7 @@ use super::Direction;
 use super::emissions::{Collect, Emit};
 
 /// The [`Collect`] this instruction is if it is one.
-pub fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
+pub(crate) fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
     match inst.op.view() {
         OperationRef::CustomOperation(op) => op.downcast_ref::<Collect>(),
         _ => None,
@@ -33,7 +33,7 @@ pub fn as_collect(inst: &PackedInstruction) -> Option<&Collect> {
 }
 
 /// The [`Emit`] this instruction is if it is one.
-pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
+pub(crate) fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
     match inst.op.view() {
         OperationRef::CustomOperation(op) => op.downcast_ref::<Emit>(),
         _ => None,
@@ -43,26 +43,14 @@ pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
 /// The collect operation at an index.
 ///
 /// Panics if the node is not a collect.
-pub fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
+pub(crate) fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
     as_collect(dag.dag()[node].unwrap_operation()).expect("node must refer to a collect")
 }
 
 /// Run `pass` on this circuit and on every box body nested in it at any depth.
-pub fn on_every_box(dag: &mut DAGCircuit, pass: &mut impl FnMut(&mut DAGCircuit)) {
-    pass(dag);
-    let blocks: Vec<_> = dag
-        .op_nodes(true)
-        .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
-        .collect();
-    for block in blocks {
-        on_every_box(dag.view_block_mut(block), pass);
-    }
-}
-
-/// The fallible twin of [`on_every_box`].
 ///
 /// The first scope to refuse stops the walk.
-pub fn on_every_box_result<E>(
+pub(crate) fn on_every_box<E>(
     dag: &mut DAGCircuit,
     pass: &mut impl FnMut(&mut DAGCircuit) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -72,20 +60,19 @@ pub fn on_every_box_result<E>(
         .flat_map(|(_, inst)| inst.blocks_view().iter().copied())
         .collect();
     for block in blocks {
-        on_every_box_result(dag.view_block_mut(block), pass)?;
+        on_every_box(dag.view_block_mut(block), pass)?;
     }
     Ok(())
 }
 
 /// Every collect in this scope in circuit order.
-pub fn collectors(dag: &DAGCircuit) -> Vec<NodeIndex> {
+pub(crate) fn collectors(dag: &DAGCircuit) -> impl Iterator<Item = NodeIndex> {
     dag.topological_op_nodes(false)
         .filter(|node| as_collect(dag.dag()[*node].unwrap_operation()).is_some())
-        .collect()
 }
 
 /// The index of the next node with type `NodeType::Operation`, if it exists.
-pub fn next_on_wire(
+pub(crate) fn next_on_wire(
     dag: &DAGCircuit,
     from: NodeIndex,
     qubit: Qubit,
@@ -107,7 +94,7 @@ pub fn next_on_wire(
 }
 
 /// The wires an instruction is on.
-pub fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
+pub(crate) fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
     dag.qargs_interner()
         .get(dag.dag()[node].unwrap_operation().qubits)
 }
@@ -115,7 +102,7 @@ pub fn wires_of(dag: &DAGCircuit, node: NodeIndex) -> &[Qubit] {
 /// The node every one of `wires` reaches next travelling `direction`.
 ///
 /// `None` unless all of the wires arrive at the same node.
-pub fn common_next(
+pub(crate) fn common_next(
     dag: &DAGCircuit,
     from: NodeIndex,
     wires: &[Qubit],
@@ -135,8 +122,8 @@ pub fn common_next(
 
 /// The kind of content at a given position.
 ///
-/// The "easy" and "hard" designations are as defined in 
-/// <https://arxiv.org/abs/1512.01098>, that is, they mark whether or 
+/// The "easy" and "hard" designations are as defined in
+/// <https://arxiv.org/abs/1512.01098>, that is, they mark whether or
 /// not an operation is compiled with a random virtual gate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
@@ -148,7 +135,7 @@ pub enum ContentKind {
 
 impl ContentKind {
     /// What kind of content this instruction represents.
-    pub fn of(inst: &PackedInstruction) -> Self {
+    pub(crate) fn of(inst: &PackedInstruction) -> Self {
         if as_emit(inst).is_some() {
             ContentKind::Emit
         } else if as_collect(inst).is_some() {
@@ -162,7 +149,7 @@ impl ContentKind {
     }
 
     /// Whether a dressing could fold this in.
-    pub fn is_absorbable(self) -> bool {
+    pub(crate) fn is_absorbable(self) -> bool {
         matches!(self, ContentKind::Easy)
     }
 }
@@ -177,7 +164,12 @@ pub struct WireContent<'a> {
 
 impl<'a> WireContent<'a> {
     /// The content `wire` meets ahead of the node `from` travelling `direction`.
-    pub fn ahead(dag: &'a DAGCircuit, from: NodeIndex, wire: Qubit, direction: Direction) -> Self {
+    pub(crate) fn ahead(
+        dag: &'a DAGCircuit,
+        from: NodeIndex,
+        wire: Qubit,
+        direction: Direction,
+    ) -> Self {
         WireContent {
             dag,
             at: from,
