@@ -84,7 +84,7 @@ pub fn collectors(dag: &DAGCircuit) -> Vec<NodeIndex> {
         .collect()
 }
 
-/// The next operation node along a wire or `None` at the end of it.
+/// The index of the next node with type `NodeType::Operation`, if it exists.
 pub fn next_on_wire(
     dag: &DAGCircuit,
     from: NodeIndex,
