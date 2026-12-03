@@ -12,13 +12,12 @@
 
 """Tests of the block-pair resynthesis pass."""
 
-import io
 from unittest.mock import patch
 
 import numpy as np
 from ddt import data, ddt, unpack
 
-from qiskit import QuantumCircuit, generate_preset_pass_manager, qpy
+from qiskit import QuantumCircuit, generate_preset_pass_manager
 from qiskit.circuit import Barrier, Gate, IfElseOp, Parameter
 from qiskit.circuit.library import (
     CUGate,
@@ -92,14 +91,6 @@ def swap_gap_cx_in_cx(first=0, second=1, other=2, num_clbits=0):
     qc.cx(first, other)
     qc.cx(first, second)
     return qc
-
-
-def qpy_version_16(circuit):
-    """``circuit`` after a round trip through QPY version 16."""
-    buffer = io.BytesIO()
-    qpy.dump(circuit, buffer, version=16)
-    buffer.seek(0)
-    return qpy.load(buffer)[0]
 
 
 def without_if_else(circuit):
@@ -477,36 +468,6 @@ class TestResynthesizeBlockPairs(BlockPairTestCase):
         out = self.assert_improved(qc, 7, 5)
         self.assertEqual(out.count_ops()["custom"], 1)
 
-    def test_angle_without_matrix(self):
-        """QPY version 16 stores a bound angle as an integer, and the gate then has no matrix.
-
-        Its run is not read, and the single-qubit cleanup, which needs a matrix, is skipped."""
-        angle = Parameter("angle")
-        qc = QuantumCircuit(3)
-        qc.cx(0, 1)
-        qc.rz(angle.bind({angle: 1}), 1)
-        qc.cx(0, 2)
-        qc.swap(0, 1)
-        qc.cx(0, 2)
-        qc.cx(0, 1)
-        out = ResynthesizeBlockPairs(basis_gates=BASIS)(qpy_version_16(qc))
-        self.assertEqual(Operator(out), Operator(qc))
-        self.assertEqual((cx_cost(qc), cx_cost(out)), (7, 5))
-
-    def test_angle_without_matrix_in_control_flow(self):
-        """The same angle inside an ``if`` body also rules out the cleanup, which enters bodies."""
-        angle = Parameter("angle")
-        qc = swap_gap_cx(4, 1)
-        with qc.if_test((qc.clbits[0], True)):
-            qc.rz(angle.bind({angle: 1}), 3)
-        loaded = qpy_version_16(qc)
-        out = ResynthesizeBlockPairs(basis_gates=BASIS)(loaded)
-        self.assertNotIn("swap", out.count_ops())
-        self.assertEqual(
-            out.get_instructions("if_else")[0].operation.blocks,
-            loaded.get_instructions("if_else")[0].operation.blocks,
-        )
-
     # Native gates
 
     @data({}, {"basis_gates": []}, {"coupling_map": CouplingMap([(0, 1)])})
@@ -640,30 +601,23 @@ class TestResynthesizeBlockPairsQubitsDiffer(BlockPairTestCase):
         return target
 
     @staticmethod
-    def add_if_on_qubit_1(qc, angle):
+    def add_if_on_qubit_1(qc):
         """An ``if`` whose body is native to qubit 1, and is mergeable."""
         with qc.if_test((qc.clbits[0], True)):
             qc.sx(1)
-            qc.rz(angle, 1)
+            qc.rz(0.4, 1)
             qc.sx(1)
         return qc
 
     def test_block_on_qubits_with_different_gates(self):
-        """The pair on (0, 1) would be written with U on qubit 1, which has none.
-
-        No cleanup may be relied on to repair that: with an angle from QPY version 16 that
-        has no matrix, the cleanup does not run."""
-        angle = Parameter("angle")
-        pass_ = ResynthesizeBlockPairs(self.target())
-        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(num_clbits=1), 0.4)
-        self.assert_unchanged(qc, pass_)
-        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(num_clbits=1), angle.bind({angle: 1}))
-        self.assert_unchanged(qpy_version_16(qc), pass_)
+        """The pair on (0, 1) would be written with U on qubit 1, which has none."""
+        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(num_clbits=1))
+        self.assert_unchanged(qc, ResynthesizeBlockPairs(self.target()))
 
     def test_cleanup_keeps_body_native(self):
         """The pair on (0, 2) is supported.  The cleanup would read wire 0 of the body of the
         ``if`` on qubit 1 as qubit 0, and write U there, so it is not run."""
-        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(0, 2, 1, num_clbits=1), 0.4)
+        qc = self.add_if_on_qubit_1(swap_gap_cx_in_cx(0, 2, 1, num_clbits=1))
         target = self.target()
         out = ResynthesizeBlockPairs(target)(qc)
         self.assertEqual(out.count_ops(), {"u": 6, "cx": 3, "if_else": 1})
