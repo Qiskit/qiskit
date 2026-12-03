@@ -44,7 +44,7 @@ pub fn as_emit(inst: &PackedInstruction) -> Option<&Emit> {
 ///
 /// Panics if the node is not a collect.
 pub fn collect_at(dag: &DAGCircuit, node: NodeIndex) -> &Collect {
-    as_collect(dag.dag()[node].unwrap_operation()).expect("only asked of a collect")
+    as_collect(dag.dag()[node].unwrap_operation()).expect("node must refer to a collect")
 }
 
 /// Run `pass` on this circuit and on every box body nested in it at any depth.
