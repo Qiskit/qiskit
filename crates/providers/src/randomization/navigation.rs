@@ -12,6 +12,8 @@
 
 //! Functions to help passes navigate DAG circuits.
 
+#![allow(dead_code)]
+
 use rustworkx_core::petgraph::Direction as PetDirection;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::EdgeRef;
