@@ -16,7 +16,7 @@ use std::{cmp, fmt, num};
 
 pub mod table;
 
-pub use table::ResourceTable;
+pub use table::{OverlapChecker, ResourceTable};
 
 /// A single quantum identifier, representing some sort of "quantum resource" which follows the
 /// [quantum semantics](#quantum-semantics) defined below.
@@ -114,6 +114,12 @@ impl Qid {
         Self::from_parts_checked(QidSpace::Physical, val)
     }
 
+    /// Shorthand creation of a [`QidBit`].
+    #[inline]
+    pub const fn bit(self, bit: u32) -> QidBit {
+        QidBit::new(self, bit)
+    }
+
     /// Get the integer "value" of the [`Qid`], stripping off the [`space`](Self::space) component.
     #[inline]
     pub const fn value(self) -> u32 {
@@ -161,7 +167,7 @@ impl fmt::Display for Qid {
             QidSpace::Virtual => "v",
             QidSpace::Physical => "p",
         };
-        write!(f, "Qid({}{})", key, self.value())
+        write!(f, "{}{}", key, self.value())
     }
 }
 
@@ -268,6 +274,11 @@ impl Ord for QidBit {
         self.cmp_key().cmp(&other.cmp_key())
     }
 }
+impl fmt::Display for QidBit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.qid(), self.bit())
+    }
+}
 
 /// A layout for the internal bits of a [`Qid`].
 ///
@@ -311,6 +322,24 @@ impl BitLayout {
         }
     }
 }
+impl fmt::Display for BitLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BitLayout::Abstract => write!(f, "Abstract"),
+            BitLayout::Base(w) => write!(f, "Base({w})"),
+            BitLayout::Alias(bits) => {
+                let items: Vec<String> = bits
+                    .iter()
+                    .map(|b| match b {
+                        Some(bit) => bit.to_string(),
+                        None => "_".to_string(),
+                    })
+                    .collect();
+                write!(f, "Alias([{}])", items.join(", "))
+            }
+        }
+    }
+}
 
 /// Generic MIR information about what a [`Qid`] represents.
 ///
@@ -327,6 +356,24 @@ impl QidInfo {
     #[inline]
     pub const fn new(layout: BitLayout) -> Self {
         Self { layout }
+    }
+
+    /// Helper to create a new leaf qid with a given width.
+    #[inline]
+    pub const fn base(width: u32) -> Self {
+        Self {
+            layout: BitLayout::Base(width),
+        }
+    }
+
+    /// Helper to create a new abstract widthless qid.
+    ///
+    /// This corresponds to [`BitLayout::Abstract`] (but `abstract` is an unused keyword in Rust).
+    #[inline]
+    pub const fn widthless() -> Self {
+        Self {
+            layout: BitLayout::Abstract,
+        }
     }
 
     /// Get the bit width (if defined) of this qid.
@@ -362,6 +409,12 @@ impl QidList {
         self.0.is_empty()
     }
 }
+impl fmt::Display for QidList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let items: Vec<String> = self.0.iter().map(|q| q.to_string()).collect();
+        write!(f, "[{}]", items.join(","))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -371,19 +424,19 @@ mod tests {
     fn qid_bit_order() {
         // We use a non-standard storage form and custom `Ord`.
         let mut weird = [
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 1),
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(1), 0),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(1).bit(0),
         ];
         weird.sort();
         let expected = [
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 0),
-            QidBit::new(Qid::phys(1), 1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(0),
+            Qid::phys(1).bit(1),
         ];
         assert_eq!(weird, expected);
     }
