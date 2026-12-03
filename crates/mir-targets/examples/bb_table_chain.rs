@@ -72,8 +72,8 @@ fn native_str(m: [MirPauli<6>; 2]) -> String {
 ///
 /// - walk the chain with `table.next(cur, pivot)` and print it as (pauli, instruction) rows:
 ///   one `rotate` row per hop, then a final `measure` row;
-/// - check that every hop `cur -> next` can be reached with a native rotation
-///   (`cur.evolve_pi_2(r) == next` for some native rotation `r`);
+/// - compute the expected data rotation for each hop as `r_data = cur ^ next`, verify that `cur`
+///   anticommutes with `r_data`, and find a matching 12-qubit native rotation `r`;
 /// - check that the last Pauli, with the pivot letter added, is in the native measurements list;
 /// - check that the number of hops equals `table.chain_len(p, pivot)`.
 ///
@@ -106,18 +106,37 @@ fn print_chain(
         println!("pivot={pivot}   expected chain_len={expected}");
         println!("  #  pauli        instruction");
 
-        // one row per hop: the pauli, and the native rotation applied to it
-        // the table stores only the next Pauli, so find the rotation that leads to it.
+        // Print one row per hop: the Pauli, and a 12-qubit native rotation `r` applied to it in order to reach next step.
+        // On data qubits, `next = cur.evolve_pi_2(r_data) == cur ^ r_data` when `cur` anticommutes with `r_data`.
+        // We compute `r_data` directly as `r_data = cur ^ next`, verify that `cur` anticommutes with `r_data`,
+        // and find the first 12-qubit native rotation `r` whose data qubits match `r_data`.
+        // If no native rotation matches, we print an error (should not happen on a valid chain).
         let (mut cur, mut hops, mut all_native) = (p, 0u8, true);
         while let Some(next) = table.next(cur, pivot) {
+            let r_data = PackedData::from_index_unmasked(cur.index() ^ next.index());
+            let anticommutes = cur.anticommutes(r_data);
             let rotation = native_rotations
                 .iter()
-                .find(|r| cur.evolve_pi_2(PackedData::pack(**r)) == next);
+                .find(|r| PackedData::pack(**r) == r_data);
             match rotation {
-                Some(r) => println!("  {hops}  {}  rotate   {}", data_str(cur), native_str(*r)),
+                Some(r) if anticommutes => {
+                    println!("  {hops}  {}  rotate   {}", data_str(cur), native_str(*r));
+                }
+                Some(r) => {
+                    all_native = false;
+                    println!(
+                        "  {hops}  {}  rotate   {} (does not anticommute)",
+                        data_str(cur),
+                        native_str(*r)
+                    );
+                }
                 None => {
                     all_native = false;
-                    println!("  {hops}  {}  rotate   NO MATCH", data_str(cur));
+                    println!(
+                        "  {hops}  {}  rotate   NO NATIVE (computed {})",
+                        data_str(cur),
+                        data_str(r_data)
+                    );
                 }
             }
             hops += 1;
