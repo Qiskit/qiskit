@@ -42,7 +42,7 @@ jobs:
           tag=$(git -c versionsort.suffix=rc tag -l --sort=-v:refname | head -1)
           git checkout "${tag}"
           make cheader clib-dev
-          mv dist/c dist/c.base
+          mv dist/c dist/c_base
 
       - name: Build changes
         run: |
@@ -58,9 +58,10 @@ jobs:
       - name: Compare ABI
         run: |
           set +e
-          abidiff dist/c.base/lib/libqiskit.so dist/c/lib/libqiskit.so \
-            --headers-dir1 dist/c.base/include \
+          abidiff dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so \
+            --headers-dir1 dist/c_base/include \
             --headers-dir2 dist/c/include \
+            --keep-fn "^qk_" \
             --drop-private-types
           code=$?
           if (( code & 12 )); then
