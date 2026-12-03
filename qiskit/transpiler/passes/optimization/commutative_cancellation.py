@@ -31,8 +31,8 @@ _CUTOFF_PRECISION = 1e-5
 class CommutativeCancellation(TransformationPass):
     r"""Cancel self-adjoint gates and merge rotations by exploiting commutation relations.
 
-    This pass uses commutation rules to apply the following optimizations
-    to a sequence of gate:
+    This pass uses commutation rules to identify operations that can be
+    brought together and apply the following optimizations:
 
     * **Self-inverse gates** (``h, y, cx, cy, cz``): if an even number of copies
       of the *same* self-inverse gate on the *same* qubit(s) commute together, they
