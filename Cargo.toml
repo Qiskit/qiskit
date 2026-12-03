@@ -17,12 +17,13 @@ license = "Apache-2.0"
 [workspace.dependencies]
 bytemuck = { version = "1.25", features = ["extern_crate_alloc", "derive", "impl_core_error"] }
 bitfield-struct = "0.13.0"
+enumflags2 = "0.7.12"
 indexmap.version = "2.10.0"
 hashbrown.version = "0.17.1"
 num-bigint = "0.4"
 num-complex = { version = "0.4", features = ["bytemuck"] }
 nalgebra = "0.35"
-faer = "0.24"
+faer = { version = "0.24", default-features = false, features = ["std"] }
 numpy = "0.30"
 ndarray = "0.17"
 smallvec = "1.15"
