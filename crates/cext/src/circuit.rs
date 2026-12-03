@@ -1564,8 +1564,6 @@ impl CInstruction {
         qargs_interner: &Interner<[Qubit]>,
         cargs_interner: &Interner<[Clbit]>,
     ) -> Self {
-        dbg!("keep changed");
-
         let name = util::cstring_from_utf8_lossy(packed.op.name()).into_raw();
         let qargs = qargs_interner.get(packed.qubits);
         let cargs = cargs_interner.get(packed.clbits);
