@@ -951,5 +951,43 @@ class TestMCSynthesisDepth(QiskitTestCase):
             self.assertLessEqual(depth, expected[num_ctrl_qubits])
 
 
+    @data(5, 10, 25)
+    def test_synth_mcx_1_clean_nzs24_depth(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_clean_nzs24 circuit depth bound.
+
+        This is a regression guard against depth blowup, not a check of the algorithm's asymptotic complexity.
+
+        Reference depths (Rust, after transpilation with optimization_level=0):
+        k=5: 89, k=10: 122, k=25: 212
+        """
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm.run(synthesized_circuit)
+        depth = transpiled_circuit.depth()  # General depth (all gates)
+
+        # Expected bounds from the reference (Rust) implementation.
+        expected = {5: 89, 10: 122, 25: 212}
+        if num_ctrl_qubits in expected:
+            self.assertLessEqual(depth, expected[num_ctrl_qubits])
+
+
+    @data(5, 10, 25)
+    def test_synth_mcx_1_dirty_nzs24_depth(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_dirty_nzs24 circuit depth bound.
+
+        This is a regression guard against depth blowup, not a check of the algorithm's asymptotic complexity.
+
+        Reference depths (Rust, after transpilation with optimization_level=0):
+        k=5: 115, k=10: 178, k=25: 368
+        """
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm.run(synthesized_circuit)
+        depth = transpiled_circuit.depth()  # General depth (all gates)
+
+        # Expected bounds from the reference (Rust) implementation.
+        expected = {5: 115, 10: 178, 25: 368}
+        if num_ctrl_qubits in expected:
+            self.assertLessEqual(depth, expected[num_ctrl_qubits])
+
+
 if __name__ == "__main__":
     unittest.main()
