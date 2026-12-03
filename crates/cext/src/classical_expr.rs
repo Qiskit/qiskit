@@ -1058,7 +1058,7 @@ pub unsafe extern "C" fn qk_value_float(value: *const Value) -> f64 {
 ///
 /// @param value A pointer to a uint value.
 ///
-/// @return The integer value converted to ``uint64_t``. The returned value is invalid 
+/// @return The integer value converted to ``uint64_t``. The returned value is invalid
 /// if `value` isn't an integer that fits in a `uint64_t`.
 ///
 /// # Example
