@@ -1773,8 +1773,8 @@ static int test_circuit_add_stretch(void) {
     QkStretch *t = qk_stretch_new("t");
 
     size_t s_idx, t_idx;
-    QkExitCode s_ec = qk_circuit_add_stretch(qc, s, QkStretchType_Capture, &s_idx);
-    QkExitCode t_ec = qk_circuit_add_stretch(qc, t, QkStretchType_Declare, &t_idx);
+    QkExitCode s_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Capture, &s_idx);
+    QkExitCode t_ec = qk_circuit_add_stretch(qc, t, QkStretchScope_Declare, &t_idx);
 
     if (!(s_ec == QkExitCode_Success && t_ec == QkExitCode_Success && s_idx == 0 && t_idx == 1)) {
         fprintf(stderr, "Expected stretches to be added at indices 0 and 1\n");
@@ -1820,8 +1820,8 @@ static int test_circuit_add_stretch_error(void) {
     QkStretch *s = qk_stretch_new("s");
 
     // The out index is optional, so this also checks passing NULL.
-    QkExitCode ec = qk_circuit_add_stretch(qc, s, QkStretchType_Declare, NULL);
-    QkExitCode dup_ec = qk_circuit_add_stretch(qc, s, QkStretchType_Declare, NULL);
+    QkExitCode ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
+    QkExitCode dup_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
 
     if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_CircuitError)) {
         fprintf(stderr, "Adding a stretch twice should fail with CircuitError\n");
@@ -1844,7 +1844,7 @@ static int test_circuit_add_unknown_type(void) {
     QkStretch *s = qk_stretch_new("s");
 
     QkExitCode var_ec = qk_circuit_add_var(qc, a, QkVarScope_Unknown, NULL);
-    QkExitCode stretch_ec = qk_circuit_add_stretch(qc, s, QkStretchType_Unknown, NULL);
+    QkExitCode stretch_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Unknown, NULL);
 
     if (!(var_ec == QkExitCode_CInputError && stretch_ec == QkExitCode_CInputError)) {
         fprintf(stderr, "Unknown scope types should fail with CInputError\n");

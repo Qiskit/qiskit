@@ -112,7 +112,7 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CTargetOp", "TargetOp"),
     ("CVarsMode", "VarsMode"),
     ("CVarScope", "VarScope"),
-    ("CStretchType", "StretchType"),
+    ("CStretchScope", "StretchScope"),
     ("CircuitData", "Circuit"),
     ("DAGCircuit", "Dag"),
     ("CPass", "Pass"),

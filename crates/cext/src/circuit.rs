@@ -3835,10 +3835,10 @@ impl TryFrom<CVarScope> for VarScope {
 
 /// @ingroup QkCircuit
 ///
-/// The scope type of a stretch within a circuit.
+/// The scope of a stretch within a circuit.
 #[repr(u8)]
-pub enum CStretchType {
-    /// An unknown stretch scope type.
+pub enum CStretchScope {
+    /// An unknown stretch scope.
     Unknown = 0,
     /// A stretch captured from an enclosing scope.
     Capture = 1,
@@ -3846,13 +3846,13 @@ pub enum CStretchType {
     Declare = 2,
 }
 
-impl TryFrom<CStretchType> for StretchType {
-    type Error = CStretchType;
-    fn try_from(value: CStretchType) -> Result<Self, Self::Error> {
+impl TryFrom<CStretchScope> for StretchType {
+    type Error = CStretchScope;
+    fn try_from(value: CStretchScope) -> Result<Self, Self::Error> {
         match value {
-            CStretchType::Capture => Ok(StretchType::Capture),
-            CStretchType::Declare => Ok(StretchType::Declare),
-            CStretchType::Unknown => Err(value),
+            CStretchScope::Capture => Ok(StretchType::Capture),
+            CStretchScope::Declare => Ok(StretchType::Declare),
+            CStretchScope::Unknown => Err(value),
         }
     }
 }
@@ -3922,7 +3922,7 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 ///
 /// @param circuit A pointer to the circuit.
 /// @param stretch A pointer to the stretch to add.
-/// @param stretch_type The scope type of the stretch within the circuit.
+/// @param scope The scope of the stretch within the circuit.
 /// @param out_stretch_idx An output parameter that will be set to the index of the added
 ///     stretch on success, or ``NULL`` if the index is not needed.
 ///
@@ -3934,7 +3934,7 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 /// ```c
 /// QkCircuit *qc = qk_circuit_new(0, 0);
 /// QkStretch *stretch = qk_stretch_new("s");
-/// qk_circuit_add_stretch(qc, stretch, QkStretchType_Declare, NULL);
+/// qk_circuit_add_stretch(qc, stretch, QkStretchScope_Declare, NULL);
 /// qk_stretch_free(stretch);
 /// qk_circuit_free(qc);
 /// ```
@@ -3942,24 +3942,24 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 /// # Safety
 ///
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
-/// ``stretch`` is not a valid, non-null pointer to a `QkStretch`, ``stretch_type`` is not a
-/// valid `QkStretchType`, or ``out_stretch_idx`` is neither ``NULL`` nor a valid pointer to a
+/// ``stretch`` is not a valid, non-null pointer to a `QkStretch`, ``scope`` is not a
+/// valid `QkStretchScope`, or ``out_stretch_idx`` is neither ``NULL`` nor a valid pointer to a
 /// ``size_t``.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_add_stretch(
     circuit: *mut CircuitData,
     stretch: *const expr::Stretch,
-    stretch_type: CStretchType,
+    scope: CStretchScope,
     out_stretch_idx: *mut usize,
 ) -> ExitCode {
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
     let stretch = unsafe { &*stretch };
-    let Ok(stretch_type) = StretchType::try_from(stretch_type) else {
+    let Ok(scope) = StretchType::try_from(scope) else {
         return ExitCode::CInputError;
     };
 
-    match circuit.add_stretch(stretch.clone(), stretch_type) {
+    match circuit.add_stretch(stretch.clone(), scope) {
         Ok(stretch_idx) => {
             if !out_stretch_idx.is_null() {
                 // SAFETY: Per documentation, a non-null `out_stretch_idx` is valid for writes.
