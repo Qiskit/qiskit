@@ -161,7 +161,7 @@ See the subsections below for more detail on
 ### Programming-language versions
 
 > [!NOTE]
-> More detail on OS support can be found in the [Qiskit installation guide](https://quantum.cloud.ibm.com/docs/guides/install-qiskit#operating-system-support).
+> More detail on OS support can be found in the [Qiskit installation guide](https://quantum.cloud.ibm.com/docs/qiskit/install-qiskit#operating-system-support).
 
 At runtime, only Python is required, not Rust.  Any release of
 the Python-space `qiskit` package (such as v2.5.2) supports all versions of CPython that had active security support at the time of the first release in that minor series (v2.5.0, in this example).
@@ -1067,7 +1067,7 @@ int test_FILE_NAME()
 
 The directory `test/capi_extension/` contains Python packages that use the
 Qiskit C API in the same way as a downstream [Python extension
-module](https://quantum.cloud.ibm.com/docs/en/qiskit/c-extension-for-python).
+module](https://quantum.cloud.ibm.com/docs/qiskit/c-extension-for-python).
 Each package is a subdirectory and its tests are in its `tests/` subdirectory.
 
 A package must be built against the Qiskit installed in your active environment,
@@ -1271,7 +1271,7 @@ If a new feature has a new dependency, it is almost certainly optional.
 
 For Python-space dependencies, Qiskit follows [the scientific-computing standard SPEC 0](https://scientific-python.org/specs/spec-0000/).
 In short: Qiskit will require versions of NumPy and SciPy that are at least two years old.
-For packages not covered by SPEC 0, the requirements must be satisfiable with published binary artifacts from PyPI for all supported Python versions on [all platforms with tier 1 and tier 2 support](https://quantum.cloud.ibm.com/docs/guides/install-qiskit#operating-system-support).
+For packages not covered by SPEC 0, the requirements must be satisfiable with published binary artifacts from PyPI for all supported Python versions on [all platforms with tier 1 and tier 2 support](https://quantum.cloud.ibm.com/docs/qiskit/install-qiskit#operating-system-support).
 
 Python dependencies that are optional at runtime, only used during the build, or only used during the development process are not constrained.
 Qiskit supports all versions of CPython that are not end of life, which is wider than the minimum SPEC 0 support.
