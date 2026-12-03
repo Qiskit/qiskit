@@ -26,8 +26,11 @@
 //! used by subsequent operations. Otherwise, there will generally be correlations between those
 //! operations' outputs.
 
+use std::num::TryFromIntError;
+
 use ndarray::{ArcArrayD, IxDyn};
 use rand::distr::Distribution;
+use rand::distr::uniform::SampleUniform;
 use rand_philox::Philox;
 use thiserror::Error;
 
@@ -693,25 +696,88 @@ const UNIFORM_INT_STRIDE: usize = 1 << 8;
 /// Draw integers uniformly from an inclusive range.
 #[derive(Debug, Clone)]
 pub struct UniformInt {
+    dtype: DType,
     shape: Vec<usize>,
-    low: i64,
-    high: i64,
+    low: i128,
+    high: i128,
 }
 
 impl UniformInt {
-    /// Construct a `UniformInt` op drawing `shape` values from `low..=high` per key.
+    /// Construct a `UniformInt` op drawing `shape` values of `dtype` from `low..=high` per key.
     ///
-    /// Returns [`RandomOpError::EmptyRange`] if `low` exceeds `high`.
-    pub fn new(shape: Vec<usize>, low: i64, high: i64) -> Result<Self, RandomOpError> {
+    /// Returns [`RandomOpError::NotInteger`] unless `dtype` is an integer dtype,
+    /// [`RandomOpError::BoundOutOfRange`] if a bound is not a value of `dtype`, and
+    /// [`RandomOpError::EmptyRange`] if `low` exceeds `high`.
+    pub fn new(
+        dtype: DType,
+        shape: Vec<usize>,
+        low: i128,
+        high: i128,
+    ) -> Result<Self, RandomOpError> {
+        let Some((min, max)) = int_range(dtype) else {
+            return Err(RandomOpError::NotInteger { dtype });
+        };
+        for bound in [low, high] {
+            if !(min..=max).contains(&bound) {
+                return Err(RandomOpError::BoundOutOfRange { dtype, bound });
+            }
+        }
         if low > high {
             return Err(RandomOpError::EmptyRange { low, high });
         }
-        Ok(Self { shape, low, high })
+        Ok(Self {
+            dtype,
+            shape,
+            low,
+            high,
+        })
+    }
+
+    /// Return the dtype of the values drawn.
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    /// Return the shape of the values drawn per key.
+    pub fn shape(&self) -> &[usize] {
+        &self.shape
     }
 
     /// Return the inclusive bounds values are drawn from.
-    pub fn range(&self) -> (i64, i64) {
+    pub fn range(&self) -> (i128, i128) {
         (self.low, self.high)
+    }
+
+    /// Draw one value of `T` from `low..=high` at each output position.
+    fn sample<T>(&self, keys: &KeyTensor, layout: &Layout) -> ArcArrayD<T>
+    where
+        T: SampleUniform + Clone + TryFrom<i128, Error = TryFromIntError>,
+    {
+        let bound = |b: i128| T::try_from(b).expect("the constructor checked the bounds");
+        let range = rand::distr::Uniform::new_inclusive(bound(self.low), bound(self.high))
+            .expect("low <= high is checked in the constructor");
+        sample_substreams(keys, layout, UNIFORM_INT_STRIDE, &range)
+    }
+}
+
+/// Return the smallest and largest values of `dtype`, or `None` unless `dtype` is an integer dtype.
+fn int_range(dtype: DType) -> Option<(i128, i128)> {
+    match dtype {
+        DType::U8 => Some((0, u8::MAX.into())),
+        DType::U16 => Some((0, u16::MAX.into())),
+        DType::U32 => Some((0, u32::MAX.into())),
+        DType::U64 => Some((0, u64::MAX.into())),
+        DType::I8 => Some((i8::MIN.into(), i8::MAX.into())),
+        DType::I16 => Some((i16::MIN.into(), i16::MAX.into())),
+        DType::I32 => Some((i32::MIN.into(), i32::MAX.into())),
+        DType::I64 => Some((i64::MIN.into(), i64::MAX.into())),
+        DType::Bit
+        | DType::F32
+        | DType::F64
+        | DType::C64
+        | DType::C128
+        | DType::Key(_)
+        | DType::Pauli => None,
     }
 }
 
@@ -735,7 +801,7 @@ impl ProgramOp for UniformInt {
         let (kind, batch) = key_type(x)?;
         check_substreams(kind, &self.shape, UNIFORM_INT_STRIDE)?;
         Ok(vec![TensorType {
-            dtype: DType::I64,
+            dtype: self.dtype,
             shape: broadcast_dims(batch, &dim_shape(&self.shape))?,
         }])
     }
@@ -743,14 +809,17 @@ impl ProgramOp for UniformInt {
         crate::unpack_operands!(self, args, [x]);
         let keys = key_operand(x)?;
         let layout = Layout::new(keys, &self.shape)?;
-        let range = rand::distr::Uniform::new_inclusive(self.low, self.high)
-            .expect("low <= high is checked in the constructor");
-        Ok(vec![Tensor::I64(sample_substreams(
-            keys,
-            &layout,
-            UNIFORM_INT_STRIDE,
-            &range,
-        ))])
+        Ok(vec![match self.dtype {
+            DType::U8 => Tensor::U8(self.sample(keys, &layout)),
+            DType::U16 => Tensor::U16(self.sample(keys, &layout)),
+            DType::U32 => Tensor::U32(self.sample(keys, &layout)),
+            DType::U64 => Tensor::U64(self.sample(keys, &layout)),
+            DType::I8 => Tensor::I8(self.sample(keys, &layout)),
+            DType::I16 => Tensor::I16(self.sample(keys, &layout)),
+            DType::I32 => Tensor::I32(self.sample(keys, &layout)),
+            DType::I64 => Tensor::I64(self.sample(keys, &layout)),
+            dtype => unreachable!("the constructor rejects {dtype}"),
+        }])
     }
 }
 
@@ -779,9 +848,15 @@ pub enum RandomOpError {
     /// The dtype has no standard uniform distribution.
     #[error("{dtype} has no standard uniform distribution: expected Bit, an integer, F32 or F64")]
     NoStandardUniform { dtype: DType },
+    /// The dtype is not an integer dtype.
+    #[error("{dtype} is not an integer dtype")]
+    NotInteger { dtype: DType },
+    /// A bound is not a value of the dtype.
+    #[error("the bound {bound} is out of range for {dtype}")]
+    BoundOutOfRange { dtype: DType, bound: i128 },
     /// The range holds no values.
     #[error("the range {low}..={high} is empty")]
-    EmptyRange { low: i64, high: i64 },
+    EmptyRange { low: i128, high: i128 },
     /// The payload needs more blocks than the counter can address.
     #[error("{kind} has {afforded} {unit} but this payload needs {needed}")]
     CounterExhausted {
@@ -852,7 +927,7 @@ mod test {
                 1,
             ),
             (
-                &UniformInt::new(vec![], 0, 9).unwrap(),
+                &UniformInt::new(DType::I64, vec![], 0, 9).unwrap(),
                 "qiskit.uniform_int",
                 1,
             ),
@@ -881,7 +956,7 @@ mod test {
                 shape: dim_shape([3, 4]),
             }]
         );
-        // A split keeps the key dtype, and uniform_int produces I64.
+        // A split keeps the key dtype, and a uniform_int draw has the op's dtype.
         assert_eq!(
             Split::new(vec![3])
                 .infer_output_types(&[key_type(vec![])])
@@ -889,12 +964,12 @@ mod test {
             vec![key_type(dim_shape([3]))]
         );
         assert_eq!(
-            UniformInt::new(vec![2], 0, 5)
+            UniformInt::new(DType::U16, vec![2], 0, 5)
                 .unwrap()
                 .infer_output_types(&[key_type(vec![])])
                 .unwrap(),
             vec![TensorType {
-                dtype: DType::I64,
+                dtype: DType::U16,
                 shape: dim_shape([2]),
             }]
         );
@@ -1143,7 +1218,7 @@ mod test {
         for op in [
             &Split::new(vec![2]) as &dyn ProgramOp<Error = RandomOpError>,
             &Uniform::new(DType::Bit, vec![2]).unwrap(),
-            &UniformInt::new(vec![2], 0, 7).unwrap(),
+            &UniformInt::new(DType::I64, vec![2], 0, 7).unwrap(),
         ] {
             let inferred = op
                 .infer_output_types(&[keys.tensor_type()])
@@ -1425,7 +1500,8 @@ mod test {
         };
         let huge = vec![usize::MAX];
         for op in [
-            &UniformInt::new(huge.clone(), 0, 5).unwrap() as &dyn ProgramOp<Error = RandomOpError>,
+            &UniformInt::new(DType::I64, huge.clone(), 0, 5).unwrap()
+                as &dyn ProgramOp<Error = RandomOpError>,
             &Uniform::new(DType::U64, huge.clone()).unwrap(),
             &Split::new(huge),
         ] {
@@ -1554,7 +1630,7 @@ mod test {
         let key = key_from(3);
         let drawn = |low, high| {
             ints_of(
-                &UniformInt::new(vec![64], low, high)
+                &UniformInt::new(DType::I64, vec![64], low, high)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0],
@@ -1569,11 +1645,134 @@ mod test {
         assert_eq!(drawn(7, 7), vec![7; 64]);
 
         // An empty range is refused.
-        let error = UniformInt::new(vec![2], 5, 4).unwrap_err();
+        let error = UniformInt::new(DType::I64, vec![2], 5, 4).unwrap_err();
         assert!(matches!(
             error,
             RandomOpError::EmptyRange { low: 5, high: 4 }
         ));
+    }
+
+    #[test]
+    fn test_uniform_int_draws_every_integer_dtype() {
+        // Each dtype is drawn over its full range, so every dtype accepts its own extremes.
+        let key = key_from(17);
+        for (dtype, low, high) in [
+            (DType::U8, 0, u8::MAX.into()),
+            (DType::U16, 0, u16::MAX.into()),
+            (DType::U32, 0, u32::MAX.into()),
+            (DType::U64, 0, u64::MAX.into()),
+            (DType::I8, i8::MIN.into(), i8::MAX.into()),
+            (DType::I16, i16::MIN.into(), i16::MAX.into()),
+            (DType::I32, i32::MIN.into(), i32::MAX.into()),
+            (DType::I64, i64::MIN.into(), i64::MAX.into()),
+        ] {
+            let op = UniformInt::new(dtype, vec![3], low, high).unwrap();
+            let inferred = op
+                .infer_output_types(&[key.tensor_type()])
+                .unwrap()
+                .remove(0);
+            assert_eq!(
+                inferred,
+                TensorType {
+                    dtype,
+                    shape: dim_shape([3]),
+                }
+            );
+            let drawn = op.eval(std::slice::from_ref(&key)).unwrap().remove(0);
+            assert!(drawn.matches(&inferred), "{dtype}");
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_samples_with_the_sampler_of_its_dtype() {
+        // A value of `T` is `rand`'s `Uniform<T>` sampled from the value's own substream. The U64
+        // range lies above `i64::MAX`.
+        let key = key_from(23);
+        let key_words: Vec<u32> = key.keys().unwrap().words().iter().copied().collect();
+        let substream = |position: usize| {
+            Philox::new([key_words[0], key_words[1]], (position as u128) * (1 << 8))
+        };
+
+        let Tensor::U8(samples) = &UniformInt::new(DType::U8, vec![6], 3, 200)
+            .unwrap()
+            .eval(std::slice::from_ref(&key))
+            .unwrap()[0]
+        else {
+            panic!("expected U8")
+        };
+        let range = rand::distr::Uniform::new_inclusive(3u8, 200).unwrap();
+        for (position, &sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample,
+                range.sample(&mut substream(position)),
+                "U8 {position}"
+            );
+        }
+
+        let low = u64::MAX - 9;
+        let Tensor::U64(samples) =
+            &UniformInt::new(DType::U64, vec![6], low.into(), u64::MAX.into())
+                .unwrap()
+                .eval(std::slice::from_ref(&key))
+                .unwrap()[0]
+        else {
+            panic!("expected U64")
+        };
+        let range = rand::distr::Uniform::new_inclusive(low, u64::MAX).unwrap();
+        for (position, &sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample,
+                range.sample(&mut substream(position)),
+                "U64 {position}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_rejects_a_dtype_that_is_not_an_integer() {
+        for dtype in [
+            DType::Bit,
+            DType::F32,
+            DType::F64,
+            DType::C64,
+            DType::C128,
+            DType::Key(PrngKind::Philox4x32),
+            DType::Pauli,
+        ] {
+            let Err(error) = UniformInt::new(dtype, vec![2], 0, 1) else {
+                panic!("{dtype} is not an integer dtype")
+            };
+            assert!(matches!(
+                error,
+                RandomOpError::NotInteger { dtype: reported } if reported == dtype
+            ));
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_rejects_a_bound_outside_its_dtype() {
+        let above_u64 = i128::from(u64::MAX) + 1;
+        let below_i64 = i128::from(i64::MIN) - 1;
+        for (dtype, low, high, bound) in [
+            (DType::U8, 0, 256, 256),
+            (DType::U8, -1, 9, -1),
+            (DType::I8, -129, 0, -129),
+            (DType::I8, 0, 128, 128),
+            (DType::U64, 0, above_u64, above_u64),
+            (DType::I64, below_i64, 0, below_i64),
+        ] {
+            let Err(error) = UniformInt::new(dtype, vec![2], low, high) else {
+                panic!("{low}..={high} does not fit {dtype}")
+            };
+            assert!(
+                matches!(
+                    error,
+                    RandomOpError::BoundOutOfRange { dtype: d, bound: b }
+                        if d == dtype && b == bound
+                ),
+                "{dtype} {low}..={high}: got {error:?}"
+            );
+        }
     }
 
     #[test]
@@ -1623,7 +1822,7 @@ mod test {
         let key_pair = [key_words[0], key_words[1]];
 
         let samples = ints_of(
-            &UniformInt::new(vec![6], 0, 2)
+            &UniformInt::new(DType::I64, vec![6], 0, 2)
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()[0],
@@ -1923,7 +2122,7 @@ mod test {
             "split eval",
         );
 
-        let uniform = UniformInt::new(vec![2], 0, 5).unwrap();
+        let uniform = UniformInt::new(DType::I64, vec![2], 0, 5).unwrap();
         assert_key_type(
             uniform
                 .infer_output_types(std::slice::from_ref(&not_a_key))
@@ -1986,7 +2185,7 @@ mod test {
             "split eval",
         );
 
-        let uniform = UniformInt::new(vec![4], 0, 5).unwrap();
+        let uniform = UniformInt::new(DType::I64, vec![4], 0, 5).unwrap();
         assert_inference(
             uniform
                 .infer_output_types(std::slice::from_ref(&key_type))
@@ -2013,7 +2212,7 @@ mod test {
         let key = golden_key();
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![8], 0, 99)
+                &UniformInt::new(DType::I64, vec![8], 0, 99)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0]
@@ -2022,7 +2221,7 @@ mod test {
         );
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![8], -1000, 1000)
+                &UniformInt::new(DType::I64, vec![8], -1000, 1000)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0]
@@ -2031,7 +2230,7 @@ mod test {
         );
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![2], 0, 7)
+                &UniformInt::new(DType::I64, vec![2], 0, 7)
                     .unwrap()
                     .eval(&[golden_batch()])
                     .unwrap()[0]
