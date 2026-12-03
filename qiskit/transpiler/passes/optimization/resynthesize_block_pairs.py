@@ -215,9 +215,15 @@ class ResynthesizeBlockPairs(TransformationPass):
     :class:`.UnitarySynthesis` resynthesize each block by itself.  This pass also looks at two
     blocks on the same two qubits that have gates on other qubit pairs between them.  It moves a
     gate equivalent to one CX from one block to the other, through the gates in between, and
-    rewrites both blocks when they then need fewer CX gates in total.  For example, the two CX
-    gates below share a control qubit and commute.  The last one can therefore join the SWAP,
-    and five CX gates become three:
+    rewrites both blocks when they then need fewer CX gates in total.
+
+    Tucci [1] calls such a gate a dressed CNOT and describes the same move, as identities on
+    circuits of two and three qubits with one gate to cross.  This pass applies the move to a
+    whole circuit: it finds the pairs of blocks, moves the gate through long runs of gates in
+    between, and rewrites a pair only when its CX count drops.
+
+    For example, the two CX gates below share a control qubit and commute.  The last one can
+    therefore join the SWAP, and five CX gates become three:
 
     .. code-block:: python
 
@@ -266,6 +272,11 @@ class ResynthesizeBlockPairs(TransformationPass):
     same gates of single-qubit Euler bases, such as ``u``, ``rz`` and ``sx``, or where one of
     those gates has a fixed angle or angle bounds.  A target that gives a faulty qubit no gates
     is such a target.
+
+    References:
+
+    [1] R. R. Tucci, Simplifying Quantum Circuits via Circuit Invariants and Dressed CNOTs (2006),
+    `arXiv:quant-ph/0606061 <https://arxiv.org/abs/quant-ph/0606061>`_
     """
 
     def __init__(
