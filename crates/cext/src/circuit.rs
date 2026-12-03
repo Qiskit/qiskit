@@ -11,21 +11,26 @@
 // that they have been altered from the originals.
 
 use std::ffi::{CStr, CString, c_char};
+use std::num::NonZero;
 use std::ptr;
 
 use crate::ExitCode::CInputError;
 use crate::circuit_library::pbc::{CPauliProductMeasurement, CPauliProductRotation};
-use crate::classical_expr::CDurationInfo;
-use crate::control_flow::CControlFlowInstruction;
+use crate::classical_expr::{CBigUint, CDurationInfo};
+use crate::control_flow::{
+    CControlFlowInstruction, CLoopElements, CLoopParamKind, CLoopParamValue, CLoopRange,
+    CSymbolType,
+};
 use crate::dag::COperationKind;
 use crate::exit_codes::ExitCode;
-use crate::pointers::{ExposesOwnedPointers, expose_by_box};
+use crate::pointers::{ExposesOwnedPointers, expose_by_box, try_slice_from_ptr};
 use crate::transpiler::target::parse_params;
 use crate::util;
 
 use bytemuck::AnyBitPattern;
 use nalgebra::{Matrix2, Matrix4};
 use ndarray::{Array2, ArrayView2};
+use num_bigint::BigUint;
 use num_complex::{Complex64, ComplexFloat};
 
 use qiskit_circuit::bit::{ClassicalRegister, QuantumRegister};
@@ -33,16 +38,19 @@ use qiskit_circuit::bit::{ShareableClbit, ShareableQubit};
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::circuit_drawer::draw_circuit;
 use qiskit_circuit::classical::expr::Expr;
+use qiskit_circuit::classical::types::Type;
 use qiskit_circuit::dag_circuit::DAGCircuit;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::interner::Interner;
 use qiskit_circuit::operations::{
-    ArrayType, BoxDuration, BoxedCustomOperation, ControlFlow, ControlFlowInstruction, DelayUnit,
-    Operation, OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation,
-    StandardGate, StandardInstruction, UnitaryGate,
+    ArrayType, BoxDuration, BoxedCustomOperation, Condition, ControlFlow, ControlFlowInstruction,
+    DelayUnit, ForCollection, LoopParam, Operation, OperationRef, Param, PauliBased,
+    PauliProductMeasurement, PauliProductRotation, PyRange, StandardGate, StandardInstruction,
+    UnitaryGate,
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter_table::ParameterTableError;
+use qiskit_circuit::var_stretch_container::VarType;
 use qiskit_circuit::{BlocksMode, Clbit, Qubit, VarsMode};
 use qiskit_transpiler::target::{Target, estimate_fidelity};
 use smallvec::smallvec;
@@ -2763,8 +2771,19 @@ pub unsafe extern "C" fn qk_circuit_box(
     qubits: *const u32,
     clbits: *const u32,
 ) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    let control_flow = ControlFlow::Box {
+        duration: None,
+        annotations: vec![],
+    };
+
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_box(circuit, body, qubits, clbits, None) }
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -2821,12 +2840,23 @@ pub unsafe extern "C" fn qk_circuit_box_duration_info(
     clbits: *const u32,
     duration: *const CDurationInfo,
 ) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
     // SAFETY: Per documentation, duration is a valid, non-null, aligned pointer to a QkDurationInfo.
     let info = unsafe { *duration };
     let duration = Some(BoxDuration::Duration(info.into()));
 
+    let control_flow = ControlFlow::Box {
+        duration,
+        annotations: vec![],
+    };
+
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_box(circuit, body, qubits, clbits, duration) }
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
 }
 
 /// @ingroup QkCircuit
@@ -2885,26 +2915,645 @@ pub unsafe extern "C" fn qk_circuit_box_duration_expr(
     clbits: *const u32,
     duration: *mut Expr,
 ) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
     // SAFETY: Per documentation, duration is non-null, aligned, and owned by the caller.
     let duration = unsafe { Box::from_raw(duration) };
     let duration = Some(BoxDuration::Expr(*duration));
 
+    let control_flow = ControlFlow::Box {
+        duration,
+        annotations: vec![],
+    };
+
     // SAFETY: Per documentation, the pointers are non-null and aligned.
-    unsafe { append_box(circuit, body, qubits, clbits, duration) }
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
 }
 
-unsafe fn append_box(
+/// @ingroup QkCircuit
+/// Append a while loop with a classical-bit condition to a circuit.
+///
+/// A while loop executes its body repeatedly for as long as its condition holds, checking the
+/// condition before each iteration. Here the condition is that the clbit at index ``clbit`` in
+/// ``circuit`` has the value ``value``. To condition on a register or an expression instead, use
+/// ``qk_circuit_while_loop_reg`` or ``qk_circuit_while_loop_expr``.
+///
+/// This function takes ownership of ``body``, even on failure. The caller must not use or free
+/// ``body`` afterwards.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param clbit The index of the clbit in ``circuit`` that the condition tests.
+/// @param value The value of the clbit for which the loop continues.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_IndexError`` indicates a ``clbit`` that is not a valid clbit index in
+///   ``circuit``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 1);
+///
+/// QkCircuit *body = qk_circuit_new(1, 1);
+/// uint32_t body_qubits[1] = {0};
+/// qk_circuit_gate(body, QkGate_H, body_qubits, NULL);
+/// qk_circuit_measure(body, 0, 0);
+///
+/// uint32_t qubits[1] = {0};
+/// uint32_t clbits[1] = {0};
+/// qk_circuit_while_loop_bit(qc, body, qubits, clbits, 0, true);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_while_loop_bit(
     circuit: *mut CircuitData,
     body: *mut CircuitData,
     qubits: *const u32,
     clbits: *const u32,
-    duration: Option<BoxDuration>,
+    clbit: u32,
+    value: bool,
 ) -> ExitCode {
     // SAFETY: Per documentation, circuit is non-null and aligned.
     let circuit = unsafe { &mut *circuit };
+
     // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
     let body = unsafe { Box::from_raw(body) };
 
+    let Some(clbit) = circuit.clbits().get(Clbit::from(clbit)) else {
+        return ExitCode::IndexError;
+    };
+    let condition = Condition::Bit(clbit.clone(), value);
+
+    let control_flow = ControlFlow::While { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append a while loop with a classical-register condition to a circuit.
+///
+/// This is ``qk_circuit_while_loop_bit`` with the condition that the value of ``creg`` equals
+/// ``value``. ``creg`` must have been added to ``circuit``, for example with
+/// ``qk_circuit_add_classical_register``. For values that do not fit in ``uint64_t``, use
+/// ``qk_circuit_while_loop_reg_biguint``.
+///
+/// This function takes ownership of ``body``, even on failure. The caller must not use or free
+/// ``body`` afterwards. ``creg`` is copied, so the caller keeps ownership of it.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param creg A pointer to the ``QkClassicalRegister`` that the condition tests.
+/// @param value The value of the register for which the loop continues.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+/// QkClassicalRegister *creg = qk_classical_register_new(2, "c");
+/// qk_circuit_add_classical_register(qc, creg);
+///
+/// QkCircuit *body = qk_circuit_new(2, 2);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+/// qk_circuit_measure(body, 0, 0);
+/// qk_circuit_measure(body, 1, 1);
+///
+/// uint32_t qubits[2] = {0, 1};
+/// uint32_t clbits[2] = {0, 1};
+/// qk_circuit_while_loop_reg(qc, body, qubits, clbits, creg, 0);
+///
+/// qk_classical_register_free(creg);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``creg`` must be a valid, non-null pointer to a ``QkClassicalRegister``. Behavior is undefined
+/// otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_while_loop_reg(
+    circuit: *mut CircuitData,
+    body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    creg: *const ClassicalRegister,
+    value: u64,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+
+    if !circuit.cregs().contains(creg) {
+        return ExitCode::RegisterNotFound;
+    }
+
+    let value = BigUint::from(value);
+
+    let condition = Condition::Register(creg.clone(), value);
+
+    let control_flow = ControlFlow::While { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append a while loop with a classical-register condition to a circuit.
+///
+/// This is ``qk_circuit_while_loop_bit`` with the condition that the value of ``creg`` equals
+/// ``value``. ``creg`` must have been added to ``circuit``, for example with
+/// ``qk_circuit_add_classical_register``.
+///
+/// This function takes ownership of ``body``, even on failure. The caller must not use or free
+/// ``body`` afterwards. ``creg`` and ``value`` are copied, so the caller keeps ownership of them.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param creg A pointer to the ``QkClassicalRegister`` that the condition tests.
+/// @param value A pointer to the ``QkBigUint`` value of the register for which the loop
+///     continues.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+/// QkClassicalRegister *creg = qk_classical_register_new(2, "c");
+/// qk_circuit_add_classical_register(qc, creg);
+///
+/// QkCircuit *body = qk_circuit_new(2, 2);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+/// qk_circuit_measure(body, 0, 0);
+/// qk_circuit_measure(body, 1, 1);
+///
+/// uint32_t qubits[2] = {0, 1};
+/// uint32_t clbits[2] = {0, 1};
+/// uint64_t limbs[1] = {0};
+/// QkBigUint value = {limbs, 1};
+/// qk_circuit_while_loop_reg_biguint(qc, body, qubits, clbits, creg, &value);
+///
+/// qk_classical_register_free(creg);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``creg`` must be a valid, non-null pointer to a ``QkClassicalRegister``, and ``value`` a
+/// valid, non-null pointer to a ``QkBigUint``. Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_while_loop_reg_biguint(
+    circuit: *mut CircuitData,
+    body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    creg: *const ClassicalRegister,
+    value: *const CBigUint,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+
+    if !circuit.cregs().contains(creg) {
+        return ExitCode::RegisterNotFound;
+    }
+
+    // SAFETY: Per documentation, value is a valid, non-null pointer to a QkBigUint.
+    let value = unsafe { (*value).to_biguint() };
+
+    let condition = Condition::Register(creg.clone(), value);
+
+    let control_flow = ControlFlow::While { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append a while loop with an expression condition to a circuit.
+///
+/// This is ``qk_circuit_while_loop_bit`` with the condition given as a ``QkExprNode``, which
+/// must have the ``Bool`` type.
+///
+/// This function takes ownership of ``body`` and ``expr``, even on failure. The caller must not
+/// use or free either afterwards.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param expr A pointer to the ``QkExprNode`` defining the condition of the loop. Any
+///     variables in it must belong to ``circuit``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_IncompatibleTypes`` indicates an ``expr`` that does not have the ``Bool`` type
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkExprNode *expr = ...; // Assume an owned expression of Bool type
+///
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+///
+/// QkCircuit *body = qk_circuit_new(2, 0);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+///
+/// uint32_t qubits[2] = {1, 0};
+/// qk_circuit_while_loop_expr(qc, body, qubits, NULL, expr);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// ``expr`` must be a valid, non-null pointer to a ``QkExprNode`` owned by the caller.
+/// Behavior is undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_while_loop_expr(
+    circuit: *mut CircuitData,
+    body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    expr: *mut Expr,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    // SAFETY: Per documentation, expr is non-null, aligned, and owned by the caller.
+    let expr = unsafe { Box::from_raw(expr) };
+    if expr.ty() != Type::Bool {
+        return ExitCode::IncompatibleTypes;
+    }
+    let condition = Condition::Expr(*expr);
+
+    let control_flow = ControlFlow::While { condition };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// @ingroup QkCircuit
+/// Append a for loop over a range of values to a circuit.
+///
+/// If ``kind`` is ``QkLoopParamKind_Parameter``, ``loop_param`` names the parameter of ``body`` to
+/// bind to the current value, matched by name and, for a vector element, index.
+///
+/// If ``kind`` is ``QkLoopParamKind_Variable``, the variable must be a ``Uint``-typed ``QkVar``
+/// and ``body`` must declare exactly that variable as its single input variable.
+///
+/// This function takes ownership of ``body``, even on failure. The caller must not use or free
+/// ``body`` afterwards. ``loop_param`` is borrowed.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param range The range of values. ``range.start`` is the first value, ``range.stop`` the value
+///     the range stops before, and ``range.step`` the difference between successive values. The
+///     step may be negative, but must not be zero.
+/// @param kind The kind of loop variable, which selects the active member of ``loop_param``.
+/// @param loop_param A pointer to the loop variable, or ``NULL`` if ``kind`` is
+///     ``QkLoopParamKind_NoLoopParam``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_ZeroLoopStep`` indicates a zero ``range.step``
+/// * ``QkExitCode_InvalidLoopVariable`` indicates a ``QkVar`` that is not ``Uint``-typed
+/// * ``QkExitCode_LoopVariableMismatch`` indicates a ``loop_param`` that does not match
+///   ``body``'s input variable
+/// * ``QkExitCode_ParameterError`` indicates a parameter that ``body`` does not use
+/// * ``QkExitCode_CInputError`` indicates a ``range`` value that is not representable as
+///   ``ptrdiff_t``, or a parameter name that is not valid UTF-8
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+///
+/// QkCircuit *body = qk_circuit_new(2, 0);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+///
+/// uint32_t qubits[2] = {0, 1};
+/// QkLoopRange range = {.start = 0, .stop = 5, .step = 1};
+/// qk_circuit_for_loop_range(qc, body, qubits, NULL, range, QkLoopParamKind_NoLoopParam, NULL);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// Unless ``kind`` is ``QkLoopParamKind_NoLoopParam``, ``loop_param`` must be a valid, aligned
+/// pointer whose member selected by ``kind`` is a valid, non-null pointer to a ``QkSymbolInfo``
+/// with a null-terminated ``name``, or to a ``QkVar``, respectively.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_for_loop_range(
+    circuit: *mut CircuitData,
+    body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    range: CLoopRange,
+    kind: CLoopParamKind,
+    loop_param: *const CLoopParamValue,
+) -> ExitCode {
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    let (Ok(start), Ok(stop), Ok(step)) = (
+        isize::try_from(range.start),
+        isize::try_from(range.stop),
+        isize::try_from(range.step),
+    ) else {
+        return ExitCode::CInputError;
+    };
+    let Some(step) = NonZero::new(step) else {
+        return ExitCode::ZeroLoopStep;
+    };
+
+    let collection = ForCollection::PyRange(PyRange { start, stop, step });
+
+    // SAFETY: Per documentation, the pointers are valid for their documented lengths and
+    // the kind correctly discriminates the union.
+    unsafe { append_for_loop(circuit, body, qubits, clbits, collection, kind, loop_param) }
+}
+
+/// @ingroup QkCircuit
+/// Append a for loop over an explicit list of values to a circuit.
+///
+/// The body is executed once for every value in ``elements``, in order. An empty ``elements``
+/// is valid, appending a loop whose body never executes.
+///
+/// If ``kind`` is ``QkLoopParamKind_Parameter``, ``loop_param`` names the parameter of ``body`` to
+/// bind to the current value, matched by name and, for a vector element, index.
+///
+/// If ``kind`` is ``QkLoopParamKind_Variable``, the variable must be a ``Uint``-typed ``QkVar``
+/// and ``body`` must declare exactly that variable as its single input variable.
+///
+/// This function takes ownership of ``body``, even on failure. The caller must not use or free
+/// ``body`` afterwards. The ``elements`` array and ``loop_param`` are borrowed.
+///
+/// @param circuit A pointer to the circuit to append the loop to.
+/// @param body A pointer to the circuit to use as the body of the loop.
+/// @param qubits A pointer to an array of ``uint32_t`` qubit indices in ``circuit``, of length
+///     ``qk_circuit_num_qubits(body)``, mapping the body's qubits onto ``circuit``'s qubits.
+/// @param clbits A pointer to an array of ``uint32_t`` clbit indices in ``circuit``, of length
+///     ``qk_circuit_num_clbits(body)``, mapping the body's clbits onto ``circuit``'s clbits. This
+///     can be a null pointer if ``body`` has no clbits.
+/// @param elements The values to iterate over.
+/// @param kind The kind of loop variable, which selects the active member of ``loop_param``.
+/// @param loop_param A pointer to the loop variable, or ``NULL`` if ``kind`` is
+///     ``QkLoopParamKind_NoLoopParam``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_NullPointerError`` if ``elements.elements`` is null while ``elements.len`` > 0
+/// * ``QkExitCode_AlignmentError`` indicates an invalid ``elements.elements``
+/// * ``QkExitCode_InvalidLoopVariable`` indicates a ``QkVar`` that is not ``Uint``-typed
+/// * ``QkExitCode_LoopVariableMismatch`` indicates a ``loop_param`` that does not match
+///   ``body``'s input variable
+/// * ``QkExitCode_ParameterError`` indicates a parameter that ``body`` does not use
+/// * ``QkExitCode_CInputError`` indicates a parameter name that is not valid UTF-8
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and ``body`` have conflicting
+///   parameter names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(2, 0);
+///
+/// QkCircuit *body = qk_circuit_new(2, 0);
+/// uint32_t body_qubits[2] = {0, 1};
+/// qk_circuit_gate(body, QkGate_CX, body_qubits, NULL);
+///
+/// ptrdiff_t values[3] = {1, 3, 7};
+/// QkLoopElements elements = {values, 3};
+/// uint32_t qubits[2] = {0, 1};
+/// qk_circuit_for_loop_elements(qc, body, qubits, NULL, elements, QkLoopParamKind_NoLoopParam,
+///                              NULL);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``body`` is not a valid, non-null pointer to a
+/// ``QkCircuit``, or if ``body`` is not owned by the caller.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, containing
+/// valid qubit/clbit indices into ``circuit``. Behavior is undefined otherwise.
+///
+/// If not null, ``elements.elements`` must be an array of at least ``elements.len``
+/// ``ptrdiff_t`` values.
+///
+/// Unless ``kind`` is ``QkLoopParamKind_NoLoopParam``, ``loop_param`` must be a valid, aligned
+/// pointer whose member selected by ``kind`` is a valid, non-null pointer to a ``QkSymbolInfo``
+/// with a null-terminated ``name``, or to a ``QkVar``, respectively.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_for_loop_elements(
+    circuit: *mut CircuitData,
+    body: *mut CircuitData,
+    qubits: *const u32,
+    clbits: *const u32,
+    elements: CLoopElements,
+    kind: CLoopParamKind,
+    loop_param: *const CLoopParamValue,
+) -> ExitCode {
+    // SAFETY: Per documentation, body is non-null, aligned, and owned by the caller.
+    let body = unsafe { Box::from_raw(body) };
+
+    // SAFETY: Per documentation, a non-null elements.elements is valid for elements.len reads.
+    let elements = match unsafe { try_slice_from_ptr(elements.elements, elements.len) } {
+        Ok(elements) => elements,
+        Err(err) => return err.into(),
+    };
+
+    let collection = ForCollection::List(elements.to_vec());
+
+    // SAFETY: Per documentation, the pointers are valid for their documented lengths and
+    // the kind correctly discriminates the union.
+    unsafe { append_for_loop(circuit, body, qubits, clbits, collection, kind, loop_param) }
+}
+
+/// Append a for loop over ``collection`` to ``circuit``, with ``body`` as its body.
+///
+/// # Safety
+///
+/// The pointer arguments must satisfy the safety requirements of
+/// ``qk_circuit_for_loop_range`` and ``qk_circuit_for_loop_elements``.
+unsafe fn append_for_loop(
+    circuit: *mut CircuitData,
+    body: Box<CircuitData>,
+    qubits: *const u32,
+    clbits: *const u32,
+    collection: ForCollection,
+    kind: CLoopParamKind,
+    loop_param: *const CLoopParamValue,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    let loop_param = match kind {
+        CLoopParamKind::NoLoopParam => None,
+        CLoopParamKind::Parameter => {
+            // SAFETY: Per documentation, loop_param is not null for this kind and its symbol pointer
+            // is valid.
+            let symbol_info = unsafe { &*(*loop_param).symbol };
+            // SAFETY: Per documentation, the symbol's name is a valid, null-terminated C string.
+            let Ok(param_name) = unsafe { CStr::from_ptr(symbol_info.name) }.to_str() else {
+                return ExitCode::CInputError;
+            };
+
+            let fullname = match symbol_info.ty {
+                CSymbolType::Standalone => param_name.to_string(),
+                CSymbolType::Element => format!("{param_name}[{}]", symbol_info.index),
+            };
+            let Some(symbol) = body.parameter_by_name(&fullname) else {
+                return ExitCode::ParameterError;
+            };
+
+            Some(LoopParam::Parameter(symbol.clone()))
+        }
+        CLoopParamKind::Variable => {
+            // SAFETY: Per documentation, loop_param is not null for this kind and its variable pointer
+            // is valid.
+            let var = unsafe { &*(*loop_param).variable };
+            if !matches!(var.ty(), Type::Uint(_)) {
+                return ExitCode::InvalidLoopVariable;
+            }
+
+            Some(LoopParam::Variable(var.clone()))
+        }
+    };
+
+    // If there is a loop variable, it must be the body's only input variable. Otherwise, the body
+    // must have no input variables. Captured and declared variables are not restricted.
+    if let Some(LoopParam::Variable(loop_var)) = &loop_param {
+        if !body
+            .vars_stretches_view()
+            .iter_vars(VarType::Input)
+            .eq([loop_var])
+        {
+            return ExitCode::LoopVariableMismatch;
+        }
+    } else if body.vars_stretches_view().num_vars(VarType::Input) > 0 {
+        return ExitCode::LoopVariableMismatch;
+    }
+
+    let control_flow = ControlFlow::ForLoop {
+        collection,
+        loop_param,
+    };
+
+    // SAFETY: Per documentation, the pointers are non-null and aligned.
+    unsafe { append_control_flow(circuit, control_flow, body, qubits, clbits) }
+}
+
+/// Appends a control-flow instruction with ``body`` as its only block to ``circuit``.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``qubits`` and ``clbits`` are not arrays of ``u32`` of length
+/// ``body.num_qubits()`` and ``body.num_clbits()`` respectively.
+unsafe fn append_control_flow(
+    circuit: &mut CircuitData,
+    control_flow: ControlFlow,
+    body: Box<CircuitData>,
+    qubits: *const u32,
+    clbits: *const u32,
+) -> ExitCode {
     let num_qubits = body.num_qubits();
     let num_clbits = body.num_clbits();
 
@@ -2913,19 +3562,16 @@ unsafe fn append_box(
     // SAFETY: Per documentation, clbits is an array of num_clbits uint32_t elements.
     let cargs = unsafe { cast_to_bit_slice(clbits, num_clbits) };
 
-    let box_block = circuit.add_block(*body);
-    let box_op = PackedOperation::from(ControlFlowInstruction {
-        control_flow: ControlFlow::Box {
-            duration,
-            annotations: Default::default(),
-        },
+    let block = circuit.add_block(*body);
+    let operation = PackedOperation::from(ControlFlowInstruction {
+        control_flow,
         num_qubits: num_qubits as u32,
         num_clbits: num_clbits as u32,
     });
 
     let ret = circuit.push_packed_operation(
-        box_op,
-        Some(Parameters::Blocks(vec![box_block])),
+        operation,
+        Some(Parameters::Blocks(vec![block])),
         qargs,
         cargs,
     );
@@ -2958,6 +3604,8 @@ pub struct CircuitDrawerConfig {
     barrier_label_len: usize,
     /// If `false`, removes unused wires from the circuit
     idle_wires: bool,
+    /// If `true`, reverses the order of the qubit and classical bit wires.
+    reverse_bits: bool,
 }
 
 /// @ingroup QkCircuit
@@ -2971,6 +3619,7 @@ pub struct CircuitDrawerConfig {
 ///     * ``fold = 0``
 ///     * ``barrier_label_len = 16``
 ///     * ``idle_wires = true``
+///     * ``reverse_bits = false``
 ///
 /// @return A pointer to a null-terminated string containing the circuit representation.
 ///     You must use ``qk_str_free`` to release the allocated memory when done.
@@ -2984,7 +3633,7 @@ pub struct CircuitDrawerConfig {
 /// qk_circuit_measure(circuit, 0, 0);
 /// qk_circuit_measure(circuit, 1, 0);
 ///
-/// QkCircuitDrawerConfig config = {false, true, 0, 16, false};
+/// QkCircuitDrawerConfig config = {false, true, 0, 16, false, false};
 ///
 /// char *circ_str = qk_circuit_draw(circuit, &config);
 ///
@@ -3006,23 +3655,25 @@ pub unsafe extern "C" fn qk_circuit_draw(
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let circuit = unsafe { &*circuit };
 
-    let (bundle_cregs, merge_wires, fold, barrier_label_len, idle_wires) = if !config.is_null() {
-        // SAFETY: Per documentation, the pointer is to a valid QkCircuitDrawerConfig struct.
-        let config = unsafe { &*config };
-        (
-            config.bundle_cregs,
-            config.merge_wires,
-            if config.fold != 0 {
-                Some(config.fold)
-            } else {
-                None
-            },
-            config.barrier_label_len,
-            config.idle_wires,
-        )
-    } else {
-        (true, true, None, 0, true)
-    };
+    let (bundle_cregs, merge_wires, fold, barrier_label_len, idle_wires, reverse_bits) =
+        if !config.is_null() {
+            // SAFETY: Per documentation, the pointer is to a valid QkCircuitDrawerConfig struct.
+            let config = unsafe { &*config };
+            (
+                config.bundle_cregs,
+                config.merge_wires,
+                if config.fold != 0 {
+                    Some(config.fold)
+                } else {
+                    None
+                },
+                config.barrier_label_len,
+                config.idle_wires,
+                config.reverse_bits,
+            )
+        } else {
+            (true, true, None, 0, true, false)
+        };
 
     let circuit_str = draw_circuit(
         circuit,
@@ -3031,6 +3682,7 @@ pub unsafe extern "C" fn qk_circuit_draw(
         fold,
         barrier_label_len,
         idle_wires,
+        reverse_bits,
     );
 
     util::cstring_from_utf8_lossy(circuit_str).into_raw()
@@ -3406,14 +4058,19 @@ pub(crate) unsafe fn ptr_to_params_owned<B>(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::classical_expr::qk_biguint_clear;
+    use crate::control_flow::CSymbolInfo;
+    use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
+    use qiskit_circuit::parameter::symbol_expr::Symbol;
     use qiskit_circuit::{
         bit::{ClassicalRegister, QuantumRegister, ShareableClbit, ShareableQubit},
         circuit_data::CircuitData,
-        classical::expr::Value,
+        classical::expr::{Value, Var},
         duration::Duration,
         operations::Param,
     };
     use std::mem::MaybeUninit;
+    use std::sync::Arc;
 
     #[test]
     fn test_register_circuit_bits() {
@@ -3462,7 +4119,8 @@ mod test {
         unsafe { qk_control_flow_instruction_free(std::ptr::null_mut()) };
     }
 
-    // Goes through `append_box`, so this also covers the unsafe code shared by all box constructors.
+    // Goes through `append_control_flow`, so this also covers the unsafe code it shares with other
+    // control-flow constructors.
     #[test]
     fn test_box_duration_expr() {
         let circuit = qk_circuit_new(1, 0);
@@ -3478,6 +4136,81 @@ mod test {
         unsafe {
             qk_circuit_free(circuit);
         }
+    }
+
+    // Covers the unsafe code of `append_for_loop` for a loop parameter.
+    #[test]
+    fn test_circuit_for_loop_range() {
+        let mut circuit = CircuitData::with_capacity(3, 0, 0, Param::Float(0.0)).unwrap();
+        let name = c"i";
+        let symbol = CSymbolInfo {
+            ty: CSymbolType::Standalone,
+            name: name.as_ptr().cast_mut(),
+            index: 0,
+        };
+
+        let param = Param::ParameterExpression(Arc::new(ParameterExpression::from_symbol(
+            Symbol::standalone("i".to_owned(), None),
+        )));
+
+        let mut body = CircuitData::with_capacity(2, 0, 2, Param::Float(0.0)).unwrap();
+        body.push_standard_gate(StandardGate::RX, &[param], &[Qubit(0)])
+            .unwrap();
+        body.push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
+            .unwrap();
+
+        let qubits = [2_u32, 0];
+        let exit_code = unsafe {
+            qk_circuit_for_loop_range(
+                &mut circuit,
+                Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                CLoopRange {
+                    start: 0,
+                    stop: 5,
+                    step: 1,
+                },
+                CLoopParamKind::Parameter,
+                &CLoopParamValue { symbol: &symbol },
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    // Covers the elements array and the unsafe code of `append_for_loop` for a loop variable.
+    #[test]
+    fn test_circuit_for_loop_elements() {
+        let mut circuit = CircuitData::with_capacity(3, 0, 0, Param::Float(0.0)).unwrap();
+        let var = Var::Standalone {
+            uuid: 1,
+            name: "v".to_owned(),
+            ty: Type::Uint(8),
+        };
+
+        let mut body = CircuitData::with_capacity(2, 0, 1, Param::Float(0.0)).unwrap();
+        body.push_standard_gate(StandardGate::Y, &[], &[Qubit(0)])
+            .unwrap();
+        body.add_var(var.clone(), VarType::Input).unwrap();
+
+        let qubits = [2_u32, 0];
+        let values = [1_isize, 3, 7];
+        let elements = CLoopElements {
+            elements: values.as_ptr(),
+            len: values.len(),
+        };
+        let exit_code = unsafe {
+            qk_circuit_for_loop_elements(
+                &mut circuit,
+                Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                elements,
+                CLoopParamKind::Variable,
+                &CLoopParamValue { variable: &var },
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
     }
 
     #[test]
@@ -3529,5 +4262,72 @@ mod test {
             .filter(|&(i, j)| case(i, j).is_err())
             .collect::<Vec<_>>();
         assert_eq!(failures, vec![], "no case should overwrite the vector")
+    }
+
+    #[test]
+    fn test_circuit_while_loop_bit() {
+        let mut circuit = CircuitData::with_capacity(1, 1, 0, Param::Float(0.0)).unwrap();
+        let body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+
+        let exit_code = unsafe {
+            qk_circuit_while_loop_bit(
+                &mut circuit,
+                Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                0,
+                true,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+    }
+
+    #[test]
+    fn test_circuit_while_loop_reg_biguint() {
+        let mut circuit = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+        let creg = ClassicalRegister::new_owning("my_reg", 2);
+        circuit.add_creg(creg.clone(), true).unwrap();
+        let mut value = CBigUint::from_biguint(&BigUint::from(3u32));
+        let exit_code = unsafe {
+            qk_circuit_while_loop_reg_biguint(
+                &mut circuit,
+                Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                &creg,
+                &value,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
+
+        unsafe {
+            qk_biguint_clear(&mut value);
+        }
+    }
+
+    #[test]
+    fn test_circuit_while_loop_expr() {
+        let mut circuit = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let body = CircuitData::with_capacity(1, 0, 0, Param::Float(0.0)).unwrap();
+        let qubits = [0_u32];
+        let expr = Expr::Value(Value::Uint {
+            raw: BigUint::from(1u32),
+            ty: Type::Bool,
+        });
+
+        let expr = Box::into_raw(Box::new(expr));
+        let exit_code = unsafe {
+            qk_circuit_while_loop_expr(
+                &mut circuit,
+                Box::into_raw(Box::new(body)),
+                qubits.as_ptr(),
+                ptr::null(),
+                expr,
+            )
+        };
+        assert_eq!(exit_code, ExitCode::Success);
     }
 }
