@@ -467,7 +467,7 @@ impl<'a> KeptBox<'a> {
     }
 
     /// Append this box holding `content`.
-    fn append(self, out: &mut DAGCircuitBuilder, content: DAGCircuit) -> Result<()> {
+    fn append_to(self, out: &mut DAGCircuitBuilder, content: DAGCircuit) -> Result<()> {
         append_box(
             out,
             content,
