@@ -66,13 +66,15 @@ impl LookupTable {
     /// The other axes are one entry, and the op reads all of that entry. A `[4, 4, 2, 2]` table
     /// with two indices gives entries with the shape `[2, 2]`.
     ///
-    /// If `indices` is zero, this function returns [`LookupTableError::NoIndices`]. If `indices`
-    /// is more than the rank of the table, it returns [`LookupTableError::IndexedRank`]. If an
-    /// addressed axis has the size zero, it returns [`LookupTableError::EmptyAxis`]. An axis that
-    /// the op does not address can have the size zero. Then the entry is empty.
+    /// If the table dtype has no strided array of elements, this function returns
+    /// [`LookupTableError::UnsupportedTable`]. If `indices` is zero, it returns
+    /// [`LookupTableError::NoIndices`]. If `indices` is more than the rank of the table, it
+    /// returns [`LookupTableError::IndexedRank`]. If an addressed axis has the size zero, it
+    /// returns [`LookupTableError::EmptyAxis`]. An axis that the op does not address can have the
+    /// size zero. Then the entry is empty.
     pub fn new(table: TensorType, indices: usize) -> Result<Self, LookupTableError> {
-        if matches!(table.dtype, DType::Key(_)) {
-            return Err(LookupTableError::KeyTable { dtype: table.dtype });
+        if matches!(table.dtype, DType::Key(_) | DType::Pauli) {
+            return Err(LookupTableError::UnsupportedTable { dtype: table.dtype });
         }
         let shape = require_static(&table.shape)?;
         if indices == 0 {
@@ -186,7 +188,9 @@ impl LookupTable {
             Tensor::U16(a) => gather!(U16, a),
             Tensor::U8(a) => gather!(U8, a),
             Tensor::Bit(a) => gather!(Bit, a),
-            Tensor::Key(_) => unreachable!("LookupTable::new refuses a key table"),
+            Tensor::Key(_) | Tensor::Pauli(_) => {
+                unreachable!("LookupTable::new refuses a table of this dtype")
+            }
         }
     }
 
@@ -355,8 +359,8 @@ fn standard_layout(index: Tensor) -> Tensor {
         Tensor::U16(a) => standard!(U16, a),
         Tensor::U8(a) => standard!(U8, a),
         Tensor::Bit(a) => standard!(Bit, a),
-        // A key has no strided array. Also, inference refuses a key index.
-        Tensor::Key(_) => None,
+        // Neither dtype has a strided array. Also, inference refuses both as an index.
+        Tensor::Key(_) | Tensor::Pauli(_) => None,
     };
     copy.unwrap_or(index)
 }
@@ -456,7 +460,12 @@ fn offsets<const ADD: bool>(
         Tensor::I16(a) => signed!(a, i16),
         Tensor::I32(a) => signed!(a, i32),
         Tensor::I64(a) => signed!(a, i64),
-        Tensor::F32(_) | Tensor::F64(_) | Tensor::C64(_) | Tensor::C128(_) | Tensor::Key(_) => {
+        Tensor::F32(_)
+        | Tensor::F64(_)
+        | Tensor::C64(_)
+        | Tensor::C128(_)
+        | Tensor::Key(_)
+        | Tensor::Pauli(_) => {
             panic!("type inference refuses an index that is not an integer, thus none comes here")
         }
     }
@@ -482,9 +491,9 @@ pub enum LookupTableError {
     #[error("table axis {axis} is empty so it holds no entry to address")]
     EmptyAxis { axis: usize },
 
-    /// The table has a key dtype. A key has no array, thus the op cannot copy an entry from it.
-    #[error("a table of dtype {dtype} cannot be read; a key holds no entry to copy")]
-    KeyTable { dtype: DType },
+    /// The table dtype has no strided array of elements, thus the op cannot copy an entry from it.
+    #[error("a table of dtype {dtype} cannot be read; it holds no entry to copy")]
+    UnsupportedTable { dtype: DType },
 
     /// The table operand does not have the type that this op declares.
     ///
@@ -626,11 +635,15 @@ mod test {
             LookupTableError::EmptyAxis { axis: 1 }
         ));
 
-        let key = DType::Key(PrngKind::Philox4x32);
-        assert!(matches!(
-            LookupTable::new(ty(key, &[4, 2]), 1).unwrap_err(),
-            LookupTableError::KeyTable { dtype } if dtype == key
-        ));
+        for dtype in [DType::Key(PrngKind::Philox4x32), DType::Pauli] {
+            assert!(
+                matches!(
+                    LookupTable::new(ty(dtype, &[4, 2]), 1).unwrap_err(),
+                    LookupTableError::UnsupportedTable { dtype: reported } if reported == dtype
+                ),
+                "a table of {dtype} has no strided entry for the op to copy"
+            );
+        }
 
         let op = LookupTable::new(ty(DType::I64, &[4, 0]), 1).unwrap();
         assert_eq!(op.entries(), 4);
@@ -760,6 +773,7 @@ mod test {
             DType::C64,
             DType::C128,
             DType::Key(PrngKind::Philox4x32),
+            DType::Pauli,
         ] {
             assert!(matches!(
                 op.infer_output_types(&[table.clone(), ty(dtype, &[3]), ty(DType::U8, &[3])])
