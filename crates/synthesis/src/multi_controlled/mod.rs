@@ -12,9 +12,9 @@
 
 pub use mcx::{
     c3x, c4x, synth_mcp_noaux_default, synth_mcp_noaux_sp22, synth_mcp_noaux_v24, synth_mcrx_noaux,
-    synth_mcry_noaux, synth_mcrz_noaux, synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_2_kg24, synth_mcx_1_nzs24,
-    synth_mcx_explicit, synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15, synth_mcx_n_dirty_m15,
-    synth_mcx_noaux_hp24, synth_mcx_noaux_sp22,
+    synth_mcry_noaux, synth_mcrz_noaux, synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_1_nzs24,
+    synth_mcx_2_kg24, synth_mcx_explicit, synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15,
+    synth_mcx_n_dirty_m15, synth_mcx_noaux_hp24, synth_mcx_noaux_sp22,
 };
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
@@ -174,8 +174,8 @@ pub mod multi_controlled {
     use super::{
         mcmt::mcmt_v_chain, py_c3x, py_c4x, py_synth_mcp_noaux_default, py_synth_mcp_noaux_sp22,
         py_synth_mcp_noaux_v24, py_synth_mcrx_noaux, py_synth_mcry_noaux, py_synth_mcrz_noaux,
-        py_synth_mcx_1_clean_b95, py_synth_mcx_1_kg24, py_synth_mcx_2_kg24, py_synth_mcx_1_nzs24, py_synth_mcx_explicit,
-        py_synth_mcx_n_clean_m15, py_synth_mcx_n_dirty_i15, py_synth_mcx_n_dirty_m15,
-        py_synth_mcx_noaux_hp24, py_synth_mcx_noaux_sp22,
+        py_synth_mcx_1_clean_b95, py_synth_mcx_1_kg24, py_synth_mcx_1_nzs24, py_synth_mcx_2_kg24,
+        py_synth_mcx_explicit, py_synth_mcx_n_clean_m15, py_synth_mcx_n_dirty_i15,
+        py_synth_mcx_n_dirty_m15, py_synth_mcx_noaux_hp24, py_synth_mcx_noaux_sp22,
     };
 }
