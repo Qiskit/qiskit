@@ -433,7 +433,7 @@ suggested changes, if you particularly like something!
 
 #### What to focus on in review
 
-* Is everything in [the PR checklist](#pull-request-checklist) done?
+* Is everything in [the PR checklist](#pull-request-author-checklist) done?
 
 * Are any new public APIs easy to use, well documented, and consistent with
   other parts of the Qiskit API?
