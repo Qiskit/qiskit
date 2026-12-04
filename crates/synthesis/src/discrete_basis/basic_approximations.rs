@@ -12,8 +12,6 @@
 
 use std::io;
 
-#[allow(unused)] // To enable testing without the py trait
-use binrw::BinWrite;
 use binrw::{BinRead, binrw};
 use hashbrown::HashMap;
 use nalgebra::{Matrix2, Matrix3};
@@ -528,9 +526,11 @@ impl BasicApproximations {
 
         // Write the HashMap to file using binrw
         let mut file = ::std::fs::File::create(filename)?;
-        SerializableHashMap::from_hashmap(serializable_approx)
-            .write(&mut file)
-            .map_err(::std::io::Error::other)
+        binrw::BinWrite::write(
+            &SerializableHashMap::from_hashmap(serializable_approx),
+            &mut file,
+        )
+        .map_err(::std::io::Error::other)
     }
 
     /// Load the basic approximations from a file. See [Self::save] for saving the object.
@@ -570,6 +570,7 @@ fn matrix3_from_pyreadonly(array: &PyReadonlyArray2<f64>) -> Matrix3<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use binrw::BinWrite;
 
     // Miri is isolated from non-deterministic filesystem interactions by default.  This test
     // doesn't need unsafe, so better to skip Miri than relax the rules everywhere.
