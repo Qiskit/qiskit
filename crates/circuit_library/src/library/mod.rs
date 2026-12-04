@@ -10,4 +10,16 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use pyo3::prelude::*;
+
 pub mod pauli_evolution;
+pub mod qft;
+pub mod rv_gate;
+
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod library {
+    #[pymodule_export]
+    use super::qft::PyQftGate;
+    #[pymodule_export]
+    use super::rv_gate::PyRVGate;
+}

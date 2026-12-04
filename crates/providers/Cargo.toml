@@ -8,6 +8,10 @@ license.workspace = true
 [lib]
 name = "qiskit_providers"
 
+[features]
+default = ["py"]
+py = ["qiskit-circuit/py"]
+
 [dependencies]
 enumflags2.workspace = true
 num-complex.workspace = true

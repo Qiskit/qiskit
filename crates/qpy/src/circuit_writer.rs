@@ -38,9 +38,9 @@ use qiskit_circuit::duration::Duration;
 use qiskit_circuit::imports;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{
-    BoxDuration, CaseSpecifier, Condition, ControlFlow, ControlFlowInstruction, LoopParam,
-    Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation, PyInstruction,
-    PyOpKind, StandardGate, StandardInstruction, Store, SwitchTarget, UnitaryGate,
+    BoxDuration, CaseSpecifier, Condition, ControlFlow, ControlFlowInstruction, CustomOperation,
+    LoopParam, Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation,
+    PyInstruction, PyOpKind, StandardGate, StandardInstruction, Store, SwitchTarget, UnitaryGate,
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 
@@ -270,11 +270,7 @@ fn pack_instruction(
         OperationRef::ControlFlow(control_flow_inst) => {
             pack_control_flow_inst(control_flow_inst, instruction, qpy_data)?
         }
-        OperationRef::CustomOperation(_) => {
-            return Err(QpyError::SerializationError(
-                "compiled custom operations are not yet supported in QPY".to_owned(),
-            ));
-        }
+        OperationRef::CustomOperation(op) => pack_custom_operation(op, instruction, qpy_data)?,
         OperationRef::Store(store) => pack_store(store, instruction, qpy_data)?,
     };
 
@@ -665,6 +661,36 @@ fn pack_store(
             .as_ref()
             .map(|x| x.as_ref().clone())
             .unwrap_or("".to_string()),
+        condition: Default::default(),
+        bit_data: Default::default(),
+        params,
+        annotations: None,
+    })
+}
+
+/// Pack a Rust [`CustomOperation`].
+///
+/// The operation is written under the name of its Python class (see
+/// [`CustomOperation::py_type`]), together with its parameters, so that it is read back
+/// through that Python class. This requires Python, since the Python class is used both to name
+/// the operation and to reconstruct it when reading.
+fn pack_custom_operation(
+    op: &dyn CustomOperation,
+    instruction: &PackedInstruction,
+    qpy_data: &mut QPYWriteData,
+) -> Result<formats::CircuitInstructionV2Pack, QpyError> {
+    let gate_class_name = qpy_data.caller.attach("Rust custom operations", |py| {
+        gate_class_name(py, &instruction.op)
+    })?;
+    let params = pack_instruction_params(instruction, qpy_data)?;
+    Ok(formats::CircuitInstructionV2Pack {
+        num_qargs: op.num_qubits(),
+        num_cargs: op.num_clbits(),
+        extras_key: 0,
+        num_ctrl_qubits: 0,
+        ctrl_state: 0,
+        gate_class_name,
+        label: Default::default(),
         condition: Default::default(),
         bit_data: Default::default(),
         params,
