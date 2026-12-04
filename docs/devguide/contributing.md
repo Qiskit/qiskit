@@ -1264,7 +1264,7 @@ def test_method2(self):
 Software dependencies and their considerations vary significantly between Rust and Python, because
 they are linked and installed differently.
 
-Python dependencies are installed at runtime, and we have little control over what other packages a
+Python dependencies are imported at runtime, and we have little control over what other packages a
 user will install in the same virtual environment.  As a library designed for extension, we have to
 permit as wide a range of installation environments as possible.
 
@@ -1294,14 +1294,13 @@ configuration.
 
 In Python, the licensing concerns are best effort only, because we cannot know the exact environment
 a user installs, we are not the distributor of those components, and the definition of "linking"
-between Python packages is less clear.
-Regardless, do not directly require GPL-licensed code (or similar viral copyleft licenses) or
-proprietary code.
+between Python packages is less clear.  Regardless, do not directly require code that is
+incompatible for inclusion in an Apache-2.0-licensed project (for example, any GPL version).
 
 ### Python dependencies
 
 We distinguish between "requirements" and "optional dependencies" in Qiskit.
-A requirement is a package that is absolutely necessary for core functionality in Qiskit, such as NumPy or SciPy.
+A requirement is a package that is absolutely necessary for core functionality in Qiskit, such as NumPy or rustworkx.
 An optional dependency is a package that is used for specialized functionality, which might not be needed by all users.
 If a new feature has a new dependency, it is almost certainly optional.
 
@@ -1357,11 +1356,11 @@ Considerations:
   dependencies that could trivially have an in-house implementation.
 
 * Check that the dependency is actively developed (or there is a justification that it is not), and
-  that the development process seems sane (i.e., it's not a one-person AI-slop job).
+  that the development process seems sane (for exampleoi.e.,.e.,, it's notya one-person AI-slop job).
 
 * Roughly check to see if the dependency has significant security issues.  For example, if it has
   large amounts of `unsafe` code, we need a justification for why it is safer to use this crate than
-  an alternative.  This goes for any critical transitive dependencies too.
+  an alternative.
 
 * The dependency must be compatible with our MSRV for a reasonable time frame.  Dependencies that
   require a close-to-`stable` release (or even worse: `nightly`) are typically inappropriate,
