@@ -246,6 +246,8 @@ pub struct Collect {
     qubit_idxs: Vec<u32>,
 }
 
+/// Identity rather than value, since a collect stores `PackedInstruction`s and those do not
+/// compare.
 impl PartialEq for Collect {
     fn eq(&self, other: &Self) -> bool {
         std::ptr::eq(self, other)

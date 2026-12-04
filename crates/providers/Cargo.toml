@@ -20,8 +20,6 @@ qiskit-util.workspace = true
 
 [dev-dependencies]
 num-traits.workspace = true
-# Only a test uses this, to check the promotion table against the dtype lattice as a graph.
-rustworkx-core.workspace = true
 
 [dependencies.approx]
 workspace = true
@@ -37,3 +35,6 @@ workspace = true
 [dependencies.ndarray]
 workspace = true
 features = ["rayon", "approx"]
+
+[features]
+cache_pygates = ["qiskit-circuit/cache_pygates"]
