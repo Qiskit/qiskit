@@ -1,0 +1,5 @@
+upgrade_circuits:
+  - |
+    Removed the sparse label format for :class:`.PauliEvolutionGate` objects created with
+    :class:`.SparseObservable` operator(s). The removal is a minor breaking change for users
+    depending on the alternative, undocumented format.

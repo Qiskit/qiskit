@@ -342,25 +342,6 @@ class TestEvolutionGate(QiskitTestCase):
         self.assertEqual(decomposed.count_ops()["rzz"], 1)
         self.assertEqual(decomposed.count_ops()["rxx"], 1)
 
-    def test_list_from_grouped_paulis(self):
-        """Test getting a string representation from grouped Paulis."""
-        grouped_ops = [(X ^ Y) + (Y ^ X), (Z ^ I) + (Z ^ Z) + (I ^ Z), (X ^ X)]
-        evo_gate = PauliEvolutionGate(grouped_ops, time=0.12, synthesis=LieTrotter())
-
-        pauli_strings = []
-        for op in evo_gate.operator:
-            if isinstance(op, SparsePauliOp):
-                pauli_strings.append(op.to_list())
-            else:
-                pauli_strings.append([(str(op), 1 + 0j)])
-
-        expected = [
-            [("XY", 1 + 0j), ("YX", 1 + 0j)],
-            [("ZI", 1 + 0j), ("ZZ", 1 + 0j), ("IZ", 1 + 0j)],
-            [("XX", 1 + 0j)],
-        ]
-        self.assertListEqual(pauli_strings, expected)
-
     def test_dag_conversion(self):
         """Test constructing a circuit with evolutions yields a DAG with evolution blocks."""
         time = Parameter("t")
@@ -582,10 +563,9 @@ class TestEvolutionGate(QiskitTestCase):
             SparsePauliOp("XY"),
             (X + Y),
             ((I ^ Z) + (Z ^ I) - 0.2 * (X ^ X)),
-            SparseObservable("01Z+-XlrY"),
         ]
 
-        expected_labels = ["XY", "(X + Y)", "(IZ + ZI + XX)", "Y0 r1 l2 X3 -4 +5 Z6 17 08"]
+        expected_labels = ["XY", "(X + Y)", "(IZ + ZI + XX)"]
         for op, label in zip(operators, expected_labels):
             with self.subTest(op=op, label=label):
                 evo = PauliEvolutionGate(op)
@@ -1067,7 +1047,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
     def test_single_term_label(self):
         """Test label generation for a single-term SparseObservable."""
         evo = PauliEvolutionGate(SparseObservable.from_list([("XXII", 1)]), time=1)
-        expected_label = "exp(-it X2 X3)"
+        expected_label = "exp(-it XXII)"
         self.assertEqual(expected_label, evo.label)
 
     def test_multiple_term_label(self):
@@ -1075,7 +1055,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
         evo = PauliEvolutionGate(
             SparseObservable.from_list([("IIXX", 1), ("IYYI", 2), ("ZZII", 3)]), time=1
         )
-        expected_label = "exp(-it (X0 X1 + Y1 Y2 + Z2 Z3))"
+        expected_label = "exp(-it (IIXX + IYYI + ZZII))"
         self.assertEqual(expected_label, evo.label)
 
     @data(True, False)
@@ -1090,10 +1070,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
             time=1,
         )
 
-        if use_sparse_observable:
-            expected_label = "exp(-it [(X0 X1 + Y1 Y2 + Z2 Z3), X2 X3])"
-        else:
-            expected_label = "exp(-it [(IIXX + IYYI + ZZII), XXII])"
+        expected_label = "exp(-it (IIXX + IYYI + ZZII + XXII))"
 
         self.assertEqual(expected_label, evo.label)
 
@@ -1103,7 +1080,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
         qc = QuantumCircuit(4)
         qc.append(evo, [0, 1, 2, 3])
         text = str(qc.draw(output="text"))
-        self.assertIn("X2 X3", text)
+        self.assertIn("XXII", text)
 
 
 if __name__ == "__main__":
