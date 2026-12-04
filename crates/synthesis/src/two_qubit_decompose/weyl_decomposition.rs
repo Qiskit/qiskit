@@ -157,7 +157,7 @@ fn decompose_two_qubit_product_gate(
 /// Decompose :math:`U = U_l \otimes U_r` where :math:`U \in SU(4)`,
 /// and :math:`U_l,~U_r \in SU(2)`.
 /// Args:
-///     special_unitary_matrix: special unitary matrix to decompose
+///     special_unitary: special unitary matrix to decompose
 /// Raises:
 ///     QiskitError: if decomposition isn't possible.
 pub fn py_decompose_two_qubit_product_gate(
@@ -177,7 +177,7 @@ pub fn py_decompose_two_qubit_product_gate(
 /// Computes the Weyl coordinates for a given two-qubit unitary matrix.
 ///
 /// Args:
-///     U (np.ndarray): Input two-qubit unitary.
+///     unitary (np.ndarray): Input two-qubit unitary.
 ///
 /// Returns:
 ///     np.ndarray: Array of the 3 Weyl coordinates.
@@ -400,7 +400,6 @@ pub struct TwoQubitWeylDecomposition {
     pub(super) K2l: Matrix2<Complex64>,
     pub(super) K1r: Matrix2<Complex64>,
     pub(super) K2r: Matrix2<Complex64>,
-    #[pyo3(get)]
     pub specialization: Specialization,
     default_euler_basis: EulerBasis,
     #[pyo3(get)]
@@ -1036,6 +1035,13 @@ impl TwoQubitWeylDecomposition {
         _specialization: Option<Specialization>,
     ) -> PyResult<Self> {
         TwoQubitWeylDecomposition::new_inner(unitary_matrix.as_array(), fidelity, _specialization)
+    }
+
+    // We use an explicit getter rather than `#[pyo3(get)]` because otherwise PyO3 will
+    // not forward the type hint properly.
+    #[getter(specialization)]
+    fn py_specialization(&self) -> Specialization {
+        self.specialization
     }
 
     #[allow(non_snake_case)]

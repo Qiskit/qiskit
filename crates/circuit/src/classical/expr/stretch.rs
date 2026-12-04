@@ -38,6 +38,9 @@ impl<'py> IntoPyObject<'py> for Stretch {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyStretch as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Ok(Bound::new(py, (PyStretch(self), PyExpr(ExprKind::Stretch)))?.into_any())
     }
@@ -46,6 +49,9 @@ impl<'py> IntoPyObject<'py> for Stretch {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Stretch {
     type Error = <PyStretch as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyStretch as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyStretch(s) = ob.extract()?;
