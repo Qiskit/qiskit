@@ -10,16 +10,25 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use std::f64::consts::FRAC_1_SQRT_2;
 
 use nalgebra::{Matrix2, Matrix4};
-use ndarray::{Array2, ArrayView2, array, aview2};
+use ndarray::ArrayView2;
+#[cfg(feature = "py")]
+use ndarray::aview2;
+#[cfg(feature = "py")]
+use ndarray::{Array2, array};
 use num_complex::{Complex64, ComplexFloat};
+#[cfg(feature = "py")]
 use numpy::{IntoPyArray, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
+#[cfg(feature = "py")]
 use crate::linalg::ndarray_to_faer;
 use qiskit_circuit::gate_matrix::{H_GATE, S_GATE, SDG_GATE};
+#[cfg(feature = "py")]
 use qiskit_util::alias::GateArray2Q;
 use qiskit_util::complex::{C_M_ONE, C_ONE, C_ZERO, IM, M_IM, c64};
 pub(super) const DEFAULT_FIDELITY: f64 = 1.0 - 1.0e-9;
@@ -36,6 +45,7 @@ impl TraceToFidelity for Complex64 {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "trace_to_fid")]
 /// Average gate fidelity is :math:`Fbar = (d + |Tr (Utarget \\cdot U^dag)|^2) / d(d+1)`
@@ -45,6 +55,7 @@ pub fn py_trace_to_fid(trace: Complex64) -> PyResult<f64> {
     Ok(fid)
 }
 
+#[cfg(feature = "py")]
 static MAGIC: GateArray2Q = [
     [
         c64(FRAC_1_SQRT_2, 0.),
@@ -72,6 +83,7 @@ static MAGIC: GateArray2Q = [
     ],
 ];
 
+#[cfg(feature = "py")]
 static MAGIC_DAGGER: GateArray2Q = [
     [
         c64(FRAC_1_SQRT_2, 0.),
@@ -133,6 +145,7 @@ pub(crate) fn rz_matrix(theta: f64) -> Matrix2<Complex64> {
     Matrix2::new((-ilam2).exp(), C_ZERO, C_ZERO, ilam2.exp())
 }
 
+#[cfg(feature = "py")]
 /// Generates the array :math:`e^{(i a XX + i b YY + i c ZZ)}`
 pub(crate) fn ud(a: f64, b: f64, c: f64) -> Array2<Complex64> {
     array![
@@ -162,7 +175,7 @@ pub(crate) fn ud(a: f64, b: f64, c: f64) -> Array2<Complex64> {
         ]
     ]
 }
-
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "Ud")]
 pub fn py_ud(py: Python, a: f64, b: f64, c: f64) -> Py<PyArray2<Complex64>> {
@@ -177,6 +190,7 @@ pub fn py_ud(py: Python, a: f64, b: f64, c: f64) -> Py<PyArray2<Complex64>> {
 /// Y. Makhlin, Quant. Info. Proc. 1, 243-252 (2002).
 ///
 /// Zhang et al., Phys Rev A. 67, 042313 (2003).
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn two_qubit_local_invariants(unitary: PyReadonlyArray2<Complex64>) -> [f64; 3] {
     let mat = unitary.as_array();
@@ -198,6 +212,7 @@ pub fn two_qubit_local_invariants(unitary: PyReadonlyArray2<Complex64>) -> [f64;
     [g1.re + 0., g1.im + 0., g2.re + 0.]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn local_equivalence(weyl: PyReadonlyArray1<f64>) -> PyResult<[f64; 3]> {
     let weyl = weyl.as_array();
@@ -217,6 +232,7 @@ pub fn local_equivalence(weyl: PyReadonlyArray1<f64>) -> PyResult<[f64; 3]> {
 /// different shape is passed in it will pick the first 4 elements in logical
 /// order (row major) and if it doesn't have 4 elements it will panic. This
 /// should only really be used for copying a 2x2 ndarray view into a Matrix2.
+#[cfg(feature = "py")]
 #[inline]
 pub(super) fn ndarray_to_matrix2<T: Copy>(view: ArrayView2<T>) -> Matrix2<T> {
     Matrix2::new(view[[0, 0]], view[(0, 1)], view[(1, 0)], view[(1, 1)])

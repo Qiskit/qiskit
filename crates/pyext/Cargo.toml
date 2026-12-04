@@ -61,4 +61,4 @@ qiskit-cext-vtable = { workspace = true, features = ["python_binding", "addr"] }
 qiskit-transpiler.workspace = true
 qiskit-util.workspace = true
 qiskit-quantum-info = { workspace = true, features = ["python"] }
-qiskit-synthesis.workspace = true
+qiskit-synthesis = { workspace = true, features = ["py"] }
