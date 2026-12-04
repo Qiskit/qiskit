@@ -577,7 +577,7 @@ def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     """
     if num_ctrl_qubits < 0:
         raise QiskitError(
-            "synth_mcx_1_dirty_nzs24 cannot be called with a negative number of control qubits."
+            "synth_mcx_1_clean_nzs24 cannot be called with a negative number of control qubits."
         )
 
     return QuantumCircuit._from_circuit_data(
@@ -607,7 +607,7 @@ def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
 
     See also:
         :func:`~qiskit.synthesis.synth_mcx_1_dirty_nzs24`
-            The same construction with a clean ancilla.
+            The same construction with a dirty ancilla.
     """
 
     if num_ctrl_qubits < 0:

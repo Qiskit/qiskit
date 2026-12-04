@@ -785,9 +785,9 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
         Ok(circuit)
     }
 }
-/// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single dirty ancilla.
+/// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single clean or dirty ancilla.
 /// The construction builds on the notion of conditionally-clean ancillas, allowing the ancilla to
-/// be dirty if the unitary U that is applied conditionally adheres to :math:`U^2 = I`.
+/// be dirty if the unitary U that is applied conditionally adheres to `U^2 = I`.
 /// The depth roughly doubles when the ancilla is dirty as a large portion of the circuit is applied twice to restore the dirty ancilla.
 ///
 /// For `k <= 4` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.

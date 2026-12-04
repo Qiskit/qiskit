@@ -310,7 +310,7 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
         """
         Test synth_mcx_1_clean_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8,
         and comparing evolutions of synthesized and reference implementation
-        on random state vector for num_ctrl_qubits > 8.
+        on random state vector for num_ctrl_qubits in 13-15.
         """
         synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
         if num_ctrl_qubits <= 8:
@@ -330,7 +330,7 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
         """
         Test synth_mcx_1_dirty_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8,
         and comparing evolutions of synthesized and reference implementation
-        on random state vector for num_ctrl_qubits > 8.
+        on random state vector for num_ctrl_qubits in 13-15.
         """
         synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
         if num_ctrl_qubits <= 8:
