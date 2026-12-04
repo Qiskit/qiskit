@@ -41,7 +41,9 @@ use qiskit_providers::ops::{
     Subtract, Variance,
 };
 use qiskit_providers::serialization::{format, program_writer, read_program_pack};
-use qiskit_providers::tensor::{DType, Dim, KeyTensor, PrngKind, Tensor, TensorType, dim_shape, BitTensor};
+use qiskit_providers::tensor::{
+    BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorType, dim_shape,
+};
 use qiskit_providers::{DataTree, FunctionId, InstructionView, ProgramFunction, QuantumProgram};
 
 const DTYPES: [DType; 14] = [
@@ -745,20 +747,17 @@ fn test_roundtrip_serialization() {
     for (name, prog) in programs().into_iter() {
         let buf: Vec<u8> = Vec::new();
         let mut buf = Cursor::new(buf);
-        let progr_data = program_writer(&prog, None)
-            .unwrap();
+        let progr_data = program_writer(&prog, None).unwrap();
         for func in &progr_data.functions {
             for inst in &func.instructions {
-               let buf: Vec<u8> = Vec::new();
-               let mut buf = Cursor::new(buf);
-               inst.write_be(&mut buf).unwrap();
-               buf.seek(std::io::SeekFrom::Start(0)).unwrap();
-               format::ProgramInstructionPack::read_be(&mut buf).unwrap();
+                let buf: Vec<u8> = Vec::new();
+                let mut buf = Cursor::new(buf);
+                inst.write_be(&mut buf).unwrap();
+                buf.seek(std::io::SeekFrom::Start(0)).unwrap();
+                format::ProgramInstructionPack::read_be(&mut buf).unwrap();
             }
         }
-        progr_data
-            .write_be(&mut buf)
-            .unwrap();
+        progr_data.write_be(&mut buf).unwrap();
         buf.seek(std::io::SeekFrom::Start(0)).unwrap();
         let pack = format::ProgramHeader::read_be(&mut buf).unwrap();
         let result = read_program_pack(pack).unwrap();
@@ -891,7 +890,9 @@ fn same_tensor(actual: &Tensor, expected: &Tensor) -> bool {
         (Tensor::U16(a), Tensor::U16(b)) => same(a, b, |&x| x),
         (Tensor::U32(a), Tensor::U32(b)) => same(a, b, |&x| x),
         (Tensor::U64(a), Tensor::U64(b)) => same(a, b, |&x| x),
-        (Tensor::Bit(a), Tensor::Bit(b)) => a.to_bool_vec() == b.to_bool_vec() && a.shape() == b.shape(),
+        (Tensor::Bit(a), Tensor::Bit(b)) => {
+            a.to_bool_vec() == b.to_bool_vec() && a.shape() == b.shape()
+        }
         (Tensor::Key(a), Tensor::Key(b)) => {
             a.kind() == b.kind() && same(a.words(), b.words(), |&x| x)
         }
