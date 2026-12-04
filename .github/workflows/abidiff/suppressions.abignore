@@ -1,0 +1,2 @@
+[suppress_function]
+  symbol_name_not_regexp = ^qk_
