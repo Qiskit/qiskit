@@ -786,6 +786,187 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
         Ok(circuit)
     }
 }
+/// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single clean or dirty ancilla.
+/// The construction builds on the notion of conditionally-clean ancillas, allowing the ancilla to
+/// be dirty if the unitary U that is applied conditionally adheres to `U^2 = I`.
+/// The depth roughly doubles when the ancilla is dirty as a large portion of the circuit is applied twice to restore the dirty ancilla.
+///
+/// For `k <= 4` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
+///
+/// The construction is described in theorem 1 and corollary 3 in [1].
+///
+/// # Arguments
+/// - num_controls: the number of control qubits.
+/// - clean: if `true`, the ancilla is clean; if `false`, the ancilla is dirty.
+///
+/// # References
+/// 1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*, [arxiv:2402.05053](https://arxiv.org/abs/2402.05053)
+pub fn synth_mcx_1_nzs24(
+    num_controls: usize,
+    clean: bool,
+) -> Result<CircuitData, CircuitDataError> {
+    fn base_case(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        target: Qubit,
+        inverse: bool,
+    ) -> Result<(), CircuitDataError> {
+        let qubits = [controls, &[target]].concat();
+        let gate = if controls.len() <= 1 {
+            synth_mcx_explicit(controls.len())?
+        } else if inverse {
+            synth_relative_mcx(controls.len())?.inverse()?
+        } else {
+            synth_relative_mcx(controls.len())?
+        };
+        circuit.compose(&gate, &qubits, &[])?;
+        Ok(())
+    }
+    fn step_1(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+    ) -> Result<(), CircuitDataError> {
+        circuit.compose(
+            &synth_relative_mcx(4)?,
+            &[controls[0], controls[1], controls[2], controls[3], ancilla],
+            &[],
+        )?;
+        Ok(())
+    }
+
+    fn step_2(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        limit: usize,
+    ) -> Result<(), CircuitDataError> {
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
+        }
+        compute(circuit, &controls[4..limit], controls[1], controls[0])?;
+        compute(circuit, &controls[limit..], controls[3], controls[2])?;
+        Ok(())
+    }
+
+    fn step_3(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        relative: bool,
+        reverse: bool,
+    ) -> Result<(), CircuitDataError> {
+        let mut to_compose = c3x();
+        if relative {
+            if reverse {
+                to_compose = rc3x().inverse()?;
+            } else {
+                to_compose = rc3x();
+            }
+        }
+        circuit.compose(
+            &to_compose,
+            &[controls[0], controls[2], ancilla, target],
+            &[],
+        )?;
+        Ok(())
+    }
+
+    fn step_4(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        limit: usize,
+    ) -> Result<(), CircuitDataError> {
+        uncompute(circuit, &controls[limit..], controls[3], controls[2])?;
+        uncompute(circuit, &controls[4..limit], controls[1], controls[0])?;
+
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
+        }
+        Ok(())
+    }
+
+    fn step_5(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+    ) -> Result<(), CircuitDataError> {
+        circuit.compose(
+            &synth_relative_mcx(4)?.inverse()?,
+            &[controls[0], controls[1], controls[2], controls[3], ancilla],
+            &[],
+        )?;
+        Ok(())
+    }
+
+    fn compute(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+    ) -> Result<(), CircuitDataError> {
+        if controls.len() <= 4 {
+            return base_case(circuit, controls, target, false);
+        }
+
+        let limit = controls.len() / 2 + 2;
+        step_1(circuit, controls, ancilla)?;
+        step_2(circuit, controls, limit)?;
+        step_3(circuit, controls, ancilla, target, true, false)?;
+        Ok(())
+    }
+
+    fn uncompute(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+    ) -> Result<(), CircuitDataError> {
+        if controls.len() <= 4 {
+            return base_case(circuit, controls, target, true);
+        }
+
+        let limit = controls.len() / 2 + 2;
+        step_3(circuit, controls, ancilla, target, true, true)?;
+        step_4(circuit, controls, limit)?;
+        step_5(circuit, controls, ancilla)?;
+        Ok(())
+    }
+
+    fn inner_steps(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        limit: usize,
+        target: Qubit,
+    ) -> Result<(), CircuitDataError> {
+        step_2(circuit, controls, limit)?;
+        step_3(circuit, controls, ancilla, target, false, false)?;
+        step_4(circuit, controls, limit)?;
+        Ok(())
+    }
+
+    let k = num_controls as u32;
+
+    if k <= 4 {
+        return synth_mcx_explicit(num_controls);
+    }
+
+    let target = Qubit(k);
+    let ancilla = Qubit(k + 1);
+    let controls: Vec<Qubit> = (0..k).map(Qubit).collect();
+    let mut circuit = CircuitData::with_capacity(k + 2, 0, 0, Param::Float(0.0))?;
+
+    let limit = controls.len() / 2 + 2;
+    if !clean {
+        inner_steps(&mut circuit, &controls, ancilla, limit, target)?;
+    }
+    step_1(&mut circuit, &controls, ancilla)?;
+    inner_steps(&mut circuit, &controls, ancilla, limit, target)?;
+    step_5(&mut circuit, &controls, ancilla)?;
+
+    Ok(circuit)
+}
 
 /// Synthesize a multi-controlled X gate with :math:`k` controls using no auxiliary qubits via the relation
 /// MCX = H · MCP(π) · H.
