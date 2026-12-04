@@ -287,11 +287,11 @@ class Z2Symmetries:
                         row, col, test_idx[key], test_row[key]
                     )
                     if current_test_result:
-                        sq_paulis.append(
-                            Pauli((np.zeros(half_symm_shape), np.zeros(half_symm_shape)))
-                        )
-                        sq_paulis[row].z[col] = pauli_bool[key][0]
-                        sq_paulis[row].x[col] = pauli_bool[key][1]
+                        z_pauli = np.zeros(half_symm_shape, dtype=bool)
+                        x_pauli = np.zeros(half_symm_shape, dtype=bool)
+                        z_pauli[col] = pauli_bool[key][0]
+                        x_pauli[col] = pauli_bool[key][1]
+                        sq_paulis.append(Pauli((z_pauli, x_pauli)))
                         sq_list.append(col)
                         break
                 if current_test_result:

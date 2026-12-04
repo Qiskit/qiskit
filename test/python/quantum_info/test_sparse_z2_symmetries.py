@@ -14,6 +14,8 @@
 
 import unittest
 
+import numpy as np
+
 from qiskit.quantum_info import Pauli, PauliList, SparsePauliOp
 from qiskit.quantum_info.analysis.z2_symmetries import Z2Symmetries
 from test import QiskitTestCase
@@ -187,6 +189,24 @@ class TestSparseZ2Symmetries(QiskitTestCase):
 
         self.assertEqual(tapered_op, expected_op)
         self.assertEqual(tapered_op_ref, expected_op)
+
+    def test_find_z2_symmetries_y_type_phase(self):
+        """Test that Y-type single-qubit Paulis have zero phase and preserve Hermiticity."""
+        qubit_op = SparsePauliOp(
+            ["IXY", "XZY", "YIY", "ZYY", "XZX"],
+            [0.72, 1.79, -0.9, 0.32, 0.48],
+        )
+        z2_symmetries = Z2Symmetries.find_z2_symmetries(qubit_op)
+        for sq_pauli in z2_symmetries.sq_paulis:
+            self.assertEqual(sq_pauli.phase, 0)
+
+        sector_matrices = [sector.to_matrix() for sector in z2_symmetries.taper(qubit_op)]
+        for matrix in sector_matrices:
+            np.testing.assert_allclose(matrix, matrix.conj().T)
+
+        tapered_eigs = np.sort(np.concatenate([np.linalg.eigvalsh(m) for m in sector_matrices]))
+        full_eigs = np.linalg.eigvalsh(qubit_op.to_matrix())
+        np.testing.assert_allclose(tapered_eigs, full_eigs)
 
 
 if __name__ == "__main__":
