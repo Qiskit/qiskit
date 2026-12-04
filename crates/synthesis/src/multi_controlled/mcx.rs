@@ -805,11 +805,11 @@ pub fn synth_mcx_1_nzs24(
     clean: bool,
 ) -> Result<CircuitData, CircuitDataError> {
     fn base_case(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         target: Qubit,
         inverse: bool,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         let qubits = [controls, &[target]].concat();
         let gate = if controls.len() <= 1 {
             synth_mcx_explicit(controls.len())?
@@ -819,42 +819,42 @@ pub fn synth_mcx_1_nzs24(
             synth_relative_mcx(controls.len())?
         };
         circuit.compose(&gate, &qubits, &[])?;
-        Ok(circuit)
+        Ok(())
     }
     fn step_1(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         circuit.compose(
             &synth_relative_mcx(4)?,
             &[controls[0], controls[1], controls[2], controls[3], ancilla],
             &[],
         )?;
-        Ok(circuit)
+        Ok(())
     }
 
     fn step_2(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         limit: usize,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         for i in 0..4 {
             circuit.x(controls[i].0)?;
         }
-        circuit = compute(circuit, &controls[4..limit], controls[1], controls[0])?;
-        circuit = compute(circuit, &controls[limit..], controls[3], controls[2])?;
-        Ok(circuit)
+        compute(circuit, &controls[4..limit], controls[1], controls[0])?;
+        compute(circuit, &controls[limit..], controls[3], controls[2])?;
+        Ok(())
     }
 
     fn step_3(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
         target: Qubit,
         relative: bool,
         reverse: bool,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         let mut to_compose = c3x();
         if relative {
             if reverse {
@@ -868,81 +868,82 @@ pub fn synth_mcx_1_nzs24(
             &[controls[0], controls[2], ancilla, target],
             &[],
         )?;
-        Ok(circuit)
+        Ok(())
     }
 
     fn step_4(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         limit: usize,
-    ) -> Result<CircuitData, CircuitDataError> {
-        circuit = uncompute(circuit, &controls[limit..], controls[3], controls[2])?;
-        circuit = uncompute(circuit, &controls[4..limit], controls[1], controls[0])?;
+    ) -> Result<(), CircuitDataError> {
+        uncompute(circuit, &controls[limit..], controls[3], controls[2])?;
+        uncompute(circuit, &controls[4..limit], controls[1], controls[0])?;
 
         for i in 0..4 {
             circuit.x(controls[i].0)?;
         }
-        Ok(circuit)
+        Ok(())
     }
 
     fn step_5(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         circuit.compose(
             &synth_relative_mcx(4)?.inverse()?,
             &[controls[0], controls[1], controls[2], controls[3], ancilla],
             &[],
         )?;
-        Ok(circuit)
+        Ok(())
     }
 
     fn compute(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
         target: Qubit,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         if controls.len() <= 4 {
             return base_case(circuit, controls, target, false);
         }
 
         let limit = controls.len() / 2 + 2;
-        circuit = step_1(circuit, controls, ancilla)?;
-        circuit = step_2(circuit, controls, limit)?;
-        circuit = step_3(circuit, controls, ancilla, target, true, false)?;
-        Ok(circuit)
+        step_1(circuit, controls, ancilla)?;
+        step_2(circuit, controls, limit)?;
+        step_3(circuit, controls, ancilla, target, true, false)?;
+        Ok(())
     }
 
     fn uncompute(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
         target: Qubit,
-    ) -> Result<CircuitData, CircuitDataError> {
+    ) -> Result<(), CircuitDataError> {
         if controls.len() <= 4 {
-            return base_case(circuit, controls, target, true);
+            base_case(circuit, controls, target, true);
+            return Ok(())
         }
 
         let limit = controls.len() / 2 + 2;
-        circuit = step_3(circuit, controls, ancilla, target, true, true)?;
-        circuit = step_4(circuit, controls, limit)?;
-        circuit = step_5(circuit, controls, ancilla)?;
-        Ok(circuit)
+        step_3(circuit, controls, ancilla, target, true, true)?;
+        step_4(circuit, controls, limit)?;
+        step_5(circuit, controls, ancilla)?;
+        Ok(())
     }
 
     fn inner_steps(
-        mut circuit: CircuitData,
+        circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
         limit: usize,
         target: Qubit,
-    ) -> Result<CircuitData, CircuitDataError> {
-        circuit = step_2(circuit, controls, limit)?;
-        circuit = step_3(circuit, controls, ancilla, target, false, false)?;
-        circuit = step_4(circuit, controls, limit)?;
-        Ok(circuit)
+    ) -> Result<(), CircuitDataError> {
+        step_2(circuit, controls, limit)?;
+        step_3(circuit, controls, ancilla, target, false, false)?;
+        step_4(circuit, controls, limit)?;
+        Ok(())
     }
 
     let k = num_controls as u32;
@@ -960,11 +961,11 @@ pub fn synth_mcx_1_nzs24(
 
     let limit = controls.len() / 2 + 2;
     if !clean {
-        circuit = inner_steps(circuit, &controls, ancilla, limit, target)?;
+        inner_steps(&mut circuit, &controls, ancilla, limit, target)?;
     }
-    circuit = step_1(circuit, &controls, ancilla)?;
-    circuit = inner_steps(circuit, &controls, ancilla, limit, target)?;
-    circuit = step_5(circuit, &controls, ancilla)?;
+    step_1(&mut circuit, &controls, ancilla)?;
+    inner_steps(&mut circuit, &controls, ancilla, limit, target)?;
+    step_5(&mut circuit, &controls, ancilla)?;
 
     Ok(circuit)
 }
