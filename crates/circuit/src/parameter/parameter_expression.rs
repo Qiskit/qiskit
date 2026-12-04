@@ -2044,10 +2044,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for ParameterValueType {
 
     #[cfg(feature = "type_stubs")]
     const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
-        <PyInt as PyTypeInfo>::TYPE_HINT,
-        <PyFloat as PyTypeInfo>::TYPE_HINT,
-        <PyComplex as PyTypeInfo>::TYPE_HINT,
-        <PyParameter as PyTypeInfo>::TYPE_HINT
+        <i64 as FromPyObject<'a, 'py>>::INPUT_TYPE,
+        <f64 as FromPyObject<'a, 'py>>::INPUT_TYPE,
+        <Complex64 as FromPyObject<'a, 'py>>::INPUT_TYPE,
+        <PyParameter as FromPyObject<'a, 'py>>::INPUT_TYPE
     );
 
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
