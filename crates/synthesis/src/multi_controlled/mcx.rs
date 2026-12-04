@@ -20,9 +20,10 @@ use qiskit_circuit::{BlocksMode, imports};
 use qiskit_circuit::{Clbit, Qubit, VarsMode};
 use smallvec::SmallVec;
 
-use crate::QiskitError;
 use qiskit_circuit::instruction::Parameters;
 use std::f64::consts::PI;
+
+use crate::QiskitError;
 const PI2: f64 = PI / 2.0;
 
 /// Definition circuit for CCX.
