@@ -114,7 +114,7 @@ impl BitTensor {
     }
 
     /// Return the packed bits, in the format this type documents.
-    fn as_bytes(&self) -> &[u8] {
+    pub(super) fn as_bytes(&self) -> &[u8] {
         self.data
             .as_slice()
             .expect("the packed buffer is contiguous")
@@ -134,6 +134,11 @@ impl BitTensor {
     /// rounded up.
     pub fn bytes_per_row(&self) -> usize {
         bytes_per_row(&self.shape)
+    }
+
+    /// Return the number of rows, i.e. the product of every axis but the last.
+    pub(super) fn num_rows(&self) -> usize {
+        num_rows(&self.shape)
     }
 
     /// Broadcast this tensor to `shape`, right aligning the shapes.
@@ -235,7 +240,7 @@ impl BitTensor {
     }
 
     /// Return a tensor of logical shape `shape` over `bytes`, which must be packed for it.
-    fn new(bytes: Vec<u8>, shape: Vec<usize>) -> Self {
+    pub(super) fn new(bytes: Vec<u8>, shape: Vec<usize>) -> Self {
         let packed = packed_shape(&shape);
         let this = Self {
             data: ArrayD::from_shape_vec(IxDyn(&packed), bytes)
