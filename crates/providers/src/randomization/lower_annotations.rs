@@ -305,7 +305,7 @@ impl LowerAnnotations {
         Ok(())
     }
 
-    /// Write one of a body's two parts.
+    /// Write the [`Content`] of a box per [`classify_body_content`].
     fn write_content(
         &mut self,
         body: &DAGCircuit,
