@@ -384,7 +384,9 @@ fn collect_wires(span: &Partition<u32>, synth: &Arc<dyn Synth>) -> Result<Vec<Wi
     }])
 }
 
-/// One of the two parts a box body splits into at its twirl point.
+/// The content of a randomization box divided into easy and hard parts.
+///
+/// See <ref to that other enum> for the distinction.
 enum Content {
     /// What a dressing can fold in.
     Easy(Vec<NodeIndex>),
