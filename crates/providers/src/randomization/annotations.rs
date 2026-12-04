@@ -329,10 +329,7 @@ mod tests {
         ];
         let resolved = RandomizationAnnotations::new(&annotations).unwrap();
         assert!(resolved.twirl.is_some());
-        assert_eq!(
-            resolved.foreign,
-            [erased(Foreign), erased(Foreign)],
-        );
+        assert_eq!(resolved.foreign, [erased(Foreign), erased(Foreign)],);
     }
 
     #[test]
