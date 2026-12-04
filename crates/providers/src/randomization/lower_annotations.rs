@@ -491,10 +491,7 @@ fn classify_body_content(body: &DAGCircuit, dressing: Dressing) -> [Content; 2] 
     [Content::Easy(easy_nodes), Content::Hard(hard_nodes)]
 }
 
-/// The metadata of the box the user asked to keep.
-///
-/// A box survives lowering when it carries an annotation we do not interpret or a duration. It
-/// holds the hard content alone and is kept even where that is empty.
+/// The metadata of a box after removing its randomization annotations.
 struct KeptBoxMetadata<'a> {
     annotations: Vec<Arc<dyn Annotation>>,
     duration: Option<BoxDuration>,
@@ -610,8 +607,38 @@ pub(crate) mod tests {
     use qiskit_circuit::bit::QuantumRegister;
     use qiskit_circuit::operations::StandardGate;
 
-    use crate::randomization::distributions::{DistributionKind, Given, Noise};
+    use crate::program::ProgramFunction;
+    use crate::randomization::distributions::{DistributionKind, Noise};
     use crate::randomization::navigation::as_emit;
+    use crate::randomization::virtual_type::VirtualType;
+
+    /// A distribution whose factorization the caller hands it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Given {
+        factorization: Partition<u32>,
+    }
+
+    impl Given {
+        fn new(parts: impl IntoIterator<Item = Vec<u32>>) -> Self {
+            Given {
+                factorization: Partition::new(parts).expect("a partition the test means"),
+            }
+        }
+    }
+
+    impl Distribution for Given {
+        fn virtual_type(&self) -> VirtualType {
+            VirtualType::Pauli
+        }
+
+        fn factorization(&self) -> &Partition<u32> {
+            &self.factorization
+        }
+
+        fn program_function(&self) -> ProgramFunction {
+            unimplemented!("a given factorization is for reading rather than sampling")
+        }
+    }
 
     pub(crate) fn circuit(width: u32, fill: impl FnOnce(&mut DAGCircuitBuilder)) -> DAGCircuit {
         let mut dag = DAGCircuit::new();
