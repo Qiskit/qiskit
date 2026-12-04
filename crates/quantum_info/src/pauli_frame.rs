@@ -296,8 +296,9 @@ impl PauliFrame {
     /// Evolves a Pauli by the Clifford. The Pauli has the bits `in_z[j]` and `in_x[j]` on the
     /// qubit `indices_in[j]`.
     ///
-    /// Returns the evolved Pauli in the sparse ZX format `(sign, z, x, indices)`, as
-    /// [`crate::clifford::Clifford::evolve_pauli`] does.
+    /// Returns the evolved Pauli in the sparse ZX format `(sign, z, x, indices)`, without identity
+    /// terms and with sorted indices, as [`crate::clifford::Clifford::evolve_pauli`] does. An
+    /// identity Pauli evolves to empty vectors.
     pub fn evolve_pauli(
         &self,
         in_z: &[bool],
@@ -305,7 +306,7 @@ impl PauliFrame {
         indices_in: &[u32],
     ) -> (bool, Vec<bool>, Vec<bool>, Vec<u32>) {
         if in_z.iter().zip(in_x).all(|(&z, &x)| !z && !x) {
-            return (false, in_z.to_vec(), in_x.to_vec(), indices_in.to_vec());
+            return (false, vec![], vec![], vec![]);
         }
         let (image, phase) = self.image(in_z, in_x, indices_in);
         image.to_sparse(phase)
@@ -535,13 +536,20 @@ mod tests {
 
     #[test]
     fn test_evolve_identity_pauli() {
+        let mut clifford = Clifford::identity(3);
         let mut frame = PauliFrame::identity(3);
+        clifford.append_h(0);
         frame.append_h(0);
+        clifford.append_cx(0, 2);
         frame.append_cx(0, 2);
-        let (z, x, indices) = (vec![false, false], vec![false, false], vec![2, 0]);
-        assert_eq!(
-            frame.evolve_pauli(&z, &x, &indices),
-            (false, z.clone(), x.clone(), indices.clone())
-        );
+        let expected: (bool, Vec<bool>, Vec<bool>, Vec<u32>) = (false, vec![], vec![], vec![]);
+        // An identity Pauli on two qubits, and the empty Pauli.
+        for (z, x, indices) in [
+            (vec![false, false], vec![false, false], vec![2, 0]),
+            (vec![], vec![], vec![]),
+        ] {
+            assert_eq!(frame.evolve_pauli(&z, &x, &indices), expected);
+            assert_eq!(clifford.evolve_pauli(&z, &x, &indices), expected);
+        }
     }
 }

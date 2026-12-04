@@ -704,6 +704,10 @@ macro_rules! create_bit_object {
         impl<'a, 'py> FromPyObject<'a, 'py> for $reg_struct {
             type Error = ::pyo3::CastError<'a, 'py>;
 
+            #[cfg(feature = "type_stubs")]
+            const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                <$pyreg_struct as ::pyo3::PyTypeInfo>::TYPE_HINT;
+
             fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
                 ob.cast::<$pyreg_struct>().map(|ob| ob.borrow().0.clone())
             }
@@ -715,6 +719,10 @@ macro_rules! create_bit_object {
             type Target = <$reg_struct as IntoPyObject<'py>>::Target;
             type Output = <$reg_struct as IntoPyObject<'py>>::Output;
             type Error = <$reg_struct as IntoPyObject<'py>>::Error;
+
+            #[cfg(feature = "type_stubs")]
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                <$reg_struct as IntoPyObject<'py>>::OUTPUT_TYPE;
 
             fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
                 self.clone().into_pyobject(py)
@@ -1149,6 +1157,9 @@ impl<'py> IntoPyObject<'py> for QuantumRegister {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr = <PyQuantumRegister as PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         if self.is_ancilla() {
             Ok(Bound::new(
@@ -1203,6 +1214,10 @@ impl<'py> IntoPyObject<'py> for ClassicalRegister {
     type Target = PyClassicalRegister;
     type Output = Bound<'py, PyClassicalRegister>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+        <PyClassicalRegister as PyTypeInfo>::TYPE_HINT;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Bound::new(py, (PyClassicalRegister(self), PyRegister))
