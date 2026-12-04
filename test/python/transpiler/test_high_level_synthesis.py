@@ -107,7 +107,7 @@ from qiskit.transpiler.passes.synthesis.hls_plugins import (
     MCXSynthesisDefault,
     MCXSynthesisNoAuxV24,
     MCXSynthesisNoAuxHP24,
-    MCXSynthesisNoAuxSP22,
+    MCXSynthesisNoAuxSP22, MCXSynthesis1CleanNZS24, MCXSynthesis1DirtyNZS24,
 )
 from qiskit.circuit.annotated_operation import (
     AnnotatedOperation,
@@ -3101,6 +3101,48 @@ class TestMCXSynthesisPlugins(QiskitTestCase):
         with self.subTest(method="1_dirty_kg24", num_clean_ancillas=0, num_dirty_ancillas=0):
             # should not have a decomposition
             decomposition = MCXSynthesis1DirtyKG24().run(
+                gate, num_clean_ancillas=0, num_dirty_ancillas=0
+            )
+            self.assertIsNone(decomposition)
+
+        with self.subTest(method="1_clean_nzs24", num_clean_ancillas=1, num_dirty_ancillas=0):
+            # should not have a decomposition
+            decomposition = MCXSynthesis1CleanNZS24().run(
+                gate, num_clean_ancillas=0, num_dirty_ancillas=0
+            )
+            self.assertIsNotNone(decomposition)
+
+        with self.subTest(method="1_clean_nzs24", num_clean_ancillas=1, num_dirty_ancillas=0):
+            # should have a decomposition
+            decomposition = MCXSynthesis1CleanNZS24().run(
+                gate, num_clean_ancillas=1, num_dirty_ancillas=0
+            )
+            self.assertIsNotNone(decomposition)
+
+        with self.subTest(method="1_clean_nzs24", num_clean_ancillas=0, num_dirty_ancillas=1):
+            # should not have a decomposition
+            decomposition = MCXSynthesis1CleanNZS24().run(
+                gate, num_clean_ancillas=0, num_dirty_ancillas=1
+            )
+            self.assertIsNone(decomposition)
+
+        with self.subTest(method="1_dirty_nzs24", num_clean_ancillas=0, num_dirty_ancillas=1):
+            # should have a decomposition
+            decomposition = MCXSynthesis1DirtyNZS24().run(
+                gate, num_clean_ancillas=0, num_dirty_ancillas=1
+            )
+            self.assertIsNotNone(decomposition)
+
+        with self.subTest(method="1_dirty_nzs24", num_clean_ancillas=1, num_dirty_ancillas=0):
+            # should have a decomposition
+            decomposition = MCXSynthesis1DirtyNZS24().run(
+                gate, num_clean_ancillas=1, num_dirty_ancillas=0
+            )
+            self.assertIsNotNone(decomposition)
+
+        with self.subTest(method="1_dirty_nzs24", num_clean_ancillas=0, num_dirty_ancillas=0):
+            # should not have a decomposition
+            decomposition = MCXSynthesis1DirtyNZS24().run(
                 gate, num_clean_ancillas=0, num_dirty_ancillas=0
             )
             self.assertIsNone(decomposition)
