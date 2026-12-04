@@ -332,7 +332,6 @@ mod tests {
         assert_eq!(
             resolved.foreign,
             [erased(Foreign), erased(Foreign)],
-            "both of them, in the order the box carries them"
         );
     }
 
