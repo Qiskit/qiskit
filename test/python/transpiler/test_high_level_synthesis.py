@@ -107,7 +107,9 @@ from qiskit.transpiler.passes.synthesis.hls_plugins import (
     MCXSynthesisDefault,
     MCXSynthesisNoAuxV24,
     MCXSynthesisNoAuxHP24,
-    MCXSynthesisNoAuxSP22, MCXSynthesis1CleanNZS24, MCXSynthesis1DirtyNZS24,
+    MCXSynthesisNoAuxSP22,
+    MCXSynthesis1CleanNZS24,
+    MCXSynthesis1DirtyNZS24,
 )
 from qiskit.circuit.annotated_operation import (
     AnnotatedOperation,

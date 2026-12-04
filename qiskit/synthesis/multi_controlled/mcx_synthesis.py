@@ -546,6 +546,7 @@ def synth_mcx_2_dirty_kg24(num_ctrl_qubits: int) -> QuantumCircuit:
         synth_mcx_2_kg24_rs(num_ctrl_qubits, False), legacy_qubits=True
     )
 
+
 def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     r"""
     Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single dirty ancilla.
@@ -608,7 +609,6 @@ def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
         :func:`~qiskit.synthesis.synth_mcx_1_dirty_nzs24`
             The same construction with a clean ancilla.
     """
-
 
     if num_ctrl_qubits < 0:
         raise QiskitError(

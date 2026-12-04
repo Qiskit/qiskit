@@ -1462,6 +1462,7 @@ class MCXSynthesis1DirtyKG24(HighLevelSynthesisPlugin):
         decomposition = synth_mcx_1_dirty_kg24(num_ctrl_qubits)
         return decomposition
 
+
 class MCXSynthesis1CleanNZS24(HighLevelSynthesisPlugin):
     r"""Synthesis plugin for a multi-controlled X gate based on the paper by Nie, Zi and Sun.
 
@@ -1502,6 +1503,7 @@ class MCXSynthesis1CleanNZS24(HighLevelSynthesisPlugin):
         decomposition = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
         return decomposition
 
+
 class MCXSynthesis1DirtyNZS24(HighLevelSynthesisPlugin):
     r"""Synthesis plugin for a multi-controlled X gate based on the paper by Nie, Zi and Sun.
 
@@ -1534,7 +1536,9 @@ class MCXSynthesis1DirtyNZS24(HighLevelSynthesisPlugin):
             return None
 
         num_ctrl_qubits = high_level_object.num_ctrl_qubits
-        num_dirty_ancillas = options.get("num_dirty_ancillas", 0) + options.get("num_clean_ancillas", 0)
+        num_dirty_ancillas = options.get("num_dirty_ancillas", 0) + options.get(
+            "num_clean_ancillas", 0
+        )
 
         if num_dirty_ancillas < 1:
             return None

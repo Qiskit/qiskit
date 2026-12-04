@@ -132,18 +132,26 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
         )
         self.assertTrue(result)
 
-    def assertEvolutionEquivalent(self, singleton_mc_gate, num_ctrl_qubits: int, synthesized_circuit: QuantumCircuit, clean_ancillas: bool):
+    def assertEvolutionEquivalent(
+        self,
+        singleton_mc_gate,
+        num_ctrl_qubits: int,
+        synthesized_circuit: QuantumCircuit,
+        clean_ancillas: bool,
+    ):
         num_qubits = synthesized_circuit.num_qubits
-        num_main = num_ctrl_qubits + 1 # exactly one target for a singleton mc gate
+        num_main = num_ctrl_qubits + 1  # exactly one target for a singleton mc gate
         num_anc = num_qubits - num_main
 
         if clean_ancillas:
             psi = Statevector.from_label("0" * num_anc).tensor(
-                random_statevector(2 ** num_main, seed=num_ctrl_qubits)
+                random_statevector(2**num_main, seed=num_ctrl_qubits)
             )
         else:
-            psi = random_statevector(2 ** num_qubits, seed=num_ctrl_qubits)
-        self.assertEqual(psi.evolve(synthesized_circuit), psi.evolve(singleton_mc_gate(num_ctrl_qubits)))
+            psi = random_statevector(2**num_qubits, seed=num_ctrl_qubits)
+        self.assertEqual(
+            psi.evolve(synthesized_circuit), psi.evolve(singleton_mc_gate(num_ctrl_qubits))
+        )
 
     @data(0, 1, 2, 3, 4, 5, 6)
     def test_mcp_noaux_v24(self, num_ctrl_qubits: int):
@@ -310,7 +318,12 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
                 XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=True
             )
         else:
-            self.assertEvolutionEquivalent(singleton_mc_gate=MCXGate, num_ctrl_qubits=num_ctrl_qubits, synthesized_circuit=synthesized_circuit, clean_ancillas=True)
+            self.assertEvolutionEquivalent(
+                singleton_mc_gate=MCXGate,
+                num_ctrl_qubits=num_ctrl_qubits,
+                synthesized_circuit=synthesized_circuit,
+                clean_ancillas=True,
+            )
 
     @data(0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 20)
     def test_mcx_1_dirty_nzs24(self, num_ctrl_qubits: int):
@@ -325,8 +338,12 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
                 XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=False
             )
         else:
-            self.assertEvolutionEquivalent(singleton_mc_gate=MCXGate, num_ctrl_qubits=num_ctrl_qubits, synthesized_circuit=synthesized_circuit, clean_ancillas=False)
-
+            self.assertEvolutionEquivalent(
+                singleton_mc_gate=MCXGate,
+                num_ctrl_qubits=num_ctrl_qubits,
+                synthesized_circuit=synthesized_circuit,
+                clean_ancillas=False,
+            )
 
     @data(0, 1, 2, 3, 4, 5, 6, 7, 8)
     def test_mcx_gray_code(self, num_ctrl_qubits: int):
@@ -950,7 +967,6 @@ class TestMCSynthesisDepth(QiskitTestCase):
         if num_ctrl_qubits in expected:
             self.assertLessEqual(depth, expected[num_ctrl_qubits])
 
-
     @data(5, 10, 25)
     def test_synth_mcx_1_clean_nzs24_depth(self, num_ctrl_qubits: int):
         """Test synth_mcx_1_clean_nzs24 circuit depth bound.
@@ -968,7 +984,6 @@ class TestMCSynthesisDepth(QiskitTestCase):
         expected = {5: 89, 10: 122, 25: 212}
         if num_ctrl_qubits in expected:
             self.assertLessEqual(depth, expected[num_ctrl_qubits])
-
 
     @data(5, 10, 25)
     def test_synth_mcx_1_dirty_nzs24_depth(self, num_ctrl_qubits: int):
