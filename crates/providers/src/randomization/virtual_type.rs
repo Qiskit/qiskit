@@ -34,7 +34,8 @@ impl VirtualType {
     /// The dtype a virtual gate of this type is stored as.
     pub const fn dtype(&self) -> DType {
         match self {
-            Self::Pauli | Self::C1 => DType::U8, // TODO: Pauli likely won't stay as u8
+            Self::Pauli => DType::Pauli,
+            Self::C1 => DType::U8,
             Self::U2 => DType::C128,
             Self::Z2 => DType::Bit,
         }
@@ -61,7 +62,7 @@ mod tests {
     #[test]
     fn test_gate_type_on_one_qubit() {
         for (virtual_type, expected) in [
-            (VirtualType::Pauli, "U8[]"),
+            (VirtualType::Pauli, "Pauli[]"),
             (VirtualType::C1, "U8[]"),
             (VirtualType::U2, "C128[2, 2]"),
             (VirtualType::Z2, "Bit[]"),
