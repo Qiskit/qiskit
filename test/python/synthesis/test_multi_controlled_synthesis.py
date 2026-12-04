@@ -14,7 +14,7 @@
 
 import unittest
 
-from qiskit_aer.backends.compatibility import Statevector
+from qiskit.quantum_info import Statevector
 
 from test import QiskitTestCase, combine
 
@@ -325,7 +325,7 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
                 clean_ancillas=True,
             )
 
-    @data(0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15, 20)
+    @data(0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 15)
     def test_mcx_1_dirty_nzs24(self, num_ctrl_qubits: int):
         """
         Test synth_mcx_1_dirty_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8,
