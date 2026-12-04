@@ -45,9 +45,9 @@ use super::synths::{Synth, SynthName, SynthRegistry};
 pub enum LowerAnnotationsError {
     #[error("only `box` control flow can be randomized, not `{0}`")]
     UnsupportedControlFlow(String),
-    #[error("qubit {0} is out of its scope")]
+    #[error("qubit {0} is out of its bits")]
     QubitOutOfScope(usize),
-    #[error("clbit {0} is out of its scope")]
+    #[error("clbit {0} is out of its bits")]
     ClbitOutOfScope(usize),
     #[error("no synth named `{0}` is registered")]
     UnknownSynth(SynthName),
@@ -71,12 +71,15 @@ pub fn lower_annotations(dag: &DAGCircuit) -> Result<DAGCircuit> {
     let mut out = dag
         .copy_empty_like_with_capacity(dag.num_ops(), 0, VarsMode::Alike, BlocksMode::Drop)
         .into_builder();
-    let scope = Scope::identity(dag.num_qubits(), dag.num_clbits());
-    LowerAnnotations::default().walk(dag, &mut out, &scope)?;
+    let bits = BitMapping::identity(dag.num_qubits(), dag.num_clbits());
+    LowerAnnotations::default().walk(dag, &mut out, &bits)?;
     Ok(out.build())
 }
 
-/// Where an emit happens.
+/// Where an emit happens in a box.
+///
+/// While [`Location::Start`] and [`Location::End`] are self-descriptive, [`Location::Between`]
+/// refers to the location between easy and hard content specified by [`classify_body_content`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Location {
     Start,
@@ -86,6 +89,10 @@ enum Location {
 
 impl Location {
     /// The direction to the nearer collect.
+    ///
+    /// Emits at [`Location::Start`] or [`Location::End`] are adjacent to the collect in those positions.
+    /// Emits at [`Location::Between`] are deemed nearer to the collect that is on the side of the easy content,
+    /// hence the [`Dressing`]'s side.
     fn outward(self, dressing: Dressing) -> Direction {
         match (self, dressing) {
             (Location::Start, _) => Direction::Backward,
@@ -97,35 +104,49 @@ impl Location {
 }
 
 /// An operation to insert on the given wires.
-pub(crate) struct Wired<T> {
+pub(crate) struct WiredInstruction<T: CustomOperation> {
     pub(crate) op: T,
     /// The wires to place the operation on as indices into its box's qargs.
     pub(crate) wires: Vec<u32>,
 }
 
+/// The parts of a box that lowering reads.
+struct BoxedBody<'a> {
+    duration: Option<&'a BoxDuration>,
+    annotations: &'a [Arc<dyn Annotation>],
+    body: &'a DAGCircuit,
+}
+
 /// A box's emits ordered by location.
 #[derive(Default)]
 struct EmitLayout {
-    runs: [Vec<Wired<Emit>>; 3],
+    start: Vec<WiredInstruction<Emit>>,
+    between: Vec<WiredInstruction<Emit>>,
+    end: Vec<WiredInstruction<Emit>>,
 }
 
 impl EmitLayout {
     /// Add an emit at `location`, after everything already there.
     fn push(&mut self, location: Location, emit: Emit, wires: Vec<u32>) {
-        self.runs[location as usize].push(Wired { op: emit, wires });
+        let run = match location {
+            Location::Start => &mut self.start,
+            Location::Between => &mut self.between,
+            Location::End => &mut self.end,
+        };
+        run.push(WiredInstruction { op: emit, wires });
     }
 }
 
 /// How a scope's bits map into the output being written.
-struct Scope {
+struct BitMapping {
     qubits: Vec<usize>,
     clbits: Vec<usize>,
 }
 
-impl Scope {
+impl BitMapping {
     /// The identity map.
     fn identity(num_qubits: usize, num_clbits: usize) -> Self {
-        Scope {
+        BitMapping {
             qubits: (0..num_qubits).collect(),
             clbits: (0..num_clbits).collect(),
         }
@@ -133,7 +154,7 @@ impl Scope {
 
     /// The map a box's own wires take into the scope around it.
     fn within(qargs: &[Qubit], cargs: &[Clbit]) -> Self {
-        Scope {
+        BitMapping {
             qubits: qargs.iter().map(|qubit| qubit.index()).collect(),
             clbits: cargs.iter().map(|clbit| clbit.index()).collect(),
         }
@@ -172,8 +193,13 @@ struct LowerAnnotations {
 
 impl LowerAnnotations {
     /// Lower every operation in `dag` into `out`.
-    fn walk(&mut self, dag: &DAGCircuit, out: &mut DAGCircuitBuilder, scope: &Scope) -> Result<()> {
-        self.walk_nodes(dag, dag.topological_op_nodes(false), out, scope)
+    fn walk(
+        &mut self,
+        dag: &DAGCircuit,
+        out: &mut DAGCircuitBuilder,
+        bits: &BitMapping,
+    ) -> Result<()> {
+        self.walk_nodes(dag, dag.topological_op_nodes(false), out, bits)
     }
 
     /// Lower `nodes` of `dag` into `out`, lowering an annotated box in place.
@@ -182,13 +208,30 @@ impl LowerAnnotations {
         dag: &DAGCircuit,
         nodes: impl IntoIterator<Item = NodeIndex>,
         out: &mut DAGCircuitBuilder,
-        scope: &Scope,
+        bits: &BitMapping,
     ) -> Result<()> {
         for node in nodes {
             let inst = dag.dag()[node].unwrap_operation();
             match inst.op.view() {
-                OperationRef::ControlFlow(_) => self.walk_box(dag, inst, out, scope)?,
-                _ => copy_instruction(dag, inst, out, scope)?,
+                OperationRef::ControlFlow(_) => {
+                    let Some(ControlFlowView::Box {
+                        duration,
+                        annotations,
+                        body,
+                    }) = dag.try_view_control_flow(inst)
+                    else {
+                        return Err(LowerAnnotationsError::UnsupportedControlFlow(
+                            inst.op.view().name().to_string(),
+                        ));
+                    };
+                    let boxed = BoxedBody {
+                        duration,
+                        annotations,
+                        body,
+                    };
+                    self.walk_box(dag, inst, boxed, out, bits)?
+                }
+                _ => copy_instruction(dag, inst, out, bits)?,
             }
         }
         Ok(())
@@ -202,29 +245,25 @@ impl LowerAnnotations {
         &mut self,
         dag: &DAGCircuit,
         inst: &PackedInstruction,
+        boxed: BoxedBody,
         out: &mut DAGCircuitBuilder,
-        scope: &Scope,
+        bits: &BitMapping,
     ) -> Result<()> {
-        let Some(ControlFlowView::Box {
+        let BoxedBody {
             duration,
             annotations,
             body,
-        }) = dag.try_view_control_flow(inst)
-        else {
-            return Err(LowerAnnotationsError::UnsupportedControlFlow(
-                inst.op.view().name().to_string(),
-            ));
-        };
+        } = boxed;
         let randomization = RandomizationAnnotations::new(annotations)?;
-        let out_qargs = scope.out_qubits(dag.qargs_interner().get(inst.qubits))?;
-        let out_cargs = scope.out_clbits(dag.cargs_interner().get(inst.clbits))?;
+        let out_qargs = bits.out_qubits(dag.qargs_interner().get(inst.qubits))?;
+        let out_cargs = bits.out_clbits(dag.cargs_interner().get(inst.clbits))?;
         let mut kept = KeptBox::declared(
             randomization.foreign,
             duration.cloned(),
             &out_qargs,
             &out_cargs,
         );
-        let inner = Scope::within(&out_qargs, &out_cargs);
+        let inner = BitMapping::within(&out_qargs, &out_cargs);
 
         let Some(twirl) = randomization.twirl else {
             // No twirl so we inline the box if there's no foreign annotations or duration, or add the kept box.
@@ -233,16 +272,19 @@ impl LowerAnnotations {
             };
             let whole: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
             let content = self.boxed_content(body, &whole, &kept)?;
-            return kept.append(out, content);
+            return kept.append_to(out, content);
         };
 
         let synth = self
             .synths
             .get_shared(&twirl.decomposition)
             .ok_or_else(|| LowerAnnotationsError::UnknownSynth(twirl.decomposition.clone()))?;
-        let span = across(out_qargs.len());
+        let span = Partition::singletons(0..out_qargs.len() as u32)
+            .expect("a range of qubits has no repeats");
         let EmitLayout {
-            runs: [start, between, end],
+            start,
+            between,
+            end,
         } = build_emits(twirl, randomization.inject_noise, &span)?;
         let [first, second] = classify_body_content(body, twirl.dressing);
 
@@ -262,14 +304,14 @@ impl LowerAnnotations {
         body: &DAGCircuit,
         content: &Content,
         out: &mut DAGCircuitBuilder,
-        inner: &Scope,
+        inner: &BitMapping,
         kept: &mut Option<KeptBox>,
     ) -> Result<()> {
         if let Content::Hard(nodes) = content
             && let Some(kept) = kept.take()
         {
             let boxed = self.boxed_content(body, nodes, &kept)?;
-            return kept.append(out, boxed);
+            return kept.append_to(out, boxed);
         }
         self.walk_nodes(body, content.nodes().iter().copied(), out, inner)
     }
@@ -282,16 +324,11 @@ impl LowerAnnotations {
         kept: &KeptBox,
     ) -> Result<DAGCircuit> {
         let (num_qubits, num_clbits) = (kept.qargs.len(), kept.cargs.len());
-        let within = Scope::identity(num_qubits, num_clbits);
+        let within = BitMapping::identity(num_qubits, num_clbits);
         let mut builder = new_dag_body(num_qubits, num_clbits, nodes.len())?.into_builder();
         self.walk_nodes(body, nodes.iter().copied(), &mut builder, &within)?;
         Ok(builder.build())
     }
-}
-
-/// A singleton partition the width of a box.
-fn across(box_width: usize) -> Partition<u32> {
-    Partition::singletons(0..box_width as u32).expect("a range of qubits has no repeats")
 }
 
 /// Turn a box's annotations into the emits they declare at their corresponding locations.
@@ -377,8 +414,11 @@ fn emit_wires(distribution: &Arc<dyn Distribution>, factors: &[u32]) -> Vec<u32>
 }
 
 /// The collect on either side of a box.
-fn collect_wires(span: &Partition<u32>, synth: &Arc<dyn Synth>) -> Result<Vec<Wired<Collect>>> {
-    Ok(vec![Wired {
+fn collect_wires(
+    span: &Partition<u32>,
+    synth: &Arc<dyn Synth>,
+) -> Result<Vec<WiredInstruction<Collect>>> {
+    Ok(vec![WiredInstruction {
         op: Collect::new(Arc::clone(synth), span.clone())?,
         wires: span.elements().to_vec(),
     }])
@@ -493,7 +533,7 @@ fn new_dag_body(num_qubits: usize, num_clbits: usize, capacity: usize) -> Result
 }
 
 /// Append an operation to the back of a DAG under construction.
-fn append(
+fn append_to(
     out: &mut DAGCircuitBuilder,
     op: PackedOperation,
     params: Option<Parameters<Block>>,
@@ -512,30 +552,30 @@ fn append(
     Ok(())
 }
 
-/// Copy an instruction verbatim into `out` and remap its bits through `scope`.
+/// Copy an instruction verbatim into `out` and remap its bits through `bits`.
 fn copy_instruction(
     dag: &DAGCircuit,
     inst: &PackedInstruction,
     out: &mut DAGCircuitBuilder,
-    scope: &Scope,
+    bits: &BitMapping,
 ) -> Result<()> {
-    let qargs = scope.out_qubits(dag.qargs_interner().get(inst.qubits))?;
-    let cargs = scope.out_clbits(dag.cargs_interner().get(inst.clbits))?;
+    let qargs = bits.out_qubits(dag.qargs_interner().get(inst.qubits))?;
+    let cargs = bits.out_clbits(dag.cargs_interner().get(inst.clbits))?;
     let own = inst.params_view();
     let params = (!own.is_empty()).then(|| Parameters::Params(own.iter().cloned().collect()));
-    append(out, inst.op.clone(), params, &qargs, &cargs)
+    append_to(out, inst.op.clone(), params, &qargs, &cargs)
 }
 
 /// Append operations in the order given, each onto its own box wires.
-fn append_wired<T: CustomOperation + 'static>(
+fn append_wired<T: CustomOperation>(
     out: &mut DAGCircuitBuilder,
-    wired: Vec<Wired<T>>,
+    wired: Vec<WiredInstruction<T>>,
     qargs: &[Qubit],
 ) -> Result<()> {
-    for Wired { op, wires } in wired {
+    for WiredInstruction { op, wires } in wired {
         let on: Vec<Qubit> = wires.iter().map(|wire| qargs[*wire as usize]).collect();
         let op = PackedOperation::from_custom_operation(Box::new(op));
-        append(out, op, None, &on, &[])?;
+        append_to(out, op, None, &on, &[])?;
     }
     Ok(())
 }
@@ -558,7 +598,7 @@ fn append_box(
         num_clbits: cargs.len() as u32,
     }));
     let block = out.add_block(body);
-    append(out, op, Some(Parameters::Blocks(vec![block])), qargs, cargs)
+    append_to(out, op, Some(Parameters::Blocks(vec![block])), qargs, cargs)
 }
 
 #[cfg(test)]
@@ -685,13 +725,13 @@ pub(crate) mod tests {
         out
     }
 
-    fn wired_of<T: CustomOperation + Clone + 'static>(dag: &DAGCircuit) -> Vec<Wired<T>> {
+    fn wired_of<T: CustomOperation + Clone>(dag: &DAGCircuit) -> Vec<WiredInstruction<T>> {
         let mut out = Vec::new();
         for inst in ops_in_order(dag) {
             if let OperationRef::CustomOperation(op) = inst.op.view()
                 && let Some(found) = op.downcast_ref::<T>()
             {
-                out.push(Wired {
+                out.push(WiredInstruction {
                     op: found.clone(),
                     wires: dag
                         .qargs_interner()
@@ -708,22 +748,22 @@ pub(crate) mod tests {
         out
     }
 
-    fn emits(dag: &DAGCircuit) -> Vec<Wired<Emit>> {
+    fn emits(dag: &DAGCircuit) -> Vec<WiredInstruction<Emit>> {
         wired_of(dag)
     }
 
-    fn collects(dag: &DAGCircuit) -> Vec<Wired<Collect>> {
+    fn collects(dag: &DAGCircuit) -> Vec<WiredInstruction<Collect>> {
         wired_of(dag)
     }
 
-    fn injections(dag: &DAGCircuit) -> Vec<Wired<Emit>> {
+    fn injections(dag: &DAGCircuit) -> Vec<WiredInstruction<Emit>> {
         emits(dag)
             .into_iter()
             .filter(|wired| wired.op.distribution.downcast_ref::<Noise>().is_some())
             .collect()
     }
 
-    fn twirl_halves(dag: &DAGCircuit) -> Vec<Wired<Emit>> {
+    fn twirl_halves(dag: &DAGCircuit) -> Vec<WiredInstruction<Emit>> {
         emits(dag)
             .into_iter()
             .filter(|wired| wired.op.distribution.downcast_ref::<Noise>().is_none())
