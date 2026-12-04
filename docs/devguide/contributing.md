@@ -1356,7 +1356,7 @@ Considerations:
   dependencies that could trivially have an in-house implementation.
 
 * Check that the dependency is actively developed (or there is a justification that it is not), and
-  that the development process seems sane (for exampleoi.e.,.e.,, it's notya one-person AI-slop job).
+  that the development process seems sane (for example, it's not a one-person AI-slop job).
 
 * Roughly check to see if the dependency has significant security issues.  For example, if it has
   large amounts of `unsafe` code, we need a justification for why it is safer to use this crate than
