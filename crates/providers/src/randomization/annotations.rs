@@ -122,7 +122,7 @@ impl Annotation for InjectNoise {
 pub struct RandomizationAnnotations<'a> {
     pub twirl: Option<&'a Twirl>,
     pub inject_noise: Option<&'a InjectNoise>,
-    /// The annotations we do not interpret, in the order the box carries them.
+    /// Save the annotations we don't interpret for later use.
     pub foreign: Vec<Arc<dyn Annotation>>,
 }
 
