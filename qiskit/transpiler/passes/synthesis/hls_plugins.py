@@ -254,6 +254,8 @@ not sufficient, the corresponding synthesis method will return `None`.
    MCXSynthesis2DirtyKG24
    MCXSynthesis1CleanKG24
    MCXSynthesis1DirtyKG24
+   MCXSynthesis1CleanNZS24
+   MCXSynthesis1DirtyNZS24
    MCXSynthesis1CleanB95
    MCXSynthesisDefault
 
@@ -1468,7 +1470,7 @@ class MCXSynthesis1CleanNZS24(HighLevelSynthesisPlugin):
 
     See [1] for details.
 
-    The plugin name is :``mcx.1_clean_nzs24`` which can be used as the key on an :class:`~.HLSConfig`
+    The plugin name ``mcx.1_clean_nzs24`` can be used as the key on an :class:`~.HLSConfig`
     object to use this method with :class:`~.HighLevelSynthesis`.
 
     For a multi-controlled X gate with :math:`k\ge 5` control qubits this synthesis method requires
@@ -1509,7 +1511,7 @@ class MCXSynthesis1DirtyNZS24(HighLevelSynthesisPlugin):
 
     See [1] for details.
 
-    The plugin name is :``mcx.1_dirty_nzs24`` which can be used as the key on an :class:`~.HLSConfig`
+    The plugin name ``mcx.1_dirty_nzs24`` can be used as the key on an :class:`~.HLSConfig`
     object to use this method with :class:`~.HighLevelSynthesis`.
 
     For a multi-controlled X gate with :math:`k\ge 5` control qubits this synthesis method requires
