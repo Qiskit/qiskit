@@ -1483,7 +1483,7 @@ class MCXSynthesis1CleanNZS24(HighLevelSynthesisPlugin):
 
     References:
         1. Nie, Zi and Sun, Quantum circuit for multi-qubit Toffoli gate with optimal resource
-        `arXiv:2407.17966 <https://arxiv.org/abs/2402.05053>`__
+        `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
     """
 
     def run(self, high_level_object, coupling_map=None, target=None, qubits=None, **options):
@@ -1524,7 +1524,7 @@ class MCXSynthesis1DirtyNZS24(HighLevelSynthesisPlugin):
 
     References:
         1. Nie, Zi and Sun, Quantum circuit for multi-qubit Toffoli gate with optimal resource
-        `arXiv:2407.17966 <https://arxiv.org/abs/2402.05053>`__
+        `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
     """
 
     def run(self, high_level_object, coupling_map=None, target=None, qubits=None, **options):
