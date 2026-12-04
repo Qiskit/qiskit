@@ -1,0 +1,5 @@
+---
+features_c:
+  - |
+    Added :c:func:`qk_circuit_break_loop` and :c:func:`qk_circuit_continue_loop` for appending a
+    ``break`` or ``continue`` to a ``QkCircuit`` used inside a loop body.

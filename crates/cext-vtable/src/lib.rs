@@ -179,6 +179,12 @@ mod circuit {
             export_fn!(qk_circuit_while_loop_reg),
             export_fn!(qk_circuit_while_loop_reg_biguint),
             export_fn!(qk_circuit_while_loop_expr),
+            export_fn!(qk_circuit_if_else_bit),
+            export_fn!(qk_circuit_if_else_reg),
+            export_fn!(qk_circuit_if_else_reg_biguint),
+            export_fn!(qk_circuit_if_else_expr),
+            export_fn!(qk_circuit_break_loop),
+            export_fn!(qk_circuit_continue_loop),
         ]
     });
 }
