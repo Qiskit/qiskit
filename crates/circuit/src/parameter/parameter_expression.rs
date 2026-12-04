@@ -41,6 +41,8 @@ use pyo3::types::{
 };
 #[cfg(feature = "py")]
 use pyo3::{IntoPyObjectExt, intern};
+#[cfg(feature = "type_stubs")]
+use pyo3::{PyTypeInfo, type_hint_union};
 
 #[cfg(feature = "py")]
 use crate::circuit_data::CircuitError;
@@ -2040,6 +2042,14 @@ pub enum ParameterValueType {
 impl<'a, 'py> FromPyObject<'a, 'py> for ParameterValueType {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyInt as PyTypeInfo>::TYPE_HINT,
+        <PyFloat as PyTypeInfo>::TYPE_HINT,
+        <PyComplex as PyTypeInfo>::TYPE_HINT,
+        <PyParameter as PyTypeInfo>::TYPE_HINT
+    );
+
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(as_int) = obj.extract() {
             Ok(ParameterValueType::Int(as_int))
@@ -2061,6 +2071,14 @@ impl<'py> IntoPyObject<'py> for ParameterValueType {
     type Output = Bound<'py, PyAny>;
 
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyInt as PyTypeInfo>::TYPE_HINT,
+        <PyFloat as PyTypeInfo>::TYPE_HINT,
+        <PyComplex as PyTypeInfo>::TYPE_HINT,
+        <PyParameter as PyTypeInfo>::TYPE_HINT
+    );
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
