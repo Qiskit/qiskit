@@ -159,16 +159,6 @@ fn build_functions(
                                         Tensor::U8(ArcArrayD::from_shape_vec(tensor_shape, vec)?)
                                     }
                                     TensorData::Bit(vec) => {
-                                        let expected_num_elements =
-                                            tensor_shape.iter().product::<usize>();
-                                        if vec.len() != expected_num_elements {
-                                            return Err(
-                                                QuantumProgramReadError::TensorShapeMismatch(
-                                                    expected_num_elements,
-                                                    vec.len(),
-                                                ),
-                                            );
-                                        }
                                         Tensor::Bit(BitTensor::new(vec, tensor_shape))
                                     }
                                     TensorData::Philo4x32(vec) => Tensor::Key(KeyTensor::new(

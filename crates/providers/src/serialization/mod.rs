@@ -11,7 +11,7 @@
 // that they have been altered from the originals.
 
 mod data_tree;
-mod format;
+pub mod format;
 mod reader;
 mod writer;
 

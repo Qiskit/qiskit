@@ -39,12 +39,16 @@ pub enum ProgramWriteError {
 }
 
 fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
-    let shape: Vec<u64> = tensor.shape().iter().map(|x| *x as u64).collect();
+    let shape: Vec<u64> = match tensor {
+        Tensor::Key(data) => data.words().shape().iter().map(|x| *x as u64).collect(),
+        _ => tensor.shape().iter().map(|x| *x as u64).collect(),
+    };
     let num_elems: u64 = match tensor {
         Tensor::Pauli(_pauli) => packed_shape(tensor.shape())
             .iter()
             .map(|x| *x as u64)
             .product(),
+        Tensor::Bit(arr) => arr.as_bytes().len() as u64,
         _ => shape.iter().product(),
     };
     let (data, dtype) = match tensor {
@@ -96,7 +100,7 @@ fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
             TensorData::U8(arr.clone().into_flat().to_vec()),
             DtypePack::U8,
         ),
-        Tensor::Bit(arr) => (TensorData::U8(arr.as_bytes().to_vec()), DtypePack::Bit),
+        Tensor::Bit(arr) => (TensorData::Bit(arr.as_bytes().to_vec()), DtypePack::Bit),
         Tensor::Key(tensor) => match tensor.kind() {
             PrngKind::Philox4x32 => (
                 TensorData::Philo4x32(tensor.words().clone().into_flat().to_vec()),

@@ -226,7 +226,7 @@ pub struct ProgramHeader {
     #[bw(calc = functions.len() as u64)]
     pub(super) num_functions: u64,
     #[br(args((num_functions,)), parse_with=functions_decoder)]
-    pub(super) functions: Vec<ProgramFunctionPack>,
+    pub functions: Vec<ProgramFunctionPack>,
 }
 
 #[binrw::parser(reader, endian)]
@@ -248,17 +248,17 @@ fn functions_decoder(args: (u64,)) -> BinResult<Vec<ProgramFunctionPack>> {
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
-pub(super) struct ProgramFunctionPack {
+pub struct ProgramFunctionPack {
     #[bw(calc = instructions.len() as u32)]
     num_instructions: u32,
     #[br(count = num_instructions)]
-    pub(super) instructions: Vec<ProgramInstructionPack>,
+    pub instructions: Vec<ProgramInstructionPack>,
 }
 
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
-pub(super) struct ProgramInstructionPack {
+pub struct ProgramInstructionPack {
     pub(super) body: InstructionBodyPack,
     #[bw(calc = operands.len() as u32)]
     num_operands: u32,
@@ -541,7 +541,7 @@ pub struct DataTreeBranchKeysPack {
 #[binrw]
 #[brw(big)]
 #[derive(Debug)]
-pub(crate) struct StringPack {
+pub struct StringPack {
     #[bw(calc = value.len() as u64)]
     size: u64,
 
