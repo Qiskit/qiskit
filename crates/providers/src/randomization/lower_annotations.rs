@@ -240,7 +240,7 @@ impl LowerAnnotations {
     /// Lower an annotated box.
     ///
     /// If the box includes a duration or foreign annotations, the hard content
-    /// is left intact as a [`KeptBox`] with the duration or foreign annotations.
+    /// is left intact as a [`KeptBoxMetadata`] with the duration or foreign annotations.
     fn walk_box(
         &mut self,
         dag: &DAGCircuit,
@@ -257,7 +257,7 @@ impl LowerAnnotations {
         let randomization = RandomizationAnnotations::new(annotations)?;
         let out_qargs = bits.out_qubits(dag.qargs_interner().get(inst.qubits))?;
         let out_cargs = bits.out_clbits(dag.cargs_interner().get(inst.clbits))?;
-        let mut kept = KeptBox::declared(
+        let mut kept = KeptBoxMetadata::declared(
             randomization.foreign,
             duration.cloned(),
             &out_qargs,
@@ -272,7 +272,14 @@ impl LowerAnnotations {
             };
             let whole: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
             let content = self.boxed_content(body, &whole, &kept)?;
-            return kept.append_to(out, content);
+            return append_box(
+                out,
+                content,
+                kept.annotations,
+                kept.duration,
+                kept.qargs,
+                kept.cargs,
+            );
         };
 
         let synth = self
@@ -305,13 +312,20 @@ impl LowerAnnotations {
         content: &Content,
         out: &mut DAGCircuitBuilder,
         inner: &BitMapping,
-        kept: &mut Option<KeptBox>,
+        kept: &mut Option<KeptBoxMetadata>,
     ) -> Result<()> {
         if let Content::Hard(nodes) = content
             && let Some(kept) = kept.take()
         {
             let boxed = self.boxed_content(body, nodes, &kept)?;
-            return kept.append_to(out, boxed);
+            return append_box(
+                out,
+                boxed,
+                kept.annotations,
+                kept.duration,
+                kept.qargs,
+                kept.cargs,
+            );
         }
         self.walk_nodes(body, content.nodes().iter().copied(), out, inner)
     }
@@ -321,7 +335,7 @@ impl LowerAnnotations {
         &mut self,
         body: &DAGCircuit,
         nodes: &[NodeIndex],
-        kept: &KeptBox,
+        kept: &KeptBoxMetadata,
     ) -> Result<DAGCircuit> {
         let (num_qubits, num_clbits) = (kept.qargs.len(), kept.cargs.len());
         let within = BitMapping::identity(num_qubits, num_clbits);
@@ -477,11 +491,11 @@ fn classify_body_content(body: &DAGCircuit, dressing: Dressing) -> [Content; 2] 
     [Content::Easy(easy_nodes), Content::Hard(hard_nodes)]
 }
 
-/// The box the user asked to keep, which the hard content stays in.
+/// The metadata of the box the user asked to keep.
 ///
 /// A box survives lowering when it carries an annotation we do not interpret or a duration. It
 /// holds the hard content alone and is kept even where that is empty.
-struct KeptBox<'a> {
+struct KeptBoxMetadata<'a> {
     annotations: Vec<Arc<dyn Annotation>>,
     duration: Option<BoxDuration>,
     /// The wires the user wrote the box on, which the kept box keeps.
@@ -489,8 +503,8 @@ struct KeptBox<'a> {
     cargs: &'a [Clbit],
 }
 
-impl<'a> KeptBox<'a> {
-    /// The box to keep, or `None` if the box carries nothing that needs one.
+impl<'a> KeptBoxMetadata<'a> {
+    /// The metadata to keep, or `None` if the box carries nothing that needs a box.
     fn declared(
         annotations: Vec<Arc<dyn Annotation>>,
         duration: Option<BoxDuration>,
@@ -498,24 +512,12 @@ impl<'a> KeptBox<'a> {
         cargs: &'a [Clbit],
     ) -> Option<Self> {
         let needed = !annotations.is_empty() || duration.is_some();
-        needed.then(|| KeptBox {
+        needed.then(|| KeptBoxMetadata {
             annotations,
             duration,
             qargs,
             cargs,
         })
-    }
-
-    /// Append this box holding `content`.
-    fn append_to(self, out: &mut DAGCircuitBuilder, content: DAGCircuit) -> Result<()> {
-        append_box(
-            out,
-            content,
-            self.annotations,
-            self.duration,
-            self.qargs,
-            self.cargs,
-        )
     }
 }
 
