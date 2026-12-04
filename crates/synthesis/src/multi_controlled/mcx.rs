@@ -923,7 +923,7 @@ pub fn synth_mcx_1_nzs24(
     ) -> Result<(), CircuitDataError> {
         if controls.len() <= 4 {
             base_case(circuit, controls, target, true);
-            return Ok(())
+            return Ok(());
         }
 
         let limit = controls.len() / 2 + 2;
