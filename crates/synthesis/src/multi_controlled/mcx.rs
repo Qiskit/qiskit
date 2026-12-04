@@ -955,8 +955,7 @@ pub fn synth_mcx_1_nzs24(
     let target = Qubit(k);
     let ancilla = Qubit(k + 1);
     let controls: Vec<Qubit> = (0..k).map(Qubit).collect();
-    let mut circuit =
-        CircuitData::with_capacity(k + 2, 0, 0, Param::Float(0.0))?;
+    let mut circuit = CircuitData::with_capacity(k + 2, 0, 0, Param::Float(0.0))?;
 
     let limit = controls.len() / 2 + 2;
     if !clean {
