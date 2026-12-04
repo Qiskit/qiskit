@@ -440,7 +440,7 @@ fn collect_wires(
 
 /// The content of a randomization box divided into easy and hard parts.
 ///
-/// See <ref to that other enum> for the distinction.
+/// See [`ContentKind`]for the distinction.
 enum Content {
     /// What a dressing can fold in.
     Easy(Vec<NodeIndex>),
@@ -457,10 +457,12 @@ impl Content {
     }
 }
 
-/// Sweep a box body from the dressing edge to split it in two, in the order they are written.
+/// Return the content of a box classified into easy and hard content, as described by [`ContentKind`].
 ///
-/// Which gates are easy depends on the dressing. The sweep poisons a wire at the
-/// first gate it cannot absorb.
+/// From the `dressing` edge of the box, this function walks `body`, marking all the gates that are absorbable
+/// into the dressing on each qubit as easy until it encounters an unabsorable gate. It then marks that and the rest
+/// of body's gates as hard. The return is ordered temporally as it appears in the box, that is, for [`Dressing::Left`],
+/// [`Content::Easy`] then [`Content::Hard`], and the opposite for [`Dressing::Right`].
 fn classify_body_content(body: &DAGCircuit, dressing: Dressing) -> [Content; 2] {
     let right = matches!(dressing, Dressing::Right);
     let mut order: Vec<NodeIndex> = body.topological_op_nodes(false).collect();
@@ -495,7 +497,7 @@ fn classify_body_content(body: &DAGCircuit, dressing: Dressing) -> [Content; 2] 
 struct KeptBoxMetadata<'a> {
     annotations: Vec<Arc<dyn Annotation>>,
     duration: Option<BoxDuration>,
-    /// The wires the user wrote the box on, which the kept box keeps.
+    /// The wires the user wrote the box on.
     qargs: &'a [Qubit],
     cargs: &'a [Clbit],
 }
