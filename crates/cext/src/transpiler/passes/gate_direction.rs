@@ -39,7 +39,7 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_check_gate_direction(
     let dag = DAGCircuit::from_circuit_data(circuit, false, None, None)
         .expect("Circuit to DAG conversion failed");
 
-    check_direction_target(&dag, target).expect("Unexpected error occurred in CheckGateDirection")
+    check_direction_target(&dag, target)
 }
 
 /// @ingroup QkTranspilerPassesStandalone
@@ -112,7 +112,7 @@ pub unsafe extern "C" fn qk_transpiler_pass_check_gate_direction(
     let dag = unsafe { &*dag };
     let target = unsafe { &*target };
 
-    check_direction_target(dag, target).expect("Unexpected error occurred in CheckGateDirection")
+    check_direction_target(dag, target)
 }
 
 /// @ingroup QkTranspilerPasses

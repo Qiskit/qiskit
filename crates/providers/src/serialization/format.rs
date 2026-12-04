@@ -331,6 +331,8 @@ pub(super) enum DtypePack {
     Bit, // bool
     #[brw(magic = b'P')]
     Philo4x32,
+    #[brw(magic = b'p')]
+    Pauli,
 }
 
 #[binrw]

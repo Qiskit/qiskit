@@ -24,7 +24,7 @@
 //! C][extend-qiskit-with-c] useful as a guide to using the C API.
 //!
 //! [qiskit-capi]: https://quantum.cloud.ibm.com/docs/api/qiskit-c
-//! [extend-qiskit-with-c]: https://quantum.cloud.ibm.com/docs/guides/c-extension-for-python
+//! [extend-qiskit-with-c]: https://quantum.cloud.ibm.com/docs/qiskit/c-extension-for-python
 //!
 //! # Export conventions
 //!

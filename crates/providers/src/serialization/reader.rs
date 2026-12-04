@@ -13,7 +13,7 @@
 use super::data_tree::{UnpackTreeError, unpack_tree};
 use super::format::*;
 use crate::ops::*;
-use crate::tensor::{DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType};
+use crate::tensor::{BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType};
 use crate::{FunctionError, FunctionId, ProgramError, ProgramFunction, QuantumProgram, Value};
 use ndarray::{ArcArrayD, ShapeError};
 use num_complex::{Complex32, Complex64};
@@ -34,6 +34,8 @@ pub enum QuantumProgramReadError {
     FunctionError(#[from] FunctionError),
     #[error(transparent)]
     TreeError(#[from] UnpackTreeError),
+    #[error("Expected {0} elements the byte array has {1}")]
+    TensorShapeMismatch(usize, usize),
     #[error("Unsupported version of serialization format {0}")]
     UnsupportedVersion(u8),
 }
@@ -155,7 +157,17 @@ fn build_functions(
                                         Tensor::U8(ArcArrayD::from_shape_vec(tensor_shape, vec)?)
                                     }
                                     TensorData::Bit(vec) => {
-                                        Tensor::Bit(ArcArrayD::from_shape_vec(tensor_shape, vec)?)
+                                        let expected_num_elements =
+                                            tensor_shape.iter().product::<usize>();
+                                        if vec.len() != expected_num_elements {
+                                            return Err(
+                                                QuantumProgramReadError::TensorShapeMismatch(
+                                                    expected_num_elements,
+                                                    vec.len(),
+                                                ),
+                                            );
+                                        }
+                                        Tensor::Bit(BitTensor::new(vec, tensor_shape))
                                     }
                                     TensorData::Philo4x32(vec) => Tensor::Key(KeyTensor::new(
                                         PrngKind::Philox4x32,
@@ -212,6 +224,7 @@ impl From<DtypePack> for DType {
             DtypePack::U8 => DType::U8,
             DtypePack::Bit => DType::Bit,
             DtypePack::Philo4x32 => DType::Key(PrngKind::Philox4x32),
+            DtypePack::Pauli => DType::Pauli,
         }
     }
 }

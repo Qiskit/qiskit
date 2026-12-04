@@ -90,16 +90,14 @@ fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
             TensorData::U8(arr.clone().into_flat().to_vec()),
             DtypePack::U8,
         ),
-        Tensor::Bit(arr) => (
-            TensorData::U8(arr.clone().into_flat().to_vec()),
-            DtypePack::Bit,
-        ),
+        Tensor::Bit(arr) => (TensorData::U8(arr.as_bytes().to_vec()), DtypePack::Bit),
         Tensor::Key(tensor) => match tensor.kind() {
             PrngKind::Philox4x32 => (
                 TensorData::Philo4x32(tensor.words().clone().into_flat().to_vec()),
                 DtypePack::Philo4x32,
             ),
         },
+        Tensor::Pauli(_) => todo!(),
     };
     TensorPack {
         shape,
@@ -343,6 +341,7 @@ impl From<DType> for DtypePack {
             DType::U8 => DtypePack::U8,
             DType::Bit => DtypePack::Bit,
             DType::Key(PrngKind::Philox4x32) => DtypePack::Philo4x32,
+            DType::Pauli => DtypePack::Pauli,
         }
     }
 }
