@@ -839,8 +839,8 @@ pub fn synth_mcx_1_nzs24(
         controls: &[Qubit],
         limit: usize,
     ) -> Result<(), CircuitDataError> {
-        for i in 0..4 {
-            circuit.x(controls[i].0)?;
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
         }
         compute(circuit, &controls[4..limit], controls[1], controls[0])?;
         compute(circuit, &controls[limit..], controls[3], controls[2])?;
@@ -879,8 +879,8 @@ pub fn synth_mcx_1_nzs24(
         uncompute(circuit, &controls[limit..], controls[3], controls[2])?;
         uncompute(circuit, &controls[4..limit], controls[1], controls[0])?;
 
-        for i in 0..4 {
-            circuit.x(controls[i].0)?;
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
         }
         Ok(())
     }
@@ -922,8 +922,7 @@ pub fn synth_mcx_1_nzs24(
         target: Qubit,
     ) -> Result<(), CircuitDataError> {
         if controls.len() <= 4 {
-            base_case(circuit, controls, target, true);
-            return Ok(());
+            return base_case(circuit, controls, target, true);
         }
 
         let limit = controls.len() / 2 + 2;
@@ -949,13 +948,13 @@ pub fn synth_mcx_1_nzs24(
     let k = num_controls as u32;
 
     if k <= 4 {
-        return Ok(synth_mcx_explicit(num_controls)?);
+        return synth_mcx_explicit(num_controls);
     }
 
     let instruction_capacity = 0; // Change this!
     let target = Qubit(k);
     let ancilla = Qubit(k + 1);
-    let controls: Vec<Qubit> = (0..k).map(|i| Qubit(i)).collect();
+    let controls: Vec<Qubit> = (0..k).map(Qubit).collect();
     let mut circuit =
         CircuitData::with_capacity(k + 2, 0, instruction_capacity, Param::Float(0.0))?;
 
