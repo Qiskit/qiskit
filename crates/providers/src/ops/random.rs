@@ -36,8 +36,8 @@ use thiserror::Error;
 
 use super::{ProgramOp, QISKIT};
 use crate::tensor::{
-    BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType, broadcast_dims,
-    broadcast_shape, dim_shape,
+    BitTensor, DType, Dim, KeyTensor, PauliTensor, PrngKind, Tensor, TensorError, TensorType,
+    broadcast_dims, broadcast_shape, dim_shape,
 };
 
 /// An open stream of one [`PrngKind`], positioned at a block.
@@ -52,13 +52,13 @@ impl Stream {
     ///
     /// Panics unless `key_words` is [`PrngKind::key_words`] long, which under normal usage of a
     /// stream is guaranteed by [`KeyTensor`].
-    fn at_block(kind: PrngKind, key_words: &[u32], block: usize) -> Self {
+    fn at_block(kind: PrngKind, key_words: &[u32], block: u128) -> Self {
         match kind {
             PrngKind::Philox4x32 => {
                 let [lo, hi] = key_words else {
                     panic!("a philox4x32 key is two words")
                 };
-                Stream::Philox4x32(Philox::new([*lo, *hi], block as u128))
+                Stream::Philox4x32(Philox::new([*lo, *hi], block))
             }
         }
     }
@@ -83,7 +83,7 @@ impl Stream {
     ///
     /// Panics unless `key_words` is [`PrngKind::key_words`] long.
     fn at_substream(kind: PrngKind, key_words: &[u32], output: usize, stride: usize) -> Self {
-        Self::at_block(kind, key_words, output.wrapping_mul(stride))
+        Self::at_block(kind, key_words, output.wrapping_mul(stride) as u128)
     }
 
     /// Fill `dest` with the words at the stream's position.
@@ -421,7 +421,7 @@ impl ProgramOp for Split {
             if held != Some((key, block_index)) || filled < wanted {
                 let words = &source[key * width..][..width];
                 filled = wanted.max(kind.block_words());
-                Stream::at_block(kind, words, block_index).fill(&mut block[..filled]);
+                Stream::at_block(kind, words, block_index as u128).fill(&mut block[..filled]);
                 held = Some((key, block_index));
             }
             into.copy_from_slice(&block[offset..wanted]);
@@ -471,12 +471,18 @@ impl Uniform {
 fn bits_per_value(dtype: DType) -> Option<usize> {
     match dtype {
         DType::Bit => Some(1),
+        DType::Pauli => Some(2),
         DType::U8 | DType::I8 => Some(8),
         DType::U16 | DType::I16 => Some(16),
         DType::U32 | DType::I32 | DType::F32 => Some(32),
         DType::U64 | DType::I64 | DType::F64 => Some(64),
-        DType::C64 | DType::C128 | DType::Key(_) | DType::Pauli => None,
+        DType::C64 | DType::C128 | DType::Key(_) => None,
     }
+}
+
+/// When sampling Paulis, where in the stream to stop generating x and start generating z.
+fn pauli_z_origin(kind: PrngKind) -> u128 {
+    1 << (kind.counter_bits() - 1)
 }
 
 /// Return the `i`th 8-bit value of `block`.
@@ -531,7 +537,11 @@ impl ProgramOp for Uniform {
         let bits = bits_per_value(self.dtype).expect("the constructor checked the dtype");
 
         Ok(vec![match self.dtype {
-            DType::Bit => Tensor::Bit(draw_bits(keys, &layout)),
+            DType::Bit => Tensor::Bit(draw_bits(keys, &layout, 0)),
+            DType::Pauli => Tensor::Pauli(PauliTensor::new(
+                draw_bits(keys, &layout, 0),
+                draw_bits(keys, &layout, pauli_z_origin(keys.kind())),
+            )),
             DType::U8 => Tensor::U8(draw_values(keys, &layout, bits, u8_at)),
             DType::U16 => Tensor::U16(draw_values(keys, &layout, bits, u16_at)),
             DType::U32 => Tensor::U32(draw_values(keys, &layout, bits, u32_at)),
@@ -563,17 +573,18 @@ fn draw_values<T: Clone>(
     bits: usize,
     value: impl Fn(&[u32], usize) -> T,
 ) -> ArcArrayD<T> {
-    let values: Vec<T> = values_in_order(keys, layout, bits, value).collect();
+    let values: Vec<T> = values_in_order(keys, layout, bits, 0, value).collect();
     ndarray::ArrayD::from_shape_vec(IxDyn(&layout.shape), values)
         .expect("one value per output position")
         .into_shared()
 }
 
-/// Return each key's values in output order.
+/// Return each key's values in output order, reading each key's stream from block `origin`.
 fn values_in_order<'a, T>(
     keys: &'a KeyTensor,
     layout: &'a Layout,
     bits: usize,
+    origin: u128,
     value: impl Fn(&[u32], usize) -> T + 'a,
 ) -> impl ExactSizeIterator<Item = T> + 'a {
     let kind = keys.kind();
@@ -586,7 +597,7 @@ fn values_in_order<'a, T>(
         let wanted = (key, payload / per_block);
         if cached != Some(wanted) {
             let words = &source[key * width..][..width];
-            Stream::at_block(kind, words, wanted.1).fill(&mut block);
+            Stream::at_block(kind, words, origin + wanted.1 as u128).fill(&mut block);
             cached = Some(wanted);
         }
         value(&block, payload % per_block)
@@ -595,12 +606,15 @@ fn values_in_order<'a, T>(
 
 /// Draw one bit per output position, packed into a [`BitTensor`].
 ///
-/// Bit `i` of a key's stream is bit `i % 8` of byte `i / 8` of its words read little-endian. This
-/// is the byte format of a [`BitTensor`] row. When every row reads consecutive values of one key,
-/// each row is copied from the stream a byte at a time. Otherwise, each bit is drawn separately.
-fn draw_bits(keys: &KeyTensor, layout: &Layout) -> BitTensor {
+/// Each key's stream is read from block `origin`. Bit `i` of a key's stream is bit `i % 8` of byte
+/// `i / 8` of its words read little-endian. This is the byte format of a [`BitTensor`] row. When
+/// every row reads consecutive values of one key, each row is copied from the stream a byte at a
+/// time. Otherwise, each bit is drawn separately.
+fn draw_bits(keys: &KeyTensor, layout: &Layout, origin: u128) -> BitTensor {
     let Some(row_starts) = layout.row_starts() else {
-        let bits = values_in_order(keys, layout, 1, |b, i| (b[i / 32] >> (i % 32)) & 1 == 1);
+        let bits = values_in_order(keys, layout, 1, origin, |b, i| {
+            (b[i / 32] >> (i % 32)) & 1 == 1
+        });
         return BitTensor::from_bools(bits, &layout.shape).expect("one bit per output position");
     };
     let kind = keys.kind();
@@ -641,7 +655,7 @@ fn draw_bits(keys: &KeyTensor, layout: &Layout) -> BitTensor {
         if held != Some((key, block)) || filled < wanted {
             filled = wanted.next_multiple_of(kind.block_words());
             let key_words = &source[key * width..][..width];
-            Stream::at_block(kind, key_words, block).fill(&mut words[..filled]);
+            Stream::at_block(kind, key_words, origin + block as u128).fill(&mut words[..filled]);
             for (chunk, word) in stream_bytes.chunks_exact_mut(4).zip(&words[..filled]) {
                 chunk.copy_from_slice(&word.to_le_bytes());
             }
@@ -846,7 +860,9 @@ pub enum RandomOpError {
     #[error("expected a key operand, got {actual}")]
     KeyType { actual: TensorType },
     /// The dtype has no standard uniform distribution.
-    #[error("{dtype} has no standard uniform distribution: expected Bit, an integer, F32 or F64")]
+    #[error(
+        "{dtype} has no standard uniform distribution: expected Bit, Pauli, an integer, F32 or F64"
+    )]
     NoStandardUniform { dtype: DType },
     /// The dtype is not an integer dtype.
     #[error("{dtype} is not an integer dtype")]
@@ -1140,12 +1156,7 @@ mod test {
 
     #[test]
     fn test_uniform_refuses_a_dtype_with_no_standard_uniform() {
-        for dtype in [
-            DType::C64,
-            DType::C128,
-            DType::Key(PrngKind::Philox4x32),
-            DType::Pauli,
-        ] {
+        for dtype in [DType::C64, DType::C128, DType::Key(PrngKind::Philox4x32)] {
             let Err(error) = Uniform::new(dtype, vec![2]) else {
                 panic!("{dtype} has no standard uniform distribution")
             };
@@ -1164,6 +1175,7 @@ mod test {
         };
         for dtype in [
             DType::Bit,
+            DType::Pauli,
             DType::U8,
             DType::U16,
             DType::U32,
@@ -1218,6 +1230,7 @@ mod test {
         for op in [
             &Split::new(vec![2]) as &dyn ProgramOp<Error = RandomOpError>,
             &Uniform::new(DType::Bit, vec![2]).unwrap(),
+            &Uniform::new(DType::Pauli, vec![2]).unwrap(),
             &UniformInt::new(DType::I64, vec![2], 0, 7).unwrap(),
         ] {
             let inferred = op
@@ -1335,14 +1348,14 @@ mod test {
         }
     }
 
-    #[test]
-    fn test_bit_draw_configurations() {
-        // Bit `p` of a key's stream is bit `p % 32` of word `p / 32`. The rows here start mid-byte,
-        // span several blocks, share a block, cross a block boundary and switch keys. The third
-        // entry is whether every row reads consecutive values of one key, which `draw_bits` copies
-        // a byte at a time rather than a bit at a time.
-        let kind = PrngKind::Philox4x32;
-        for (batch, payload, consecutive) in [
+    /// Return pairs of a key batch shape and a payload shape, each with whether every row reads
+    /// consecutive values of one key.
+    ///
+    /// The rows start mid-byte, span several blocks, share a block, cross a block boundary and
+    /// switch keys. A layout whose rows read consecutive values of one key is copied from the
+    /// stream a byte at a time rather than a value at a time.
+    fn row_configurations() -> [(Vec<usize>, Vec<usize>, bool); 12] {
+        [
             (vec![], vec![], false),
             (vec![], vec![64], true),
             (vec![], vec![5, 11], true),
@@ -1355,7 +1368,14 @@ mod test {
             (vec![4], vec![1], false),
             (vec![], vec![0, 5], true),
             (vec![], vec![5, 0], true),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn test_bit_draw_configurations() {
+        // Bit `p` of a key's stream is bit `p % 32` of word `p / 32`.
+        let kind = PrngKind::Philox4x32;
+        for (batch, payload, consecutive) in row_configurations() {
             let count = batch.iter().product::<usize>();
             let words: Vec<u32> = (0..(2 * count) as u32).map(|w| w + 100).collect();
             let keys = KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap();
@@ -1384,6 +1404,50 @@ mod test {
                 assert_eq!(
                     bit,
                     (word >> (payload_index % 32)) & 1 == 1,
+                    "B={batch:?} S={payload:?} at output {position}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_pauli_draw_configurations() {
+        // The `x` bit of Pauli `p` is bit `p` of a key's stream, and its `z` bit is bit `p` from
+        // block `2^127` on, halfway through philox's counter. The origin is written out, rather
+        // than read from `pauli_z_origin`, to pin the stream format.
+        let kind = PrngKind::Philox4x32;
+        for (batch, payload, _) in row_configurations() {
+            let count = batch.iter().product::<usize>();
+            let words: Vec<u32> = (0..(2 * count) as u32).map(|w| w + 100).collect();
+            let keys = KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap();
+            let stream_bit = |key_index: usize, origin: u128, bit: usize| {
+                let key = [words[key_index * 2], words[key_index * 2 + 1]];
+                let block = origin + (bit / 128) as u128;
+                let counter = [0, 32, 64, 96].map(|shift| (block >> shift) as u32);
+                let word = rand_philox::philox4x32_10(counter, key)[bit % 128 / 32];
+                (word >> (bit % 32)) & 1 == 1
+            };
+
+            let Tensor::Pauli(drawn) = Uniform::new(DType::Pauli, payload.clone())
+                .unwrap()
+                .eval(&[Tensor::Key(keys)])
+                .unwrap()
+                .remove(0)
+            else {
+                panic!("expected Pauli")
+            };
+            let out = broadcast_shape(&batch, &payload).unwrap();
+            assert_eq!(drawn.shape(), out);
+            let (x, z) = (drawn.x().to_bool_vec(), drawn.z().to_bool_vec());
+            for position in 0..out.iter().product() {
+                let key_index = project(&out, position, &batch);
+                let payload_index = project(&out, position, &payload);
+                assert_eq!(
+                    (x[position], z[position]),
+                    (
+                        stream_bit(key_index, 0, payload_index),
+                        stream_bit(key_index, 1 << 127, payload_index)
+                    ),
                     "B={batch:?} S={payload:?} at output {position}"
                 );
             }
@@ -1574,7 +1638,7 @@ mod test {
 
         for block in [0usize, 1, 2, 4095, 4096] {
             assert_eq!(
-                block_of(&mut Stream::at_block(kind, &key, block)),
+                block_of(&mut Stream::at_block(kind, &key, block as u128)),
                 rand_philox::philox4x32_10([block as u32, 0, 0, 0], key),
                 "at block {block}"
             );
@@ -1586,7 +1650,7 @@ mod test {
             for output in [0usize, 1, 2] {
                 assert_eq!(
                     block_of(&mut Stream::at_substream(kind, &key, output, stride)),
-                    block_of(&mut Stream::at_block(kind, &key, output * stride)),
+                    block_of(&mut Stream::at_block(kind, &key, (output * stride) as u128)),
                     "substream {output} of stride {stride}"
                 );
             }
@@ -1974,6 +2038,30 @@ mod test {
                 .collect::<Vec<u8>>(),
             [1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
             "the low 16 bits of 0xd8830217, least significant first"
+        );
+
+        let Tensor::Pauli(paulis) = &Uniform::new(DType::Pauli, vec![8])
+            .unwrap()
+            .eval(std::slice::from_ref(&key))
+            .unwrap()[0]
+        else {
+            panic!("expected Pauli")
+        };
+        let labels: String = paulis
+            .x()
+            .to_bool_vec()
+            .into_iter()
+            .zip(paulis.z().to_bool_vec())
+            .map(|xz| match xz {
+                (false, false) => 'I',
+                (true, false) => 'X',
+                (false, true) => 'Z',
+                (true, true) => 'Y',
+            })
+            .collect();
+        assert_eq!(
+            labels, "YXXZYZZZ",
+            "x is the low byte of 0xd8830217, and z is the low byte of 0xcdc694f9 at block 2^127"
         );
 
         // A batch of keys against a payload, where each output reads its own key.
