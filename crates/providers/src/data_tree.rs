@@ -335,6 +335,37 @@ impl<T> DataTree<T> {
         self.get_by_path(&entries)
     }
 
+    /// Return the position of each child that `path` passes through, reading `path` as
+    /// [`get_by_str_key`](Self::get_by_str_key) reads it.
+    ///
+    /// Following the positions with [`get`](Self::get) reaches the node `get_by_str_key` returns,
+    /// and this returns `None` exactly when it does. An empty path gives no positions.
+    // Only the Python bindings read a node by its positions, to share a tree rather than copy it.
+    #[cfg_attr(not(feature = "py"), allow(dead_code))]
+    pub(crate) fn positions_by_str_key(&self, path: &str) -> Option<Vec<usize>> {
+        if path.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut node = self;
+        let mut positions = Vec::new();
+        for segment in path.split('.') {
+            let Self::Branch(branch) = node else {
+                return None;
+            };
+            let position = if is_positional(segment) {
+                segment
+                    .parse()
+                    .ok()
+                    .filter(|&index| index < branch.data.len())?
+            } else {
+                *branch.keys.get(segment)?
+            };
+            positions.push(position);
+            node = &branch.data[position];
+        }
+        Some(positions)
+    }
+
     /// Take a path slice and return the entry at the given path
     ///
     /// This will return `None` if a path can not be found. This includes an
@@ -1173,6 +1204,40 @@ fn dotted_path(path: &[PathEntry<'_>]) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn positions_by_str_key_reach_what_get_by_str_key_reaches() {
+        let mut inner = DataTree::new();
+        inner.insert_leaf("y", 10).unwrap();
+        inner.insert_leaf("z", 20).unwrap();
+        let mut tree = DataTree::new();
+        tree.insert_leaf("a", 1).unwrap();
+        tree.insert_branch("x", inner).unwrap();
+
+        for path in [
+            "",
+            "a",
+            "x",
+            "x.z",
+            "1.1",
+            "x.0",
+            "a.y",
+            "x.y.z",
+            "missing",
+            "x.9",
+            "x..y",
+            "x.",
+            "99999999999999999999999",
+        ] {
+            let followed = tree.positions_by_str_key(path).map(|positions| {
+                positions
+                    .iter()
+                    .fold(&tree, |node, &position| node.get(position).unwrap())
+            });
+            assert_eq!(followed, tree.get_by_str_key(path), "path {path:?}");
+        }
+        assert_eq!(tree.positions_by_str_key("x.z"), Some(vec![1, 1]));
+    }
 
     #[test]
     fn test_data_leaf() {
