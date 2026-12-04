@@ -47,6 +47,9 @@ impl<'py> IntoPyObject<'py> for Type {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyType as PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Type::Bool => Ok(PyBool::new(py).into_bound(py).into_any()),
@@ -60,6 +63,9 @@ impl<'py> IntoPyObject<'py> for Type {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Type {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyType as PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyType(kind) = ob.extract()?;

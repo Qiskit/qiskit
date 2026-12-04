@@ -167,6 +167,10 @@ impl<'py> IntoPyObject<'py> for NormalOperation {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <&NormalOperation as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(mut self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let op = self.op_object.take();
         let params = self.params.take();
@@ -179,6 +183,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation");
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self
@@ -193,6 +201,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for NormalOperation {
     type Error = <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let operation: OperationFromPython<CircuitData> = ob.extract()?;
