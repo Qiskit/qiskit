@@ -135,11 +135,26 @@ impl PauliTensor {
             blocks * 2 * chunks * entries
         };
 
+        // Every entry is read once per batch element, so unpack the whole table up front. A table
+        // is sized by the width of one block, never by the register, so this pass is short.
+        let entry_bytes = table.x.bytes_per_row();
+        let unpack = |bytes: &[u8]| {
+            (0..table.x.num_rows())
+                .map(|entry| {
+                    read_bits(
+                        &bytes[entry * entry_bytes..(entry + 1) * entry_bytes],
+                        0,
+                        width,
+                    )
+                })
+                .collect::<Vec<u64>>()
+        };
+        let images_x = unpack(table.x.as_bytes());
+        let images_z = unpack(table.z.as_bytes());
+
         let rows = self.x.num_rows();
         let row_bytes = self.x.bytes_per_row();
-        let entry_bytes = table.x.bytes_per_row();
         let (keys_x, keys_z) = (self.x.as_bytes(), self.z.as_bytes());
-        let (table_x, table_z) = (table.x.as_bytes(), table.z.as_bytes());
         let mut out_x = vec![0_u8; rows * row_bytes];
         let mut out_z = vec![0_u8; rows * row_bytes];
         for row in 0..rows {
@@ -157,10 +172,8 @@ impl PauliTensor {
                     let low = part * chunk_bits;
                     let key = read_bits(plane, offset + low, chunk_bits.min(width - low));
                     let entry = layer * row + (block * 2 * chunks + chunk) * entries + key as usize;
-                    let image = entry * entry_bytes..(entry + 1) * entry_bytes;
-                    let (want_x, want_z) = (&table_x[image.clone()], &table_z[image]);
-                    xor_bits(image_x, offset, read_bits(want_x, 0, width), width);
-                    xor_bits(image_z, offset, read_bits(want_z, 0, width), width);
+                    xor_bits(image_x, offset, images_x[entry], width);
+                    xor_bits(image_z, offset, images_z[entry], width);
                 }
             }
         }
