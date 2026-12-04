@@ -20,7 +20,7 @@ use super::TensorError;
 use super::broadcast::broadcast_shape;
 
 /// Return the shape of the packed buffer of a tensor of logical shape `shape`.
-fn packed_shape(shape: &[usize]) -> Vec<usize> {
+pub(crate) fn packed_shape(shape: &[usize]) -> Vec<usize> {
     let mut packed = shape.to_vec();
     if let Some(axis) = packed.last_mut() {
         *axis = axis.div_ceil(8);

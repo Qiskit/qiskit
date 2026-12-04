@@ -25,6 +25,7 @@ mod tensor_type;
 mod value;
 
 pub use bits::BitTensor;
+pub(crate) use bits::packed_shape;
 pub use broadcast::broadcast_shape;
 pub use dtype::{DType, promotion};
 pub use error::TensorError;

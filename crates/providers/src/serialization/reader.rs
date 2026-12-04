@@ -13,7 +13,9 @@
 use super::data_tree::{UnpackTreeError, unpack_tree};
 use super::format::*;
 use crate::ops::*;
-use crate::tensor::{BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType};
+use crate::tensor::{
+    BitTensor, DType, Dim, KeyTensor, PauliTensor, PrngKind, Tensor, TensorError, TensorType,
+};
 use crate::{FunctionError, FunctionId, ProgramError, ProgramFunction, QuantumProgram, Value};
 use ndarray::{ArcArrayD, ShapeError};
 use num_complex::{Complex32, Complex64};
@@ -173,6 +175,13 @@ fn build_functions(
                                         PrngKind::Philox4x32,
                                         ArcArrayD::from_shape_vec(tensor_shape, vec)?,
                                     )?),
+                                    TensorData::Pauli([x_bytes, z_bytes]) => {
+                                        let x_tensor =
+                                            BitTensor::new(x_bytes, tensor_shape.clone());
+                                        let z_tensor = BitTensor::new(z_bytes, tensor_shape);
+                                        let pauli_tensor = PauliTensor::new(x_tensor, z_tensor);
+                                        Tensor::Pauli(pauli_tensor)
+                                    }
                                 };
                                 Box::new(Constant::new(tensor_out))
                             }

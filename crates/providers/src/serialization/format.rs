@@ -470,6 +470,34 @@ pub(super) enum TensorData {
     Bit(#[br(count = len)] Vec<u8>),
     #[br(pre_assert(dtype == DtypePack::Philo4x32))]
     Philo4x32(#[br(count = len)] Vec<u32>),
+    #[br(pre_assert(dtype == DtypePack::Pauli))]
+    Pauli(#[br(args((len,)), parse_with=pauli_tensor_decoder)] [Vec<u8>; 2]),
+}
+
+#[binrw::parser(reader, endian)]
+fn pauli_tensor_decoder(args: (usize,)) -> BinResult<[Vec<u8>; 2]> {
+    let count = args.0;
+    let mut x = Vec::new();
+    let mut z = Vec::new();
+    x.try_reserve_exact(count).map_err(|e| {
+        binrw::Error::Io(binrw::io::Error::new(
+            binrw::io::ErrorKind::OutOfMemory,
+            e.to_string(),
+        ))
+    })?;
+    z.try_reserve_exact(count).map_err(|e| {
+        binrw::Error::Io(binrw::io::Error::new(
+            binrw::io::ErrorKind::OutOfMemory,
+            e.to_string(),
+        ))
+    })?;
+    for _ in 0..count {
+        x.push(<_>::read_options(reader, endian, ())?);
+    }
+    for _ in 0..count {
+        z.push(<_>::read_options(reader, endian, ())?);
+    }
+    Ok([x, z])
 }
 
 #[binrw]

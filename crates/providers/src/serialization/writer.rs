@@ -22,7 +22,7 @@ use crate::ops::{
     Variance,
 };
 use crate::program::{InstructionView, Value};
-use crate::tensor::{DType, Dim, PrngKind, Tensor, TensorType};
+use crate::tensor::{DType, Dim, PrngKind, Tensor, TensorType, packed_shape};
 
 use thiserror::Error;
 
@@ -40,7 +40,13 @@ pub enum ProgramWriteError {
 
 fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
     let shape: Vec<u64> = tensor.shape().iter().map(|x| *x as u64).collect();
-    let num_elems: u64 = shape.iter().product();
+    let num_elems: u64 = match tensor {
+        Tensor::Pauli(_pauli) => packed_shape(tensor.shape())
+            .iter()
+            .map(|x| *x as u64)
+            .product(),
+        _ => shape.iter().product(),
+    };
     let (data, dtype) = match tensor {
         Tensor::C128(arr) => (
             TensorData::C128(arr.iter().map(|x| [x.re, x.im]).collect()),
@@ -97,7 +103,13 @@ fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
                 DtypePack::Philo4x32,
             ),
         },
-        Tensor::Pauli(_) => todo!(),
+        Tensor::Pauli(pauli_tensor) => (
+            TensorData::Pauli([
+                pauli_tensor.x().as_bytes().to_vec(),
+                pauli_tensor.z().as_bytes().to_vec(),
+            ]),
+            DtypePack::Pauli,
+        ),
     };
     TensorPack {
         shape,
@@ -353,8 +365,32 @@ mod test {
     use crate::ProgramFunction;
     use crate::ops::Add;
     use crate::serialization::read_program_pack;
+    use crate::tensor::{PauliTensor, Tensor};
     use binrw::{BinRead, BinWrite};
     use std::io::Seek;
+
+    #[test]
+    fn test_pauli_tensordata_roundtrip() {
+        let x = vec![true; 3];
+        let z = vec![true, false, true];
+        let pauli_tensor = PauliTensor::from_bools(x, z, &[3]).unwrap();
+        let tensor = Tensor::Pauli(pauli_tensor.clone());
+        let tensor_data = tensor_to_pack(&tensor);
+        let buf: Vec<u8> = Vec::new();
+        let mut buf = Cursor::new(buf);
+        tensor_data.write_be(&mut buf).unwrap();
+        buf.seek(std::io::SeekFrom::Start(0)).unwrap();
+        let out_data = TensorPack::read_be(&mut buf).unwrap();
+        assert_eq!(out_data.dtype, DtypePack::Pauli);
+        assert_eq!(vec![3], out_data.shape);
+        let TensorData::Pauli(result) = out_data.data else {
+            panic!("Not a pauli tensor data");
+        };
+        assert_eq!(
+            [pauli_tensor.x().as_bytes(), pauli_tensor.z().as_bytes()],
+            result
+        );
+    }
 
     #[test]
     fn test_basic_program() {
