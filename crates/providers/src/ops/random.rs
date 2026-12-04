@@ -663,7 +663,7 @@ fn draw_bits(keys: &KeyTensor, layout: &Layout) -> BitTensor {
         return BitTensor::new(packed, layout.shape.clone());
     }
 
-    // A row may start anywhere in a block, so this many whole blocks always cover it.
+    // A row may start anywhere in a block, so this many whole blocks is sufficient.
     let capacity = (block_bits - 1 + num_bits)
         .div_ceil(32)
         .next_multiple_of(kind.block_words());
