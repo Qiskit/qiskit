@@ -1021,6 +1021,10 @@ impl<'py> IntoPyObject<'py> for Pauli {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    // The values are Python `IntEnum`s, so `int` is the most specific we can manage.
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <isize as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         let terms = PAULI_INTO_PY.get_or_init(py, || {
             let py_enum = PAULI_PY_ENUM
@@ -1049,6 +1053,9 @@ impl<'py> IntoPyObject<'py> for Pauli {
 #[cfg(feature = "python")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Pauli {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <isize as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = ob

@@ -70,3 +70,4 @@ optional = true
 passmanager = ["dep:qiskit-passmanager"]
 py = ["dep:pyo3", "dep:numpy", "qiskit-util/py", "qiskit-quantum-info/python"]
 cache_pygates = ["py"]
+type_stubs = ["py", "pyo3/experimental-inspect"]

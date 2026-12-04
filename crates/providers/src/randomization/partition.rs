@@ -40,7 +40,13 @@ pub struct Partition<T> {
 impl<T: Copy + Ord> Partition<T> {
     /// One part per element.
     pub fn singletons(elements: impl IntoIterator<Item = T>) -> Result<Self, PartitionError> {
-        Self::new(elements.into_iter().map(|element| vec![element]))
+        let elements: Vec<T> = elements.into_iter().collect();
+        Self::unique(&elements)?;
+        let splits: Vec<u32> = (0..=elements.len() as u32).collect();
+        Ok(Partition {
+            elements: elements.into_boxed_slice(),
+            splits: splits.into_boxed_slice(),
+        })
     }
 
     /// Every element in one part.
@@ -69,17 +75,21 @@ impl<T: Copy + Ord> Partition<T> {
             splits.push(elements.len() as u32);
         }
 
-        // Elements must be unique across the whole partition.
-        let mut seen = elements.clone();
-        seen.sort_unstable();
-        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(PartitionError::DuplicateElement);
-        }
-
+        Self::unique(&elements)?;
         Ok(Partition {
             elements: elements.into_boxed_slice(),
             splits: splits.into_boxed_slice(),
         })
+    }
+
+    /// Reject elements that repeat anywhere in the partition.
+    fn unique(elements: &[T]) -> Result<(), PartitionError> {
+        let mut seen = elements.to_vec();
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(PartitionError::DuplicateElement);
+        }
+        Ok(())
     }
 
     /// How many parts there are.
@@ -164,6 +174,11 @@ mod tests {
             partition.iter().collect::<Vec<_>>(),
             vec![[3].as_slice(), [5].as_slice(), [4].as_slice()]
         );
+        assert_eq!(
+            Partition::singletons([3, 5, 3]),
+            Err(PartitionError::DuplicateElement)
+        );
+        assert_eq!(Partition::<u32>::singletons([]).unwrap().num_parts(), 0);
     }
 
     #[test]
