@@ -30,6 +30,7 @@ from qiskit._accelerate.synthesis.multi_controlled import (
     synth_mcx_noaux_sp22 as synth_mcx_noaux_sp22_rs,
     synth_mcx_1_kg24 as synth_mcx_1_kg24_rs,
     synth_mcx_2_kg24 as synth_mcx_2_kg24_rs,
+    synth_mcx_1_nzs24 as synth_mcx_1_nzs24_rs,
 )
 from .gray_code import gray_code_chain
 from qiskit.synthesis.multi_controlled.mcp_synthesis import (
@@ -543,6 +544,79 @@ def synth_mcx_2_dirty_kg24(num_ctrl_qubits: int) -> QuantumCircuit:
 
     return QuantumCircuit._from_circuit_data(
         synth_mcx_2_kg24_rs(num_ctrl_qubits, False), legacy_qubits=True
+    )
+
+
+def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
+    r"""
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single dirty ancilla.
+    The construction builds on the notion of conditionally-clean ancillas, allowing the ancilla to
+    be dirty if the unitary U that is applied conditionally adheres to :math:`U^2 = I`.
+    The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24` as a large portion of the circuit is applied twice to restore the dirty ancilla.
+
+    For :math:`k \leq 4` the function falls back to explicit gate decomposition.
+
+    The construction is described in theorem 1 and corollary 3 in [1].
+
+    Args:
+        num_ctrl_qubits: The number of control qubits.
+
+    Returns:
+        The synthesized quantum circuit.
+
+    Raises:
+        QiskitError: if ``num_ctrl_qubits`` is illegal.
+
+    References:
+        1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
+        `arxiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
+
+    See also:
+        :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`
+            The same construction with a clean ancilla.
+    """
+    if num_ctrl_qubits < 0:
+        raise QiskitError(
+            "synth_mcx_1_clean_nzs24 cannot be called with a negative number of control qubits."
+        )
+
+    return QuantumCircuit._from_circuit_data(
+        synth_mcx_1_nzs24_rs(num_ctrl_qubits, False), legacy_qubits=True
+    )
+
+
+def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
+    r"""
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single clean ancilla.
+    For :math:`k \leq 4` the function falls back to explicit gate decomposition.
+
+    The construction is described in theorem 1 in [1].
+
+    Args:
+        num_ctrl_qubits: The number of control qubits.
+
+    Returns:
+        The synthesized quantum circuit.
+
+    Raises:
+        QiskitError: if ``num_ctrl_qubits`` is illegal.
+
+    References:
+        1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
+        `arxiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
+
+    See also:
+        :func:`~qiskit.synthesis.synth_mcx_1_dirty_nzs24`
+            The same construction with a dirty ancilla.
+    """
+
+    if num_ctrl_qubits < 0:
+        raise QiskitError(
+            "synth_mcx_1_dirty_nzs24 cannot be called with a negative number of control qubits."
+        )
+
+    return QuantumCircuit._from_circuit_data(
+        synth_mcx_1_nzs24_rs(num_ctrl_qubits, True), legacy_qubits=True
     )
 
 
