@@ -17,7 +17,7 @@ Kraus representation of a Quantum Channel.
 from __future__ import annotations
 import copy
 import math
-from numbers import Number
+from numbers import Complex, Number
 import numpy as np
 
 from qiskit import circuit
@@ -310,7 +310,7 @@ class Kraus(QuantumChannel):
         ret = copy.copy(self)
         # If the number is complex we need to convert to general
         # kraus channel so we multiply via Choi representation
-        if isinstance(other, complex) or other < 0:
+        if isinstance(other, Complex) or other < 0:
             # Convert to Choi-matrix
             ret._data = Kraus(Choi(self)._multiply(other))._data
             return ret
