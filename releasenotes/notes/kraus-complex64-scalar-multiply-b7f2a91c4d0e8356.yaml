@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed an issue where multiplying a :class:`~qiskit.quantum_info.Kraus`
+    channel by a NumPy complex scalar such as ``np.complex64(1j)`` silently
+    returned a zero channel. The scalar check now recognizes NumPy complex
+    types, so they are routed through the Choi representation instead of the
+    real branch where ``math.sqrt`` discarded the imaginary part.
+    Fixes `#17720 <https://github.com/Qiskit/qiskit/issues/17720>`__.

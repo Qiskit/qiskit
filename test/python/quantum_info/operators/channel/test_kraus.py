@@ -19,7 +19,7 @@ from numpy.testing import assert_allclose
 
 from qiskit import QiskitError
 from qiskit.quantum_info.states import DensityMatrix
-from qiskit.quantum_info import Kraus, Operator
+from qiskit.quantum_info import Kraus, Operator, Choi
 from .channel_test_case import ChannelTestCase
 
 
@@ -437,6 +437,15 @@ class TestKraus(ChannelTestCase):
         self.assertEqual(rho & chan, targ)
         chan = val * chan2
         self.assertEqual(rho & chan, targ)
+
+    def test_multiply_complex_scalar(self):
+        """Test multiply by a numpy complex scalar keeps the coefficient."""
+        kraus = Kraus(np.array([[1, 0], [0, 1]], dtype=np.complex128))
+        for val in [np.complex64(1j), np.complex128(1j), complex(0, 1)]:
+            chan = kraus * val
+            # A complex scalar must not be routed through the real branch,
+            # where math.sqrt() would discard the imaginary part.
+            assert_allclose(Choi(chan).data, val * Choi(kraus).data)
 
     def test_multiply_except(self):
         """Test multiply method raises exceptions."""
