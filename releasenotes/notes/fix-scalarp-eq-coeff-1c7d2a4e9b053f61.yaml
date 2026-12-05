@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Fixed :class:`~qiskit.quantum_info.ScalarOp` equality so two operators with
+    the same dimensions but different coefficients are no longer reported as
+    equal. Previously ``__eq__`` only compared the type and dimensions and
+    ignored ``coeff``, so ``ScalarOp(2, 0) == ScalarOp(2, 1)`` returned ``True``
+    even though the operators differ, disagreeing with ``to_operator()``.
+
+    See `#17721 <https://github.com/Qiskit/qiskit/issues/17721>`__.

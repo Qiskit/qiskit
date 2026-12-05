@@ -81,6 +81,35 @@ class TestScalarOpInit(ScalarOpTestCase):
 class TestScalarOpMethods(ScalarOpTestCase):
     """Test ScalarOp methods"""
 
+    @combine(coeff=[1, 2.5, -1j, 1 + 1j])
+    def test_equal_coeff(self, coeff):
+        """Two ScalarOps with the same dims and coeff compare equal"""
+        self.assertEqual(ScalarOp(3, coeff=coeff), ScalarOp(3, coeff=coeff))
+
+    @combine(coeff1=[0, 1, 2.5, -1j], coeff2=[3, -2, -2.5, 1j])
+    def test_unequal_coeff(self, coeff1, coeff2):
+        """ScalarOps that differ only in coeff are not equal"""
+        self.assertNotEqual(ScalarOp(3, coeff=coeff1), ScalarOp(3, coeff=coeff2))
+
+    def test_unequal_coeff_conjugate(self):
+        """A coeff and its conjugate are not equal"""
+        self.assertNotEqual(ScalarOp(2, coeff=1j), ScalarOp(2, coeff=-1j))
+
+    def test_equal_matches_to_operator(self):
+        """== agrees with comparing the converted Operators"""
+        left = ScalarOp(2, coeff=0)
+        right = ScalarOp(2, coeff=1)
+        self.assertNotEqual(left, right)
+        self.assertNotEqual(left.to_operator(), right.to_operator())
+
+    def test_unequal_dims(self):
+        """ScalarOps on different dims are not equal"""
+        self.assertNotEqual(ScalarOp(2, coeff=1), ScalarOp(3, coeff=1))
+
+    def test_unequal_types(self):
+        """A ScalarOp is not equal to an Operator"""
+        self.assertNotEqual(ScalarOp(2, coeff=1), Operator(np.eye(2)))
+
     @combine(dims=[2, 4, 5, (2, 3), (3, 2)], coeff=[0, 1, 2.1 - 3.1j])
     def test_to_operator(self, dims, coeff):
         """Test to_matrix and to_operator methods (dims={dims}, coeff={coeff})"""

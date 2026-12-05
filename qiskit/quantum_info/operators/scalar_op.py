@@ -66,6 +66,18 @@ class ScalarOp(LinearOp):
         """Return the coefficient"""
         return self._coeff
 
+    def __eq__(self, other):
+        """Test if two ScalarOps are equal.
+
+        Two ``ScalarOp``s are equal if they act on the same dimensions and have
+        the same coefficient. This refines the base-class check, which only
+        compares the type and dimensions, so ``ScalarOp(2, 0)`` and
+        ``ScalarOp(2, 1)`` are no longer reported as equal.
+        """
+        if not super().__eq__(other):
+            return False
+        return np.isclose(self.coeff, other.coeff)
+
     def conjugate(self):
         ret = self.copy()
         ret._coeff = np.conjugate(self.coeff)
