@@ -198,7 +198,7 @@ Bool())
     operand = lift(operand)
     coerced_operand = _coerce_lossless(operand, types.Bool())
     if coerced_operand is None:
-        raise TypeError(f"cannot apply ({operand}) '{Unary.Op.LOGIC_NOT}' to type '{operand.type}'")
+        raise TypeError(f"cannot apply '{Unary.Op.LOGIC_NOT}' to type '{operand.type}'")
     return Unary(Unary.Op.LOGIC_NOT, coerced_operand, coerced_operand.type)
 
 
