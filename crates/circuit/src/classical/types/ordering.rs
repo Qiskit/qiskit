@@ -43,8 +43,7 @@ static CK_NONE: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
 /// The Rust-side enum indicating a [Ordering] expression's kind.
 ///
 /// WARNING: If you add more, **be sure to update**
-/// the implementations of [ALL_ORDERINGS], [register_python],
-/// and [::bytemuck::CheckedBitPattern] below.
+/// the implementations of [ALL_ORDERINGS] and [register_python] below.
 ///
 /// Enumeration listing the possible relations between two types.  Types only have a partial
 /// ordering, so it's possible for two types to have no sub-typing relationship.
@@ -73,20 +72,12 @@ const ALL_ORDERINGS: &[Ordering] = &[
     Ordering::None,
 ];
 
-unsafe impl ::bytemuck::CheckedBitPattern for Ordering {
-    type Bits = u8;
-
-    fn is_valid_bit_pattern(bits: &Self::Bits) -> bool {
-        *bits > 0 && *bits < 5
-    }
-}
-
 /// Get the ordering relationship between the two types as an enumeration value.
 pub fn order(left: Type, right: Type) -> Ordering {
     match(left, right) {
         // Bool <-> Bool
         (Type::Bool, Type::Bool) |
-        // Float <-> Float
+        // Float <-> Float 
         (Type::Float, Type::Float) |
         // Duration <-> Duration
         (Type::Duration, Type::Duration) => Ordering::Equal,
@@ -164,9 +155,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Ordering {
             Ordering::Greater => Ok(Ordering::Greater),
             Ordering::None => Ok(Ordering::None),
         }
-        // is this faster / better?
-        // let val = ob.getattr(intern!(ob.py(), "int"))?;
-        // Ok(bytemuck::checked::cast(val.extract::<u8>()?))
     }
 }
 
@@ -343,15 +331,17 @@ fn _py_ord_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
         return Ok(true);
     }
 
+    let is_valid = |value: u8| ALL_ORDERINGS.iter().any(|&kind| kind as u8 == value);
+
     // Accept raw integer
     if let Ok(v) = obj.extract::<u8>() {
-        return Ok(bytemuck::checked::try_cast::<u8, Ordering>(v).is_ok());
+        return Ok(is_valid(v));
     }
 
     // Anything with a `.value` attribute
     if let Ok(val) = obj.getattr("value") {
         if let Ok(v) = val.extract::<u8>() {
-            return Ok(bytemuck::checked::try_cast::<u8, Ordering>(v).is_ok());
+            return Ok(is_valid(v));
         }
     }
 
@@ -483,8 +473,7 @@ fn py_greater(left: Type, right: Type) -> PyResult<Type> {
 /// The Rust-side enum indicating a [CastKind] expression's kind.
 ///
 /// WARNING: If you add more, **be sure to update**
-/// the implementations of [ALL_CAST_KINDS], [register_python],
-/// and [::bytemuck::CheckedBitPattern] below.
+/// the implementations of [ALL_CAST_KINDS] and [register_python] below.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Hash)]
 pub enum CastKind {
@@ -513,14 +502,6 @@ const ALL_CAST_KINDS: &[CastKind] = &[
     CastKind::Dangerous,
     CastKind::None,
 ];
-
-unsafe impl ::bytemuck::CheckedBitPattern for CastKind {
-    type Bits = u8;
-
-    fn is_valid_bit_pattern(bits: &Self::Bits) -> bool {
-        *bits > 0 && *bits < 6
-    }
-}
 
 /// Determine the sort of cast that is required to move from the left type to the right type.
 pub fn cast_kind(from: Type, to: Type) -> CastKind {
@@ -588,9 +569,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for CastKind {
             CastKind::Dangerous => Ok(CastKind::Dangerous),
             CastKind::None => Ok(CastKind::None),
         }
-        // is this faster / better?
-        // let val = ob.getattr(intern!(ob.py(), "int"))?;
-        // Ok(bytemuck::checked::cast(val.extract::<u8>()?))
     }
 }
 
@@ -778,15 +756,17 @@ fn _py_ck_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
         return Ok(true);
     }
 
+    let is_valid = |value: u8| ALL_CAST_KINDS.iter().any(|&kind| kind as u8 == value);
+
     // Accept raw integer
     if let Ok(v) = obj.extract::<u8>() {
-        return Ok(bytemuck::checked::try_cast::<u8, CastKind>(v).is_ok());
+        return Ok(is_valid(v));
     }
 
     // Anything with a `.value` attribute
     if let Ok(val) = obj.getattr("value") {
         if let Ok(v) = val.extract::<u8>() {
-            return Ok(bytemuck::checked::try_cast::<u8, CastKind>(v).is_ok());
+            return Ok(is_valid(v));
         }
     }
 
