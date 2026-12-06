@@ -1,6 +1,8 @@
 features_c:
   - |
-    Added the ``wire_order`` and ``wire_order_len`` fields to
-    :c:struct:`QkCircuitDrawerConfig`. These fields allow callers to customize
-    the displayed order of qubit and classical-bit wires in text circuit
-    drawings produced by :c:func:`qk_circuit_draw`.
+    Added the ``qubit_wire_order`` and ``clbit_wire_order`` fields to
+    :c:struct:`QkCircuitDrawerConfig`. These fields accept permutations of the
+    circuit's qubit and classical-bit indices, respectively, allowing callers
+    to customize the displayed wire order in text circuit drawings produced by
+    :c:func:`qk_circuit_draw`. If either permutation is invalid,
+    :c:func:`qk_circuit_draw` returns ``NULL``.

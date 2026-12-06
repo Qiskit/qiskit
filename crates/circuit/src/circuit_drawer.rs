@@ -24,11 +24,25 @@ use lexical_write_float::{self, format::STANDARD};
 use std::f64::consts::PI;
 use std::fmt::Debug;
 use std::ops::Index;
+use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The default number of characters at which barrier labels are truncated.
 pub const DEFAULT_BARRIER_LABEL_LEN: usize = 16;
+
+/// An error raised while drawing a circuit.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum CircuitDrawerError {
+    /// A custom wire order is not a permutation of all bits of the corresponding type.
+    #[error("invalid {bit_type} wire order: expected a permutation of 0..{expected_len}")]
+    InvalidWireOrder {
+        /// The type of bit being ordered.
+        bit_type: &'static str,
+        /// The required number of entries in the permutation.
+        expected_len: usize,
+    },
+}
 
 /// Draw the [CircuitData] object as string.
 ///
@@ -42,18 +56,19 @@ pub const DEFAULT_BARRIER_LABEL_LEN: usize = 16;
 ///   number is exceeded, the label is truncated at that number and '...' is appended.
 ///   Use 0 to apply the default of [DEFAULT_BARRIER_LABEL_LEN] characters.
 /// * idle_wires: If false, removes unused wires from the circuit
-/// * reverse_bits: If true, reverses the order of the qubit and classical bit wires.
-/// * wire_order: An optional permutation of the qubit wires, or of all qubit and classical-bit
-///   wires. Qubit indices occupy `0..circuit.num_qubits()` and classical-bit indices follow them.
+/// * reverse_bits: If true, reverses the order of the qubit and classical bit wires. This is
+///   ignored when a non-empty custom qubit or classical-bit wire order is supplied.
+/// * qubit_wire_order: An optional permutation of all qubit indices.
+/// * clbit_wire_order: An optional permutation of all classical-bit indices.
 ///
 /// # Returns:
 ///
 /// The String representation of the circuit.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if `reverse_bits` and `wire_order` are both set. Also panics if `wire_order` is not a
-/// permutation of either all qubit indices or all qubit and classical-bit indices.
+/// Returns [CircuitDrawerError::InvalidWireOrder] if either custom order is not a permutation of
+/// all bits of its corresponding type.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_circuit(
     circuit: &CircuitData,
@@ -63,17 +78,24 @@ pub fn draw_circuit(
     barrier_label_len: usize,
     idle_wires: bool,
     reverse_bits: bool,
-    wire_order: Option<&[usize]>,
-) -> String {
+    qubit_wire_order: Option<&[usize]>,
+    clbit_wire_order: Option<&[usize]>,
+) -> Result<String, CircuitDrawerError> {
+    validate_wire_order(qubit_wire_order, circuit.num_qubits(), "qubit")?;
+    validate_wire_order(clbit_wire_order, circuit.num_clbits(), "classical-bit")?;
+
+    let has_custom_order = qubit_wire_order.is_some_and(|order| !order.is_empty())
+        || clbit_wire_order.is_some_and(|order| !order.is_empty());
+    let reverse_bits = reverse_bits && !has_custom_order;
     // Matching the Python drawers, explicitly ordering classical bits disables register bundling.
-    let cregbundle =
-        cregbundle && wire_order.is_none_or(|order| order.len() <= circuit.num_qubits());
+    let cregbundle = cregbundle && clbit_wire_order.is_none_or(|order| order.is_empty());
     let vis_mat = VisualizationMatrix::from_circuit(
         circuit,
         cregbundle,
         idle_wires,
         reverse_bits,
-        wire_order,
+        qubit_wire_order,
+        clbit_wire_order,
     );
 
     let barrier_label_len = if barrier_label_len != 0 {
@@ -125,7 +147,7 @@ pub fn draw_circuit(
     {
         output.pop();
     }
-    output
+    Ok(output)
 }
 
 /// Return a list of layers containing instructions whose visual wire ranges do not overlap.
@@ -607,7 +629,8 @@ impl<'a> VisualizationMatrix<'a> {
         bundle_cregs: bool,
         idle_wires: bool,
         reverse_bits: bool,
-        wire_order: Option<&[usize]>,
+        qubit_wire_order: Option<&[usize]>,
+        clbit_wire_order: Option<&[usize]>,
     ) -> Self {
         let mut vis_matrix = VisualizationMatrix {
             layers: Vec::new(),
@@ -619,16 +642,13 @@ impl<'a> VisualizationMatrix<'a> {
         };
         let is_idle = vis_matrix.get_idle_wires(circuit);
 
-        assert!(
-            !(reverse_bits && wire_order.is_some()),
-            "reverse_bits and wire_order cannot both be set"
+        (vis_matrix.qubit_map, vis_matrix.num_qubit_wires) = Self::build_qubit_wires_map(
+            circuit,
+            &is_idle,
+            idle_wires,
+            reverse_bits,
+            qubit_wire_order,
         );
-        if let Some(wire_order) = wire_order {
-            validate_wire_order(circuit, wire_order);
-        }
-
-        (vis_matrix.qubit_map, vis_matrix.num_qubit_wires) =
-            Self::build_qubit_wires_map(circuit, &is_idle, idle_wires, reverse_bits, wire_order);
         (vis_matrix.clbit_map, vis_matrix.num_clbit_wires) = Self::build_clbit_wires_map(
             circuit,
             &is_idle,
@@ -636,7 +656,7 @@ impl<'a> VisualizationMatrix<'a> {
             idle_wires,
             bundle_cregs,
             reverse_bits,
-            wire_order,
+            clbit_wire_order,
         );
 
         let num_wires = vis_matrix.num_qubit_wires + vis_matrix.num_clbit_wires;
@@ -717,7 +737,7 @@ impl<'a> VisualizationMatrix<'a> {
         is_idle: &[bool],
         idle_wires: bool,
         reverse_bits: bool,
-        wire_order: Option<&[usize]>,
+        qubit_wire_order: Option<&[usize]>,
     ) -> (Vec<Option<usize>>, usize) {
         let num_qubits = circuit.num_qubits();
         let mut qubit_map = vec![None; num_qubits];
@@ -729,8 +749,8 @@ impl<'a> VisualizationMatrix<'a> {
             }
         };
 
-        if let Some(wire_order) = wire_order {
-            for &idx in wire_order.iter().filter(|&&idx| idx < num_qubits) {
+        if let Some(qubit_wire_order) = qubit_wire_order {
+            for &idx in qubit_wire_order {
                 add_qubit(idx);
             }
         } else if reverse_bits {
@@ -755,7 +775,7 @@ impl<'a> VisualizationMatrix<'a> {
         idle_wires: bool,
         bundle_cregs: bool,
         reverse_bits: bool,
-        wire_order: Option<&[usize]>,
+        clbit_wire_order: Option<&[usize]>,
     ) -> (Vec<Option<usize>>, usize) {
         let num_clbits = circuit.num_clbits();
         let mut clbit_map = vec![None; num_clbits];
@@ -792,12 +812,9 @@ impl<'a> VisualizationMatrix<'a> {
             }
         };
 
-        if let Some(wire_order) = wire_order.filter(|order| order.len() > circuit.num_qubits()) {
-            for &idx in wire_order
-                .iter()
-                .filter(|&&idx| idx >= circuit.num_qubits())
-            {
-                add_clbit(idx - circuit.num_qubits());
+        if let Some(clbit_wire_order) = clbit_wire_order {
+            for &idx in clbit_wire_order {
+                add_clbit(idx);
             }
         } else if reverse_bits {
             for idx in (0..num_clbits).rev() {
@@ -846,23 +863,32 @@ impl<'a> VisualizationMatrix<'a> {
     }
 }
 
-/// Validate that `wire_order` contains either every qubit index or every wire index exactly once.
-fn validate_wire_order(circuit: &CircuitData, wire_order: &[usize]) {
-    let num_qubits = circuit.num_qubits();
-    let num_wires = num_qubits + circuit.num_clbits();
-    let expected_len = if wire_order.len() == num_qubits {
-        num_qubits
-    } else if wire_order.len() == num_wires {
-        num_wires
-    } else {
-        panic!("wire_order must contain either all {num_qubits} qubits or all {num_wires} wires");
+/// Validate that a wire order contains every bit index exactly once.
+fn validate_wire_order(
+    wire_order: Option<&[usize]>,
+    expected_len: usize,
+    bit_type: &'static str,
+) -> Result<(), CircuitDrawerError> {
+    let Some(wire_order) = wire_order else {
+        return Ok(());
     };
+    if wire_order.len() != expected_len {
+        return Err(CircuitDrawerError::InvalidWireOrder {
+            bit_type,
+            expected_len,
+        });
+    }
     let mut seen = vec![false; expected_len];
     for &idx in wire_order {
-        assert!(idx < expected_len, "wire_order index {idx} is out of range");
-        assert!(!seen[idx], "wire_order index {idx} appears more than once");
+        if idx >= expected_len || seen[idx] {
+            return Err(CircuitDrawerError::InvalidWireOrder {
+                bit_type,
+                expected_len,
+            });
+        }
         seen[idx] = true;
     }
+    Ok(())
 }
 
 impl<'a> Index<usize> for VisualizationMatrix<'a> {
@@ -1876,31 +1902,11 @@ mod tests {
     #[cfg(feature = "cache_pygates")]
     use std::sync::OnceLock;
 
-    fn draw_default(
-        circuit: &CircuitData,
-        cregbundle: bool,
-        mergewires: bool,
-        fold: Option<usize>,
-        barrier_label_len: usize,
-        idle_wires: bool,
-        reverse_bits: bool,
-    ) -> String {
-        super::draw_circuit(
-            circuit,
-            cregbundle,
-            mergewires,
-            fold,
-            barrier_label_len,
-            idle_wires,
-            reverse_bits,
-            None,
-        )
-    }
-
     #[test]
     fn test_empty_circuit() {
         let circuit = CircuitData::new(None, None, Param::Float(0.5)).unwrap();
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, false, None, None).unwrap();
 
         assert_eq!("global phase: 0.5", result.trim_end());
     }
@@ -1908,7 +1914,8 @@ mod tests {
     #[test]
     fn test_empty_circuit_zero_phase() {
         let circuit = CircuitData::new(None, None, Param::Float(0.0)).unwrap();
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, false, None, None).unwrap();
 
         assert_eq!("", result.trim_end());
     }
@@ -1951,7 +1958,7 @@ mod tests {
     fn test_creg_bundle() {
         let circuit = basic_circuit();
 
-        let result = draw_default(&circuit, true, false, None, 0, true, false);
+        let result = draw_circuit(&circuit, true, false, None, 0, true, false, None, None).unwrap();
 
         let expected = "
       ┌───┐
@@ -1974,7 +1981,7 @@ c2: 2/══════════
     fn test_merge_wires() {
         let circuit = basic_circuit();
 
-        let result = draw_default(&circuit, false, true, None, 0, true, false);
+        let result = draw_circuit(&circuit, false, true, None, 0, true, false, None, None).unwrap();
         let expected = "
       ┌───┐
  q_0: ┤ H ├──■──
@@ -2024,7 +2031,18 @@ c2_1: ══════════
         };
         circuit.push(inst).unwrap();
 
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
    ┌───┐┌─┐
 q: ┤ H ├┤M├
@@ -2067,7 +2085,18 @@ c: ══════╩═
             .push_standard_gate(StandardGate::H, &[], &[Qubit::new(1)])
             .unwrap();
 
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
       ┌───┐
    q: ┤ H ├
@@ -2102,7 +2131,8 @@ cr_1: ═════
             .push_standard_gate(StandardGate::CZ, &[], &[Qubit::new(0), Qubit::new(1)])
             .unwrap();
 
-        let result = draw_default(&circuit, false, false, Some(10), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(10), 0, true, false, None, None).unwrap();
         let expected = "
       ┌───┐     »
  q_0: ┤ H ├──■──»
@@ -2167,7 +2197,8 @@ c2_1: ══════════»
         let mut inst_clone = circuit.data()[0].clone();
         inst_clone.label = Some(Box::new("my_ch".to_string()));
         circuit.push(inst_clone).unwrap();
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, false, None, None).unwrap();
         let expected = "
           ┌────────────┐┌───────────────┐
 q_0: ──■──┤0           ├┤0              ├────■────
@@ -2296,7 +2327,8 @@ q_1: ┤ H ├┤1           ├┤1              ├┤ my_ch ├
             py_op: OnceLock::new(),
         };
         circuit.push(inst).unwrap();
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, false, None, None).unwrap();
         let expected = "
           ┌─────────┐                  ┌────────────────────┐┌──────────┐»
 q_0: ─────┤ Unitary ├──────────────────┤0                   ├┤2         ├»
@@ -2350,7 +2382,8 @@ q_3: ──────────────────────┤1     
                 .collect::<Vec<Param>>();
             circuit.push_standard_gate(op, &params, &qubits).unwrap();
         }
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, false, None, None).unwrap();
         let expected = "
      ┌───┐  ┌───────────┐      ┌─────┐   ┌─────┐ ┌───────────────────────┐          »
 q_0: ┤ Y ├──┤ Rx(3.141) ├──────┤ Sdg ├───┤ Tdg ├─┤ U3(3.141,3.141,3.141) ├──■───────»
@@ -2437,7 +2470,7 @@ q_4: ─────────────────────────
     fn test_global_phase() {
         let mut circuit = basic_circuit();
         circuit.set_global_phase_param(3.14.into()).unwrap();
-        let result = draw_default(&circuit, true, false, None, 0, true, false);
+        let result = draw_circuit(&circuit, true, false, None, 0, true, false, None, None).unwrap();
 
         let expected = "
 global phase: 3.14
@@ -2464,7 +2497,8 @@ c2: 2/══════════
                 ParameterExpression::from_symbol(Symbol::standalone("ϕ".to_owned(), None)),
             )))
             .unwrap();
-        let result = draw_default(&circuit, true, false, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, true, false, Some(80), 0, true, false, None, None).unwrap();
 
         let expected = "
 global phase: ϕ
@@ -2506,7 +2540,18 @@ c2: 2/══════════
                 &[Qubit(0), Qubit(1)],
             )
             .unwrap();
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
      ┌─────────┐┌────────────┐┌─────────┐
 q_0: ┤0        ├┤0           ├┤0        ├
@@ -2593,7 +2638,18 @@ q_1: ┤1        ├┤1           ├┤1        ├
             circuit.push(inst).unwrap();
         }
 
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
           ┌────────────────┐┌────────────────┐┌────────────────┐┌────────────────┐┌───────────────┐ ░  ░ »
 q_0: ─|0>─┤ Delay(2.1[ns]) ├┤ Delay(2.1[ps]) ├┤ Delay(2.1[us]) ├┤ Delay(2.1[ms]) ├┤ Delay(2.1[s]) ├─░──░─»
@@ -2670,7 +2726,18 @@ c_3: ═════════════════════════
                 &[Qubit(0), Qubit(1)],
             )
             .unwrap();
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
      ┌─────────┐┌─────────────┐┌─────────┐
 q_0: ┤0        ├┤0            ├┤0        ├
@@ -2711,7 +2778,18 @@ q_1: ┤1        ├┤1            ├┤1        ├
                 &[Qubit(0), Qubit(1)],
             )
             .unwrap();
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
                ┌──────────┐            ┌───────────┐┌─────────┐
 q_0: ──────────┤0         ├────────────┤0          ├┤0        ├
@@ -2764,7 +2842,7 @@ q_1: ┤ Ry(🎩) ├┤1         ├─┤ 💶🔉(🎩) ├─┤1          �
             )
             .unwrap();
 
-        let result = draw_default(&circuit, true, true, None, 0, true, false);
+        let result = draw_circuit(&circuit, true, true, None, 0, true, false, None, None).unwrap();
         let expected = "
 global phase: 4π/5
       ┌────────────┐ ┌────────────┐ ┌───────────────┐
@@ -2928,7 +3006,8 @@ q_1: ┤ Rz(1.2346e8) ├┤ Rx(0.12346) ├┤ Rx(1.2346e-5) ├┤ Rx(2π/3) �
             )
             .unwrap();
 
-        let result = draw_default(&circuit, true, true, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, true, true, Some(80), 0, true, false, None, None).unwrap();
         let expected = "
                       ┌────────────┐┌──────────────┐
  q_0: ────────────────┤0 Z         ├┤0  Z          ├
@@ -3011,7 +3090,8 @@ q_10: ────────────────────────�
             )
             .unwrap();
 
-        let result = draw_default(&circuit, true, true, Some(80), 0, true, false);
+        let result =
+            draw_circuit(&circuit, true, true, Some(80), 0, true, false, None, None).unwrap();
         let expected = "
       ┌───────────┐
 qr_0: ┤0 I        ├───────────────────
@@ -3046,7 +3126,18 @@ cr: 3/══════╩══════════╩══════�
 
         build(&mut circuit);
 
-        let result = draw_default(&circuit, false, mergewires, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            mergewires,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(result, expected);
     }
 
@@ -3190,7 +3281,18 @@ q_3: ┤ X ├─■─────────────────┤ X ├
         let circuit = labeled_barrier_circuit();
         // A `barrier_label_len` of 0 selects the default of
         // `DEFAULT_BARRIER_LABEL_LEN` characters.
-        let result = draw_default(&circuit, false, false, Some(100), 0, false, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
      ┌───┐ short       a_very_long_barr...
 q_0: ┤ H ├───░─────■────────────░──────────
@@ -3209,7 +3311,18 @@ q_2: ────────░────────────────
     #[test]
     fn test_barrier_label_custom_truncation() {
         let circuit = labeled_barrier_circuit();
-        let result = draw_default(&circuit, false, false, Some(100), 5, false, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            5,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
      ┌───┐ short       a_ver...
 q_0: ┤ H ├───░─────■──────░─────
@@ -3245,7 +3358,18 @@ q_2: ────────░────────────────
             py_op: OnceLock::new(),
         };
         circuit.push(inst).unwrap();
-        let result = draw_default(&circuit, false, false, Some(100), 0, true, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            0,
+            true,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
 
 q_0: ─────────
@@ -3278,7 +3402,18 @@ q_2: ────░────
             py_op: OnceLock::new(),
         };
         circuit.push(inst).unwrap();
-        let result = draw_default(&circuit, false, false, Some(100), 16, false, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(100),
+            16,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
       0123456789abcdef
 q_0: ────────░─────────
@@ -3361,7 +3496,18 @@ q_0: ────────░─────────
                 &[Clbit(6)],
             )
             .unwrap();
-        let result = draw_default(&circuit, false, false, Some(80), 0, false, false);
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(80),
+            0,
+            false,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
         let expected = "
                                 ┌─┐         ┌────────┐
 q0_0: ──■────■──────────────────┤M├─■───────┤0 Z     ├
@@ -3386,7 +3532,8 @@ c2_1: ════════════════════════�
 ";
         assert_eq!(result, expected.trim_start_matches("\n"));
 
-        let result_creg_bundle = draw_default(&circuit, true, true, Some(80), 0, false, false);
+        let result_creg_bundle =
+            draw_circuit(&circuit, true, true, Some(80), 0, false, false, None, None).unwrap();
         let expected_creg_bundle = "
                                 ┌─┐         ┌────────┐
 q0_0: ──■────■──────────────────┤M├─■───────┤0 Z     ├
@@ -3435,7 +3582,8 @@ c2: 3/════════════════════════�
             )
             .unwrap();
 
-        let result = draw_default(&circuit, false, false, Some(80), 0, true, true);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, true, true, None, None).unwrap();
         let expected = "
           ┌───┐┌─┐
 q_2: ─────┤ X ├┤M├
@@ -3477,7 +3625,8 @@ c_0: ═══════════╩═
             )
             .unwrap();
 
-        let result = draw_default(&circuit, false, false, Some(80), 0, false, true);
+        let result =
+            draw_circuit(&circuit, false, false, Some(80), 0, false, true, None, None).unwrap();
         let expected = "
           ┌─┐
 q_3: ─────┤M├
@@ -3517,7 +3666,8 @@ c_1: ══════╩═
                 .unwrap();
         }
 
-        let result = draw_default(&circuit, true, false, Some(80), 0, true, true);
+        let result =
+            draw_circuit(&circuit, true, false, Some(80), 0, true, true, None, None).unwrap();
         let expected = "
       ┌───┐┌─┐┌─┐
    q: ┤ H ├┤M├┤M├
@@ -3566,7 +3716,9 @@ c0: 2/══════╩════
             true,
             false,
             Some(&[2, 0, 1]),
-        );
+            None,
+        )
+        .unwrap();
         let expected = "
      ┌───┐┌─┐
 q_2: ┤ X ├┤M├
@@ -3616,8 +3768,10 @@ c_1: ════════
             0,
             true,
             false,
-            Some(&[2, 0, 1, 4, 3]),
-        );
+            Some(&[2, 0, 1]),
+            Some(&[1, 0]),
+        )
+        .unwrap();
         let expected = "
      ┌───┐┌─┐
 q_2: ┤ X ├┤M├
@@ -3663,7 +3817,8 @@ c_0: ══════╩═
             false,
             false,
             false,
-            Some(&[2, 3, 0, 1, 6, 5, 4]),
+            Some(&[2, 3, 0, 1]),
+            Some(&[2, 1, 0]),
         );
 
         assert_eq!(vis_matrix.qubit_map, [None, Some(1), None, Some(0)]);
@@ -3671,16 +3826,35 @@ c_0: ══════╩═
     }
 
     #[test]
-    #[should_panic(expected = "reverse_bits and wire_order cannot both be set")]
-    fn test_wire_order_with_reverse_bits() {
+    fn test_wire_order_overrides_reverse_bits() {
         let circuit = CircuitData::new(
-            Some(vec![ShareableQubit::new_anonymous()]),
-            None,
+            Some(vec![
+                ShareableQubit::new_anonymous(),
+                ShareableQubit::new_anonymous(),
+            ]),
+            Some(vec![
+                ShareableClbit::new_anonymous(),
+                ShareableClbit::new_anonymous(),
+            ]),
             Param::Float(0.0),
         )
         .unwrap();
 
-        _ = VisualizationMatrix::from_circuit(&circuit, false, true, true, Some(&[0]));
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(80),
+            0,
+            true,
+            true,
+            Some(&[0, 1]),
+            None,
+        )
+        .unwrap();
+
+        assert!(result.find("q_0:").unwrap() < result.find("q_1:").unwrap());
+        assert!(result.find("c_0:").unwrap() < result.find("c_1:").unwrap());
     }
 
     #[test]
@@ -3690,19 +3864,53 @@ c_0: ══════╩═
                 ShareableQubit::new_anonymous(),
                 ShareableQubit::new_anonymous(),
             ]),
-            None,
+            Some(vec![
+                ShareableClbit::new_anonymous(),
+                ShareableClbit::new_anonymous(),
+            ]),
             Param::Float(0.0),
         )
         .unwrap();
 
         for wire_order in [&[0][..], &[0, 0][..], &[0, 2][..]] {
-            assert!(
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    validate_wire_order(&circuit, wire_order)
-                }))
-                .is_err()
+            assert_eq!(
+                draw_circuit(
+                    &circuit,
+                    false,
+                    false,
+                    Some(80),
+                    0,
+                    true,
+                    false,
+                    Some(wire_order),
+                    None,
+                )
+                .unwrap_err(),
+                CircuitDrawerError::InvalidWireOrder {
+                    bit_type: "qubit",
+                    expected_len: 2,
+                }
             );
         }
+
+        assert_eq!(
+            draw_circuit(
+                &circuit,
+                false,
+                false,
+                Some(80),
+                0,
+                true,
+                false,
+                None,
+                Some(&[0, 0]),
+            )
+            .unwrap_err(),
+            CircuitDrawerError::InvalidWireOrder {
+                bit_type: "classical-bit",
+                expected_len: 2,
+            }
+        );
     }
 
     #[test]
@@ -3726,7 +3934,8 @@ c_0: ══════╩═
             )
             .unwrap();
 
-        let result = draw_default(&circuit, true, false, Some(80), 0, false, false);
+        let result =
+            draw_circuit(&circuit, true, false, Some(80), 0, false, false, None, None).unwrap();
         let expected = "
 global phase: 0.9
      ┌───┐┌─┐

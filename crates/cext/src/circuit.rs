@@ -2958,13 +2958,15 @@ pub struct CircuitDrawerConfig {
     barrier_label_len: usize,
     /// If `false`, removes unused wires from the circuit
     idle_wires: bool,
-    /// If `true`, reverses the order of the qubit and classical bit wires.
+    /// If `true`, reverses the order of the qubit and classical bit wires. This is ignored when
+    /// either wire-order field points to a non-empty array.
     reverse_bits: bool,
-    /// Optional wire ordering. Qubit indices occupy ``0..num_qubits`` and classical-bit
-    /// indices occupy ``num_qubits..num_qubits + num_clbits``. Set to NULL when unused.
-    wire_order: *const u32,
-    /// The number of entries in ``wire_order``. Set to 0 when ``wire_order`` is NULL.
-    wire_order_len: usize,
+    /// An optional permutation of all qubit indices. This must point to an array with
+    /// ``qk_circuit_num_qubits(circuit)`` entries. Set to NULL when unused.
+    qubit_wire_order: *const u32,
+    /// An optional permutation of all classical-bit indices. This must point to an array with
+    /// ``qk_circuit_num_clbits(circuit)`` entries. Set to NULL when unused.
+    clbit_wire_order: *const u32,
 }
 
 /// @ingroup QkCircuit
@@ -2979,11 +2981,12 @@ pub struct CircuitDrawerConfig {
 ///     * ``barrier_label_len = 16``
 ///     * ``idle_wires = true``
 ///     * ``reverse_bits = false``
-///     * ``wire_order = NULL``
-///     * ``wire_order_len = 0``
+///     * ``qubit_wire_order = NULL``
+///     * ``clbit_wire_order = NULL``
 ///
-/// @return A pointer to a null-terminated string containing the circuit representation.
-///     You must use ``qk_str_free`` to release the allocated memory when done.
+/// @return A pointer to a null-terminated string containing the circuit representation, or NULL
+///     if either wire order is invalid. You must use ``qk_str_free`` to release a non-NULL string
+///     when done.
 ///
 /// # Example
 /// ```c
@@ -2994,7 +2997,7 @@ pub struct CircuitDrawerConfig {
 /// qk_circuit_measure(circuit, 0, 0);
 /// qk_circuit_measure(circuit, 1, 0);
 ///
-/// QkCircuitDrawerConfig config = {false, true, 0, 16, false, false, NULL, 0};
+/// QkCircuitDrawerConfig config = {false, true, 0, 16, false, false, NULL, NULL};
 ///
 /// char *circ_str = qk_circuit_draw(circuit, &config);
 ///
@@ -3008,9 +3011,8 @@ pub struct CircuitDrawerConfig {
 ///
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``, or
 /// if ``config`` is not NULL and a non-valid pointer to a ``QkCircuitDrawerConfig`` struct.
-/// If ``wire_order_len`` is non-zero, ``wire_order`` must be valid for reads of
-/// ``wire_order_len`` entries. The entries must form a permutation of either all qubit indices or
-/// all qubit and classical-bit indices, and ``reverse_bits`` must be false.
+/// If ``qubit_wire_order`` or ``clbit_wire_order`` is non-NULL, it must be valid for reads of
+/// ``qk_circuit_num_qubits(circuit)`` or ``qk_circuit_num_clbits(circuit)`` entries, respectively.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_draw(
     circuit: *const CircuitData,
@@ -3019,37 +3021,54 @@ pub unsafe extern "C" fn qk_circuit_draw(
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let circuit = unsafe { &*circuit };
 
-    let (bundle_cregs, merge_wires, fold, barrier_label_len, idle_wires, reverse_bits, wire_order) =
-        if !config.is_null() {
-            // SAFETY: Per documentation, the pointer is to a valid QkCircuitDrawerConfig struct.
-            let config = unsafe { &*config };
-            let wire_order = if config.wire_order_len == 0 {
-                None
-            } else {
-                // SAFETY: Per documentation, the pointer is valid for `wire_order_len` reads.
-                Some(unsafe { slice_from_ptr(config.wire_order, config.wire_order_len) })
-            };
-            (
-                config.bundle_cregs,
-                config.merge_wires,
-                if config.fold != 0 {
-                    Some(config.fold)
-                } else {
-                    None
-                },
-                config.barrier_label_len,
-                config.idle_wires,
-                config.reverse_bits,
-                wire_order,
-            )
+    let (
+        bundle_cregs,
+        merge_wires,
+        fold,
+        barrier_label_len,
+        idle_wires,
+        reverse_bits,
+        qubit_wire_order,
+        clbit_wire_order,
+    ) = if !config.is_null() {
+        // SAFETY: Per documentation, the pointer is to a valid QkCircuitDrawerConfig struct.
+        let config = unsafe { &*config };
+        let qubit_wire_order = if config.qubit_wire_order.is_null() {
+            None
         } else {
-            (true, true, None, 0, true, false, None)
+            // SAFETY: Per documentation, the pointer is valid for `num_qubits` reads.
+            Some(unsafe { slice_from_ptr(config.qubit_wire_order, circuit.num_qubits()) })
         };
+        let clbit_wire_order = if config.clbit_wire_order.is_null() {
+            None
+        } else {
+            // SAFETY: Per documentation, the pointer is valid for `num_clbits` reads.
+            Some(unsafe { slice_from_ptr(config.clbit_wire_order, circuit.num_clbits()) })
+        };
+        (
+            config.bundle_cregs,
+            config.merge_wires,
+            if config.fold != 0 {
+                Some(config.fold)
+            } else {
+                None
+            },
+            config.barrier_label_len,
+            config.idle_wires,
+            config.reverse_bits,
+            qubit_wire_order,
+            clbit_wire_order,
+        )
+    } else {
+        (true, true, None, 0, true, false, None, None)
+    };
 
-    let wire_order: Option<Vec<usize>> =
-        wire_order.map(|order| order.iter().map(|&idx| idx as usize).collect());
+    let qubit_wire_order: Option<Vec<usize>> =
+        qubit_wire_order.map(|order| order.iter().map(|&idx| idx as usize).collect());
+    let clbit_wire_order: Option<Vec<usize>> =
+        clbit_wire_order.map(|order| order.iter().map(|&idx| idx as usize).collect());
 
-    let circuit_str = draw_circuit(
+    let Ok(circuit_str) = draw_circuit(
         circuit,
         bundle_cregs,
         merge_wires,
@@ -3057,8 +3076,11 @@ pub unsafe extern "C" fn qk_circuit_draw(
         barrier_label_len,
         idle_wires,
         reverse_bits,
-        wire_order.as_deref(),
-    );
+        qubit_wire_order.as_deref(),
+        clbit_wire_order.as_deref(),
+    ) else {
+        return ptr::null_mut();
+    };
 
     util::cstring_from_utf8_lossy(circuit_str).into_raw()
 }
