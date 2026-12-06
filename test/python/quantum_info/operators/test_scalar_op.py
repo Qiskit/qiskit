@@ -132,6 +132,13 @@ class TestScalarOpMethods(ScalarOpTestCase):
         self.assertTrue(isinstance(op, ScalarOp))
         self.assertAlmostEqual(op.coeff, target)
 
+    def test_power_after_conjugating_negative_real_coefficient(self):
+        """Test fractional powers of negative real coefficients after conjugation."""
+        op = ScalarOp(1, coeff=-0.25).conjugate()
+        with np.errstate(invalid="raise"):
+            powered = op.power(0.5)
+        self.assertAlmostEqual(powered.coeff, 0.5j)
+
 
 @ddt
 class TestScalarOpLinearMethods(ScalarOpTestCase):
