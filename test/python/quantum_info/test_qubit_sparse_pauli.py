@@ -1249,6 +1249,61 @@ class TestQubitSparsePauliList(QiskitTestCase):
         with self.assertRaisesRegex(ValueError, "mismatched numbers of qubits: 3, 4"):
             p1.commutes(p0)
 
+    @ddt.data(
+        # Mixed
+        (["XI", "ZI", "YI", "IX", "II"], "ZI", ["XI", "YI"]),
+        # All commute
+        (["ZI", "IX", "II"], "ZI", []),
+        # All anticommute
+        (["XI", "YI"], "ZI", ["XI", "YI"]),
+        # Empty input
+        ([], "ZI", []),
+        # Identity comparison
+        (["XI", "YI", "ZI"], "II", []),
+        # Even and odd anticommutation parity
+        (["XX", "XI", "YY", "YI"], "ZZ", ["XI", "YI"]),
+        # Preserve ordering and duplicate elements
+        (["YI", "ZI", "XI", "YI"], "ZI", ["YI", "XI", "YI"]),
+        # Zero-qubit operators
+        ([""], "", []),
+    )
+    @ddt.unpack
+    def test_anticommuting_subset(self, labels, comparison, expected_labels):
+        """Test filtering a list of Paulis."""
+        num_qubits = len(comparison)
+
+        original_list = QubitSparsePauliList.from_list(labels, num_qubits=num_qubits)
+        pauli = QubitSparsePauli(comparison)
+        expected = QubitSparsePauliList.from_list(expected_labels, num_qubits=num_qubits)
+
+        result = original_list.anticommuting_subset(pauli)
+
+        self.assertEqual(result, expected)
+
+    @ddt.data(["XI"], [])
+    def test_anticommuting_subset_errors(self, labels):
+        """Test that mismatched qubit counts raise an error."""
+        original_list = QubitSparsePauliList.from_list(labels, num_qubits=2)
+        pauli = QubitSparsePauli("Z")
+
+        with self.assertRaisesRegex(ValueError, "mismatched numbers of qubits: 2, 1"):
+            original_list.anticommuting_subset(pauli)
+
+    def test_anticommuting_subset_independence(self):
+        """Test that the returned subset is independent of the original list."""
+        original_list = QubitSparsePauliList.from_list(["XI", "YI", "II"])
+        original_list_copy = original_list.copy()
+        pauli = QubitSparsePauli("ZI")
+
+        result = original_list.anticommuting_subset(pauli)
+
+        self.assertEqual(original_list, original_list_copy)
+        self.assertIsNot(result, original_list)
+
+        result.clear()
+
+        self.assertEqual(original_list, original_list_copy)
+
 
 def canonicalize_term(pauli, indices):
     # canonicalize a sparse list term by sorting by indices (which is unique as
