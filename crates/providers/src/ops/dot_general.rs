@@ -129,27 +129,26 @@ impl DotDims {
             batch_sizes,
         );
 
-        // Reordering and stretching give views. Making a view row-major copies only if it is not row-major
-        // already, and merging the groups of axes then needs no copy.
+        // Reordering and stretching give views.
         let lhs = lhs.view().permuted_axes(l.order);
         let lhs = lhs
             .broadcast(IxDyn(&l.stretched))
             .expect("the batch axes were checked to broadcast");
-        let lhs = lhs.as_standard_layout();
-        let lhs = lhs
-            .view()
-            .into_shape_with_order((b, l.rows, l.columns))
-            .expect("the group sizes multiply to the element count");
-
         let rhs = rhs.view().permuted_axes(r.order);
         let rhs = rhs
             .broadcast(IxDyn(&r.stretched))
             .expect("the batch axes were checked to broadcast");
-        let rhs = rhs.as_standard_layout();
-        let rhs = rhs
-            .view()
-            .into_shape_with_order((b, r.rows, r.columns))
+
+        // Merging the groups of axes gives a view when the strides allow it, and copies only when
+        // they do not. So the operands are passed on as they are, and a transposed right operand is
+        // not copied.
+        let lhs = lhs
+            .to_shape((b, l.rows, l.columns))
             .expect("the group sizes multiply to the element count");
+        let rhs = rhs
+            .to_shape((b, r.rows, r.columns))
+            .expect("the group sizes multiply to the element count");
+        let (lhs, rhs) = (lhs.view(), rhs.view());
 
         T::products(lhs, rhs)
             .into_shape_with_order(IxDyn(out_shape))
@@ -342,24 +341,36 @@ trait Element: LinalgScalar {
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
-/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed:
-/// `rhs[2 * j + l]` is the entry `(l, j)` of the matrix that is multiplied. The caller checks that
-/// every product is 2x2, so each chunk of 4 numbers is one whole matrix.
-fn products_2x2<T: LinalgScalar>(lhs: &[T], rhs: &[T], out: &mut [T]) {
-    for ((a, b), o) in lhs
-        .chunks_exact(4)
-        .zip(rhs.chunks_exact(4))
-        .zip(out.chunks_exact_mut(4))
-    {
-        o[0] = a[0] * b[0] + a[1] * b[1];
-        o[1] = a[0] * b[2] + a[1] * b[3];
-        o[2] = a[2] * b[0] + a[3] * b[1];
-        o[3] = a[2] * b[2] + a[3] * b[3];
+/// The matrices of `rhs` are transposed: `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`
+/// that is multiplied. The operands are read through the views, so they need not be contiguous. The
+/// caller checks that every product is 2x2.
+fn products_2x2<T: LinalgScalar>(
+    lhs: ArrayView3<'_, T>,
+    rhs: ArrayView3<'_, T>,
+    out: &mut Array3<T>,
+) {
+    for t in 0..lhs.dim().0 {
+        let (a00, a01, a10, a11) = (
+            lhs[[t, 0, 0]],
+            lhs[[t, 0, 1]],
+            lhs[[t, 1, 0]],
+            lhs[[t, 1, 1]],
+        );
+        let (b00, b01, b10, b11) = (
+            rhs[[t, 0, 0]],
+            rhs[[t, 0, 1]],
+            rhs[[t, 1, 0]],
+            rhs[[t, 1, 1]],
+        );
+        out[[t, 0, 0]] = a00 * b00 + a01 * b01;
+        out[[t, 0, 1]] = a00 * b10 + a01 * b11;
+        out[[t, 1, 0]] = a10 * b00 + a11 * b01;
+        out[[t, 1, 1]] = a10 * b10 + a11 * b11;
     }
 }
 
 /// Floating point and complex numbers use the matrix product of `ndarray`, and for a stack of 2x2
-/// matrices a loop over the buffers, which does not make an array for each product.
+/// matrices a loop that does not make an array for each product.
 macro_rules! impl_element_with_dot {
     ($($t:ty),*) => {
         $(
@@ -368,11 +379,8 @@ macro_rules! impl_element_with_dot {
                     let (b, m, k) = lhs.dim();
                     let n = rhs.dim().1;
                     let mut out = Array3::<Self>::zeros((b, m, n));
-                    if (m, k, n) == (2, 2, 2)
-                        && let (Some(l), Some(r), Some(o)) =
-                            (lhs.as_slice(), rhs.as_slice(), out.as_slice_mut())
-                    {
-                        products_2x2(l, r, o);
+                    if (m, k, n) == (2, 2, 2) {
+                        products_2x2(lhs, rhs, &mut out);
                         return out;
                     }
                     for t in 0..b {
@@ -1237,5 +1245,47 @@ mod test {
             ])
             .unwrap();
         assert_eq!(result, vec![Tensor::C128(array(&[count, 2, 2], &expected))]);
+    }
+
+    /// Stacks of 2x2 matrices whose axes are in another order, so the operands are not row-major
+    /// stacks, give the same products as the hand-written ones.
+    #[test]
+    fn test_stacks_of_2x2_matrices_in_another_axis_order() {
+        let count = 5;
+        let a: Vec<f64> = (0..count * 4)
+            .map(|i| ((i * 7 + 5) % 11) as f64 - 5.0)
+            .collect();
+        let b: Vec<f64> = (0..count * 4)
+            .map(|i| ((i * 7 + 10) % 11) as f64 - 5.0)
+            .collect();
+        // `lhs[i][k][t]` is entry (i, k) of matrix t of `a`, and `rhs[k][t][j]` is entry (k, j) of
+        // matrix t of `b`.
+        let mut lhs = vec![0.0; count * 4];
+        let mut rhs = vec![0.0; count * 4];
+        for t in 0..count {
+            for x in 0..2 {
+                for y in 0..2 {
+                    lhs[x * 2 * count + y * count + t] = a[t * 4 + x * 2 + y];
+                    rhs[x * 2 * count + t * 2 + y] = b[t * 4 + x * 2 + y];
+                }
+            }
+        }
+        let op = DotGeneral(dims(&[1], &[0], &[2], &[1]));
+        let result = op
+            .eval(&[f64s(&[2, 2, count], &lhs), f64s(&[2, count, 2], &rhs)])
+            .unwrap();
+        let mut expected = Vec::new();
+        for t in 0..count {
+            for i in 0..2 {
+                for j in 0..2 {
+                    expected.push(
+                        (0..2)
+                            .map(|k| a[t * 4 + i * 2 + k] * b[t * 4 + k * 2 + j])
+                            .sum::<f64>(),
+                    );
+                }
+            }
+        }
+        assert_eq!(result, vec![f64s(&[count, 2, 2], &expected)]);
     }
 }
