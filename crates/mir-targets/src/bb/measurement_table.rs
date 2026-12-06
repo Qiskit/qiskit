@@ -397,6 +397,8 @@ impl MeasurementTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bb::{SHIFT_AUTOMORPHISMS_2G, SHIFT_AUTOMORPHISMS_G};
+    use hashbrown::HashSet;
 
     #[test]
     fn packed_data_anticommutes() {
@@ -510,5 +512,148 @@ mod tests {
         .collect::<Vec<_>>()
         .join("\n");
         assert!(msg.is_empty(), "{msg}");
+    }
+
+    // #[test]
+    // fn validate_basic_paulis() {
+    //     let sample_paulis = [
+    //         // XIIIIIIIIII: X on slot 11 -> high bit 5
+    //         PackedData::pack([Pauli::<6>::I, Pauli::<6>::new(0b100000, 0)]),
+    //         // IIIIIIIIIIY:
+    //         PackedData::pack([Pauli::<6>::I, Pauli::<6>::new(0b100000, 0b100000)]),
+    //         PackedData::pack([Pauli::<6>::I, Pauli::<6>::new(0, 0b110000)]),
+    //         // ZXIIIIIIIII
+    //         PackedData::pack([Pauli::<6>::I, Pauli::<6>::new(0b010000, 0b100000)]),
+    //         // XZXZXZXZXZX
+    //         PackedData::pack([Pauli::<6>::new(0, 0b111110), Pauli::<6>::new(0, 0b111111)]),
+    //     ];
+
+    //     for automorpishms in [&SHIFT_AUTOMORPHISMS_G, &SHIFT_AUTOMORPHISMS_2G] {
+    //         let table = MeasurementTable::from_automorphisms(automorpishms);
+    //         let (native_rotations, native_measures) = generate_native_sets(automorpishms);
+
+    //         for p in sample_paulis.iter() {
+    //             validate_chain(&table, &native_rotations, &native_measures, *p);
+    //         }
+    //     }
+    // }
+
+    /// validate a chain of instructions genereated for a general 12-qubit pauli using the measurement table is valid
+    /// for each of the four pivot paulies.
+    /// For each step cur, get next() from the table:
+    /// Since next = `cur.evolve_pi_2(r_data)` Then `next = cur ^ r_data` when `cur` anticommutes with `r_data`
+    /// - compute `r_data` directly as `r_data = cur ^ next`
+    ///    - verify that `cur` anticommutes with `r_data`
+    ///    - assert there exist a 12-qubit pauli in the native rotations set `r` whose data qubits match `r_data`
+    /// - assert last instruction is a native measurement with the pivot pauli
+    /// - assert number of hops is not very long (should be 2-4 hops)
+    fn validate_chain(
+        table: &MeasurementTable,
+        native_rotations: &HashSet<PackedData>,
+        native_measures: &HashSet<(SinglePauli, PackedData)>,
+        p: PackedData,
+    ) {
+        let mut hops_per_pivot = Vec::new();
+
+        for pivot in SinglePauli::INDEX_ORDER {
+            let expected = table.chain_len(p, pivot);
+
+            let mut cur = p;
+            let mut hops = 0u8;
+
+            while let Some(next) = table.next(cur, pivot) {
+                //compute r_data of the required rotation
+                let r_data = PackedData::from_index_unmasked(cur.index() ^ next.index());
+
+                //cur and r_data mush anticommute and r_data should belong to a native rotation
+                let anticommutes = cur.anticommutes(r_data);
+                assert!(
+                    anticommutes,
+                    "rotation {r_data} does not anticommute with current step {cur} for pauli {p}, pivot {pivot}, hop {hops}"
+                );
+                assert!(
+                    native_rotations.contains(&r_data),
+                    "rotation {r_data} is not native: pauli {p}, pivot {pivot}, hop {hops}"
+                );
+                hops += 1;
+                cur = next;
+                assert!(hops <= 10, "chain length is too large - {hops}");
+            }
+
+            // last pauli is the measurement, should be a native with this pivot letter.
+            assert!(
+                native_measures.contains(&(pivot, cur)),
+                "chain from pauli {p} ends at {cur}, not a native measurement with pivot {pivot}"
+            );
+
+            // number of hops should be as expected
+            assert_eq!(
+                hops, expected,
+                "pauli {p}, pivot {pivot} path is {hops} while measurement table expected {expected}"
+            );
+            hops_per_pivot.push((hops, pivot));
+        }
+
+        // compare best_chain_pauli to hops
+        let expected_best_pauli = Some(table.best_chain_pauli(p));
+        let computed_best_pauli = hops_per_pivot.iter().skip(1).copied().min();
+        assert_eq!(
+            expected_best_pauli, computed_best_pauli,
+            "expected {expected_best_pauli:?} but computed length {computed_best_pauli:?} for pauli {p}"
+        );
+
+        // compare best_chain_* to the min over (hops, pivot)
+        let expected_best_any = Some(table.best_chain_any(p));
+        let computed_best_any = hops_per_pivot.iter().copied().min();
+        assert_eq!(
+            expected_best_any, computed_best_any,
+            "expected {expected_best_any:?} but computed best chain length {computed_best_any:?}"
+        );
+    }
+
+    // Generate Measurement table, and hadhsets of Native rotations (data part only) and native measurements (pivot letter + data part).
+    fn generate_native_sets(
+        automorphisms: &[[gf2::Mat<6>; 2]],
+    ) -> (HashSet<PackedData>, HashSet<(SinglePauli, PackedData)>) {
+        let rotations = crate::bb::native_rotations(automorphisms)
+            .map(PackedData::pack)
+            .collect();
+        let measures = crate::bb::native_measures(automorphisms)
+            .map(|m| (m[0].at(0), PackedData::pack(m)))
+            .collect();
+        (rotations, measures)
+    }
+
+    #[test]
+    fn test_validate_all_gross() {
+        validate_all(&SHIFT_AUTOMORPHISMS_G);
+    }
+
+    #[test]
+    fn test_validate_all_two_gross() {
+        validate_all(&SHIFT_AUTOMORPHISMS_2G);
+    }
+
+    fn validate_all(automorphisms: &[[gf2::Mat<6>; 2]]) {
+        let t0 = std::time::Instant::now();
+        let table = MeasurementTable::from_automorphisms(automorphisms);
+        println!("TIMING table build: {:?}", t0.elapsed());
+        let t1 = std::time::Instant::now();
+        let (native_rotations, native_measures) = generate_native_sets(automorphisms);
+
+        println!("TIMING native sets: {:?}", t1.elapsed());
+        let t2 = std::time::Instant::now();
+        // Index 0 (identity) is the table's end-of-chain marker, not a measurable Pauli.
+        (1..=PackedData::MASK as usize)
+            .into_par_iter()
+            .for_each(|i| {
+                validate_chain(
+                    &table,
+                    &native_rotations,
+                    &native_measures,
+                    PackedData::from_index(i),
+                );
+            });
+        println!("TIMING loop: {:?}", t2.elapsed());
     }
 }

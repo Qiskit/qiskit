@@ -20,6 +20,9 @@ qiskit-util.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+hashbrown.workspace = true
+
 [[example]]
 name = "bb_table_histogram"
 
