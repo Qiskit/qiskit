@@ -538,6 +538,39 @@ mod tests {
     //     }
     // }
 
+    #[test]
+    fn test_validate_all_gross() {
+        validate_all(&SHIFT_AUTOMORPHISMS_G);
+    }
+
+    #[test]
+    fn test_validate_all_two_gross() {
+        validate_all(&SHIFT_AUTOMORPHISMS_2G);
+    }
+
+    fn validate_all(automorphisms: &[[gf2::Mat<6>; 2]]) {
+        let t0 = std::time::Instant::now();
+        let table = MeasurementTable::from_automorphisms(automorphisms);
+        println!("TIMING table build: {:?}", t0.elapsed());
+        let t1 = std::time::Instant::now();
+        let (native_rotations, native_measures) = generate_native_sets(automorphisms);
+
+        println!("TIMING native sets: {:?}", t1.elapsed());
+        let t2 = std::time::Instant::now();
+        // Index 0 (identity) is the table's end-of-chain marker, not a measurable Pauli.
+        (1..=PackedData::MASK as usize)
+            .into_par_iter()
+            .for_each(|i| {
+                validate_chain(
+                    &table,
+                    &native_rotations,
+                    &native_measures,
+                    PackedData::from_index(i),
+                );
+            });
+        println!("TIMING loop: {:?}", t2.elapsed());
+    }
+
     /// validate a chain of instructions genereated for a general 12-qubit pauli using the measurement table is valid
     /// for each of the four pivot paulies.
     /// For each step cur, get next() from the table:
@@ -622,38 +655,5 @@ mod tests {
             .map(|m| (m[0].at(0), PackedData::pack(m)))
             .collect();
         (rotations, measures)
-    }
-
-    #[test]
-    fn test_validate_all_gross() {
-        validate_all(&SHIFT_AUTOMORPHISMS_G);
-    }
-
-    #[test]
-    fn test_validate_all_two_gross() {
-        validate_all(&SHIFT_AUTOMORPHISMS_2G);
-    }
-
-    fn validate_all(automorphisms: &[[gf2::Mat<6>; 2]]) {
-        let t0 = std::time::Instant::now();
-        let table = MeasurementTable::from_automorphisms(automorphisms);
-        println!("TIMING table build: {:?}", t0.elapsed());
-        let t1 = std::time::Instant::now();
-        let (native_rotations, native_measures) = generate_native_sets(automorphisms);
-
-        println!("TIMING native sets: {:?}", t1.elapsed());
-        let t2 = std::time::Instant::now();
-        // Index 0 (identity) is the table's end-of-chain marker, not a measurable Pauli.
-        (1..=PackedData::MASK as usize)
-            .into_par_iter()
-            .for_each(|i| {
-                validate_chain(
-                    &table,
-                    &native_rotations,
-                    &native_measures,
-                    PackedData::from_index(i),
-                );
-            });
-        println!("TIMING loop: {:?}", t2.elapsed());
     }
 }
