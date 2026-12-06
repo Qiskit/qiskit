@@ -157,6 +157,10 @@ pub fn run_basis_translator(
         &PhysicalQargs,
         Vec<(GateIdentifier, BasisTransformIn)>,
     > = AhashIndexMap::default();
+    // The basis each local search was run against, kept so that operations which are
+    // already in that basis can be passed through unchanged by `apply_translation`.
+    let mut qarg_local_target_basis: AhashIndexMap<&PhysicalQargs, AhashIndexSet<&str>> =
+        AhashIndexMap::default();
     for (qargs, local_source_basis) in qargs_local_source_basis.iter() {
         // For any multiqubit operation that contains a subset of qubits that
         // has a non-local operation, include that non-local operation in the
@@ -185,6 +189,7 @@ pub fn run_basis_translator(
         let local_basis_transforms = basis_search(equiv_lib, local_source_basis, &expanded_target);
         if let Some(local_basis_transforms) = local_basis_transforms {
             qarg_local_basis_transforms.insert(qargs, local_basis_transforms);
+            qarg_local_target_basis.insert(qargs, expanded_target);
         } else {
             return Err(BasisTranslatorError::TargetMissingEquivalence {
                 basis: format!("{:?}", local_source_basis),
@@ -216,6 +221,7 @@ pub fn run_basis_translator(
         &new_target_basis,
         &instr_map,
         &extra_inst_map,
+        &qarg_local_target_basis,
         min_qubits,
         &qargs_with_non_global_operation,
         None,
@@ -335,11 +341,13 @@ fn extract_basis_target(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_translation(
     dag: &DAGCircuit,
     target_basis: &AhashIndexSet<&str>,
     instr_map: &InstMap,
     extra_inst_map: &ExtraInstructionMap,
+    qarg_local_target_basis: &AhashIndexMap<&PhysicalQargs, AhashIndexSet<&str>>,
     min_qubits: usize,
     qargs_with_non_global_operation: &AhashIndexMap<Qargs, AhashIndexSet<&str>>,
     qarg_mapping: Option<&HashMap<Qubit, Qubit>>,
@@ -378,6 +386,7 @@ fn apply_translation(
                         target_basis,
                         instr_map,
                         extra_inst_map,
+                        qarg_local_target_basis,
                         min_qubits,
                         qargs_with_non_global_operation,
                         Some(&qarg_mapping),
@@ -425,8 +434,24 @@ fn apply_translation(
         } else {
             node_qarg.iter().map(|x| PhysicalQubit(x.0)).collect()
         };
-        if qargs_with_non_global_operation.contains_key(&node_qarg_as_physical)
-            && qargs_with_non_global_operation[&node_qarg_as_physical].contains(node_obj.op.name())
+        // Map the unique qargs with the absolute indices as well
+        let unique_qargs: PhysicalQargs = if let Some(qarg_mapping) = qarg_mapping {
+            qubit_set
+                .iter()
+                .map(|x| PhysicalQubit(qarg_mapping[x].0))
+                .collect()
+        } else {
+            qubit_set.iter().map(|x| PhysicalQubit(x.0)).collect()
+        };
+        // Already in the local basis, so keep it as is and let GateDirection flip it later.
+        let in_local_target_basis = dag.try_view_control_flow(node_obj).is_none()
+            && qarg_local_target_basis
+                .get(&unique_qargs)
+                .is_some_and(|basis| basis.contains(node_obj.op.name()));
+        if in_local_target_basis
+            || (qargs_with_non_global_operation.contains_key(&node_qarg_as_physical)
+                && qargs_with_non_global_operation[&node_qarg_as_physical]
+                    .contains(node_obj.op.name()))
         {
             out_dag_builder
                 .apply_operation_back(
@@ -446,15 +471,6 @@ fn apply_translation(
             return Ok(());
         }
 
-        // Map the unique qargs with the absolute indices as well
-        let unique_qargs: PhysicalQargs = if let Some(qarg_mapping) = qarg_mapping {
-            qubit_set
-                .iter()
-                .map(|x| PhysicalQubit(qarg_mapping[x].0))
-                .collect()
-        } else {
-            qubit_set.iter().map(|x| PhysicalQubit(x.0)).collect()
-        };
         if extra_inst_map.contains_key(&unique_qargs) {
             replace_node(
                 out_dag_builder,
