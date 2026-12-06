@@ -342,8 +342,9 @@ trait Element: LinalgScalar {
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
-/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed: `rhs[2 * j + l]`
-/// is the entry `(l, j)` of the matrix that is multiplied.
+/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed:
+/// `rhs[2 * j + l]` is the entry `(l, j)` of the matrix that is multiplied. The caller checks that
+/// every product is 2x2, so each chunk of 4 numbers is one whole matrix.
 fn products_2x2<T: LinalgScalar>(lhs: &[T], rhs: &[T], out: &mut [T]) {
     for ((a, b), o) in lhs
         .chunks_exact(4)
@@ -389,6 +390,10 @@ impl_element_with_dot!(f32, f64, Complex32, Complex64);
 /// Integers add up the products with wrapping arithmetic, so that a result that does not fit wraps around,
 /// as in the elementwise integer ops. The matrix product of `ndarray` would panic on overflow in a debug
 /// build.
+///
+/// Each product is written straight into the result: no array is made for each matrix. There is no
+/// 2x2 kernel for integers, so a stack of 2x2 integer matrices is slower than one of floating point
+/// numbers: the loop reads each entry with a bounds check.
 macro_rules! impl_element_wrapping {
     ($($t:ty),*) => {
         $(
@@ -1135,8 +1140,9 @@ mod test {
         assert!(g.add_op(DotGeneral(pairwise), &[a, b]).is_err());
     }
 
-    /// The products of stacks of 2x2 matrices, which `DotGeneral` computes in one pass over the buffers,
-    /// agree with the products written out by hand, including empty stacks and stretched batch axes.
+    /// The products of stacks of 2x2 matrices, which `DotGeneral` computes in one pass over the
+    /// buffers, agree with the products written out by hand, including empty stacks and stretched
+    /// batch axes. Every product here is 2x2, so the 2x2 path is the one that runs.
     #[test]
     fn test_stacks_of_2x2_matrices() {
         let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
@@ -1173,7 +1179,8 @@ mod test {
             );
         }
 
-        // Two batch axes, one stretched on each side: (2, 1) with (1, 3) pairs every left matrix with every right one.
+        // Two batch axes, one stretched on each side: `(2, 1)` with `(1, 3)` pairs every left
+        // matrix with every right one.
         let two_batch_axes = DotGeneral(dims(&[3], &[2], &[0, 1], &[0, 1]));
         let (a, b) = (values(2 * 4, 3), values(3 * 4, 4));
         let mut expected = Vec::new();
@@ -1193,5 +1200,42 @@ mod test {
             .eval(&[f64s(&[2, 1, 2, 2], &a), f64s(&[1, 3, 2, 2], &b)])
             .unwrap();
         assert_eq!(result, vec![f64s(&[2, 3, 2, 2], &expected)]);
+    }
+
+    /// The same for complex numbers, whose products are not conjugated: the 2x2 path serves them
+    /// too.
+    #[test]
+    fn test_stacks_of_2x2_complex_matrices() {
+        let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
+        let count = 3;
+        let values = |seed: usize| -> Vec<Complex64> {
+            (0..count * 4)
+                .map(|i| {
+                    let re = ((i * 7 + seed * 5) % 11) as f64 - 5.0;
+                    let im = ((i * 5 + seed * 3) % 7) as f64 - 3.0;
+                    Complex64::new(re, im)
+                })
+                .collect()
+        };
+        let (a, b) = (values(1), values(2));
+        let mut expected = Vec::new();
+        for t in 0..count {
+            for i in 0..2 {
+                for j in 0..2 {
+                    expected.push(
+                        (0..2)
+                            .map(|k| a[t * 4 + i * 2 + k] * b[t * 4 + k * 2 + j])
+                            .sum::<Complex64>(),
+                    );
+                }
+            }
+        }
+        let result = pairwise
+            .eval(&[
+                Tensor::C128(array(&[count, 2, 2], &a)),
+                Tensor::C128(array(&[count, 2, 2], &b)),
+            ])
+            .unwrap();
+        assert_eq!(result, vec![Tensor::C128(array(&[count, 2, 2], &expected))]);
     }
 }
