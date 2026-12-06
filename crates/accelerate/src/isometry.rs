@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -14,9 +14,8 @@ use std::ops::BitAnd;
 
 use approx::abs_diff_eq;
 use num_complex::{Complex64, ComplexFloat};
-use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
 use pyo3::Python;
+use pyo3::prelude::*;
 
 use hashbrown::HashSet;
 use itertools::Itertools;
@@ -24,7 +23,7 @@ use ndarray::prelude::*;
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2};
 
 use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
-use qiskit_circuit::util::C_ZERO;
+use qiskit_util::complex::C_ZERO;
 
 /// Find special unitary matrix that maps [c0,c1] to [r,0] or [0,r] if basis_state=0 or
 /// basis_state=1 respectively
@@ -34,7 +33,7 @@ pub fn reverse_qubit_state(
     state: [Complex64; 2],
     basis_state: usize,
     epsilon: f64,
-) -> PyObject {
+) -> Py<PyAny> {
     reverse_qubit_state_inner(&state, basis_state, epsilon)
         .into_pyarray(py)
         .into_any()
@@ -82,7 +81,7 @@ pub fn find_squs_for_disentangling(
     s: usize,
     epsilon: f64,
     n: usize,
-) -> Vec<PyObject> {
+) -> Vec<Py<PyAny>> {
     let v = v.as_array();
     let k_prime = 0;
     let i_start = if b(k, s + 1) == 0 {
@@ -116,7 +115,7 @@ pub fn apply_ucg(
     m: PyReadonlyArray2<Complex64>,
     k: usize,
     single_qubit_gates: Vec<PyReadonlyArray2<Complex64>>,
-) -> PyObject {
+) -> Py<PyAny> {
     let mut m = m.as_array().to_owned();
     let shape = m.shape();
     let num_qubits = shape[0].ilog2();
@@ -148,16 +147,13 @@ pub fn apply_diagonal_gate(
     m: PyReadonlyArray2<Complex64>,
     action_qubit_labels: Vec<usize>,
     diag: PyReadonlyArray1<Complex64>,
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyAny>> {
     let diag = diag.as_slice()?;
     let mut m = m.as_array().to_owned();
     let shape = m.shape();
     let num_qubits = shape[0].ilog2();
     let num_col = shape[1];
-    for state in std::iter::repeat([0_u8, 1_u8])
-        .take(num_qubits as usize)
-        .multi_cartesian_product()
-    {
+    for state in std::iter::repeat_n([0_u8, 1_u8], num_qubits as usize).multi_cartesian_product() {
         let diag_index = action_qubit_labels
             .iter()
             .fold(0_usize, |acc, i| (acc << 1) + state[*i] as usize);
@@ -180,8 +176,7 @@ pub fn apply_diagonal_gate_to_diag(
     if m_diagonal.is_empty() {
         return Ok(m_diagonal);
     }
-    for state in std::iter::repeat([0_u8, 1_u8])
-        .take(num_qubits)
+    for state in std::iter::repeat_n([0_u8, 1_u8], num_qubits)
         .multi_cartesian_product()
         .take(m_diagonal.len())
     {
@@ -229,7 +224,7 @@ pub fn apply_multi_controlled_gate(
     control_labels: Vec<usize>,
     target_label: usize,
     gate: PyReadonlyArray2<Complex64>,
-) -> PyObject {
+) -> Py<PyAny> {
     let mut m = m.as_array().to_owned();
     let gate = gate.as_array();
     let shape = m.shape();
@@ -250,10 +245,7 @@ pub fn apply_multi_controlled_gate(
         }
         return m.into_pyarray(py).into_any().unbind();
     }
-    for state_free in std::iter::repeat([0_u8, 1_u8])
-        .take(free_qubits)
-        .multi_cartesian_product()
-    {
+    for state_free in std::iter::repeat_n([0_u8, 1_u8], free_qubits).multi_cartesian_product() {
         let [e1, e2] = construct_basis_states(&state_free, &control_set, target_label);
         for i in 0..num_col {
             let temp: Vec<_> = gate
@@ -311,7 +303,7 @@ pub fn merge_ucgate_and_diag(
     py: Python,
     single_qubit_gates: Vec<PyReadonlyArray2<Complex64>>,
     diag: Vec<Complex64>,
-) -> Vec<PyObject> {
+) -> Vec<Py<PyAny>> {
     single_qubit_gates
         .iter()
         .enumerate()
@@ -346,18 +338,12 @@ fn b(k: usize, s: usize) -> usize {
     k - (a(k, s) * 2_usize.pow(s as u32))
 }
 
-pub fn isometry(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(diag_is_identity_up_to_global_phase))?;
-    m.add_wrapped(wrap_pyfunction!(find_squs_for_disentangling))?;
-    m.add_wrapped(wrap_pyfunction!(reverse_qubit_state))?;
-    m.add_wrapped(wrap_pyfunction!(apply_ucg))?;
-    m.add_wrapped(wrap_pyfunction!(apply_diagonal_gate))?;
-    m.add_wrapped(wrap_pyfunction!(apply_diagonal_gate_to_diag))?;
-    m.add_wrapped(wrap_pyfunction!(apply_multi_controlled_gate))?;
-    m.add_wrapped(wrap_pyfunction!(ucg_is_identity_up_to_global_phase))?;
-    m.add_wrapped(wrap_pyfunction!(merge_ucgate_and_diag))?;
-    m.add_wrapped(wrap_pyfunction!(a))?;
-    m.add_wrapped(wrap_pyfunction!(b))?;
-    m.add_wrapped(wrap_pyfunction!(k_s))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod isometry {
+    #[pymodule_export]
+    use super::{
+        a, apply_diagonal_gate, apply_diagonal_gate_to_diag, apply_multi_controlled_gate,
+        apply_ucg, b, diag_is_identity_up_to_global_phase, find_squs_for_disentangling, k_s,
+        merge_ucgate_and_diag, reverse_qubit_state, ucg_is_identity_up_to_global_phase,
+    };
 }

@@ -4,18 +4,26 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use crate::classical::expr::{Expr, ExprKind, PyExpr};
+use crate::classical::expr::Expr;
+#[cfg(feature = "py")]
+use crate::classical::expr::{ExprKind, PyExpr};
 use crate::classical::types::Type;
+#[cfg(feature = "py")]
 use crate::imports;
+#[cfg(feature = "py")]
+use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::PyTuple;
-use pyo3::{intern, IntoPyObjectExt};
+#[cfg(feature = "py")]
+use pyo3::{IntoPyObjectExt, intern};
 
 /// A unary expression.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,16 +48,24 @@ pub struct Unary {
 pub enum UnaryOp {
     BitNot = 1,
     LogicNot = 2,
+    Negate = 3,
 }
 
 unsafe impl ::bytemuck::CheckedBitPattern for UnaryOp {
     type Bits = u8;
 
     fn is_valid_bit_pattern(bits: &Self::Bits) -> bool {
-        *bits > 0 && *bits < 3
+        *bits > 0 && *bits < 4
     }
 }
 
+impl UnaryOp {
+    pub fn try_from_u8(value: u8) -> Result<UnaryOp, bytemuck::checked::CheckedCastError> {
+        bytemuck::checked::try_cast::<u8, UnaryOp>(value)
+    }
+}
+
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for Unary {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
@@ -60,13 +76,17 @@ impl<'py> IntoPyObject<'py> for Unary {
     }
 }
 
-impl<'py> FromPyObject<'py> for Unary {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+#[cfg(feature = "py")]
+impl<'a, 'py> FromPyObject<'a, 'py> for Unary {
+    type Error = <PyUnary as FromPyObject<'a, 'py>>::Error;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyUnary(u) = ob.extract()?;
         Ok(u)
     }
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for UnaryOp {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -77,18 +97,24 @@ impl<'py> IntoPyObject<'py> for UnaryOp {
     }
 }
 
-impl<'py> FromPyObject<'py> for UnaryOp {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
+#[cfg(feature = "py")]
+impl<'a, 'py> FromPyObject<'a, 'py> for UnaryOp {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = ob.getattr(intern!(ob.py(), "value"))?;
-        Ok(bytemuck::checked::cast(value.extract::<u8>()?))
+        bytemuck::checked::try_cast(value.extract::<u8>()?)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 }
 
 /// A Python descriptor to prevent PyO3 from attempting to import the Python-side
 /// enum before we're initialized.
+#[cfg(feature = "py")]
 #[pyclass(module = "qiskit._accelerate.circuit.classical.expr")]
 struct PyUnaryOp;
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyUnaryOp {
     fn __get__(&self, obj: &Bound<PyAny>, _obj_type: &Bound<PyAny>) -> Py<PyAny> {
@@ -102,10 +128,18 @@ impl PyUnaryOp {
 ///     op: The opcode describing which operation is being done.
 ///     operand: The operand of the operation.
 ///     type: The resolved type of the result.
-#[pyclass(eq, extends = PyExpr, name = "Unary", module = "qiskit._accelerate.circuit.classical.expr")]
+#[cfg(feature = "py")]
+#[pyclass(
+    eq,
+    extends = PyExpr,
+    name = "Unary",
+    module = "qiskit._accelerate.circuit.classical.expr",
+    from_py_object
+)]
 #[derive(PartialEq, Clone, Debug)]
 pub struct PyUnary(Unary);
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyUnary {
     // The docstring for 'Op' is defined in Python (expr.py).
@@ -175,5 +209,15 @@ impl PyUnary {
             self.get_operand(py)?.bind(py).repr()?,
             self.get_type(py)?.bind(py).repr()?,
         ))
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn test_unary_op_from_u8_invalid_input() {
+        assert!(UnaryOp::try_from_u8(123).is_err())
     }
 }

@@ -4,15 +4,15 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::PyIndexError;
 use pyo3::prelude::*;
-use pyo3::IntoPyObjectExt;
 
 use qiskit_circuit::PhysicalQubit;
 
@@ -106,8 +106,8 @@ impl ErrorMap {
         &self,
         py: Python,
         key: [PhysicalQubit; 2],
-        default: Option<PyObject>,
-    ) -> PyResult<PyObject> {
+        default: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
         Ok(match self.error_map.get(&key).copied() {
             Some(val) => val.into_py_any(py)?,
             None => match default {
@@ -118,7 +118,8 @@ impl ErrorMap {
     }
 }
 
-pub fn error_map_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<ErrorMap>()?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "error_map")]
+pub mod error_map_mod {
+    #[pymodule_export]
+    use super::ErrorMap;
 }

@@ -9,22 +9,36 @@
 
 use crate::classical::types::types::Type;
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyTypeError;
-use pyo3::sync::GILOnceCell;
+#[cfg(feature = "py")]
+use pyo3::sync::PyOnceLock;
+#[cfg(feature = "py")]
 use pyo3::types::PyType;
-use pyo3::{prelude::*, IntoPyObjectExt};
+#[cfg(feature = "py")]
+use pyo3::{IntoPyObjectExt, prelude::*};
+#[cfg(feature = "py")]
 use std::ffi::CString;
 
-static ORD_LESS: GILOnceCell<Py<PyOrdering>> = GILOnceCell::new();
-static ORD_EQUAL: GILOnceCell<Py<PyOrdering>> = GILOnceCell::new();
-static ORD_GREATER: GILOnceCell<Py<PyOrdering>> = GILOnceCell::new();
-static ORD_NONE: GILOnceCell<Py<PyOrdering>> = GILOnceCell::new();
+#[cfg(feature = "py")]
+static ORD_LESS: PyOnceLock<Py<PyOrdering>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static ORD_EQUAL: PyOnceLock<Py<PyOrdering>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static ORD_GREATER: PyOnceLock<Py<PyOrdering>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static ORD_NONE: PyOnceLock<Py<PyOrdering>> = PyOnceLock::new();
 
-static CK_EQUAL: GILOnceCell<Py<PyCastKind>> = GILOnceCell::new();
-static CK_IMPLICIT: GILOnceCell<Py<PyCastKind>> = GILOnceCell::new();
-static CK_LOSSLESS: GILOnceCell<Py<PyCastKind>> = GILOnceCell::new();
-static CK_DANGEROUS: GILOnceCell<Py<PyCastKind>> = GILOnceCell::new();
-static CK_NONE: GILOnceCell<Py<PyCastKind>> = GILOnceCell::new();
+#[cfg(feature = "py")]
+static CK_EQUAL: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static CK_IMPLICIT: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static CK_LOSSLESS: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static CK_DANGEROUS: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
+#[cfg(feature = "py")]
+static CK_NONE: PyOnceLock<Py<PyCastKind>> = PyOnceLock::new();
 
 /// The Rust-side enum indicating a [Ordering] expression's kind.
 ///
@@ -51,6 +65,7 @@ pub enum Ordering {
 }
 
 // Used to construct iterators for Python
+#[cfg(feature = "py")]
 const ALL_ORDERINGS: &[Ordering] = &[
     Ordering::Less,
     Ordering::Equal,
@@ -71,7 +86,7 @@ pub fn order(left: Type, right: Type) -> Ordering {
     match(left, right) {
         // Bool <-> Bool
         (Type::Bool, Type::Bool) |
-        // Float <-> Float 
+        // Float <-> Float
         (Type::Float, Type::Float) |
         // Duration <-> Duration
         (Type::Duration, Type::Duration) => Ordering::Equal,
@@ -108,6 +123,7 @@ pub fn is_supertype(left: Type, right: Type, strict: bool) -> bool {
 /// types in that the return value must be one of the inputs. In practice in the type system there
 /// is no concept of a 'sum' type, so the 'meet' exists if and only if there is an ordering between
 // the two types, and is equal to the greater of the two types.
+#[cfg(feature = "py")]
 pub fn greater(left: Type, right: Type) -> PyResult<Type> {
     match order(left, right) {
         Ordering::Less => Ok(right),
@@ -120,6 +136,7 @@ pub fn greater(left: Type, right: Type) -> PyResult<Type> {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for Ordering {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
@@ -135,9 +152,12 @@ impl<'py> IntoPyObject<'py> for Ordering {
     }
 }
 
-impl<'py> FromPyObject<'py> for Ordering {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
-        let ord: PyRef<'_, PyOrdering> = ob.downcast()?.borrow();
+#[cfg(feature = "py")]
+impl<'a, 'py> FromPyObject<'a, 'py> for Ordering {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let ord: PyRef<'_, PyOrdering> = ob.cast()?.borrow();
         match ord.inner {
             Ordering::Less => Ok(Ordering::Less),
             Ordering::Equal => Ok(Ordering::Equal),
@@ -150,6 +170,7 @@ impl<'py> FromPyObject<'py> for Ordering {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyclass(
     module = "qiskit._accelerate.circuit.classical.types.ordering",
     name = "Ordering",
@@ -163,7 +184,9 @@ struct PyOrdering {
     inner: Ordering,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
+#[cfg(feature = "py")]
 impl PyOrdering {
     #[getter]
     fn name(&self) -> &'static str {
@@ -217,6 +240,7 @@ impl PyOrdering {
     // }
 }
 
+#[cfg(feature = "py")]
 impl PyOrdering {
     fn get_singleton(py: Python<'_>, ord: Ordering) -> Py<PyOrdering> {
         match ord {
@@ -268,6 +292,7 @@ impl PyOrdering {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyclass(
     module = "qiskit._accelerate.circuit.classical.types.ordering",
     name = "OrderingIter"
@@ -276,6 +301,7 @@ struct PyOrderingIter {
     items: std::vec::IntoIter<Py<PyOrdering>>,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyOrderingIter {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -287,6 +313,7 @@ impl PyOrderingIter {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ord_iter(py: Python<'_>) -> PyResult<Py<PyOrderingIter>> {
     let ords: Vec<Py<PyOrdering>> = ALL_ORDERINGS
@@ -302,11 +329,13 @@ fn _py_ord_iter(py: Python<'_>) -> PyResult<Py<PyOrderingIter>> {
     )
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ord_len() -> usize {
     ALL_ORDERINGS.len()
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ord_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
     // Accept PyOrdering member
@@ -329,10 +358,15 @@ fn _py_ord_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(false)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
-fn _py_ord_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
-    let cls_ty: &Bound<'_, PyType> = cls.downcast()?; // the 'Ordering' class
-    let obj_ty: Bound<'_, PyType> = obj.get_type();   // type(obj)
+fn _py_ord_instancecheck(
+    py: Python<'_>,
+    cls: Bound<'_, PyAny>,
+    obj: Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let cls_ty: &Bound<'_, PyType> = cls.cast()?; // the 'Ordering' class
+    let obj_ty: Bound<'_, PyType> = obj.get_type(); // type(obj)
 
     let base_ty = <PyOrdering as pyo3::PyTypeInfo>::type_object(py);
     if obj_ty.is(&base_ty) && cls_ty.is_subclass(&base_ty)? {
@@ -342,8 +376,13 @@ fn _py_ord_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, P
     Ok(false)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
-fn _py_ord_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
+fn _py_ord_subclasscheck(
+    py: Python<'_>,
+    cls: Bound<'_, PyAny>,
+    obj: Bound<'_, PyAny>,
+) -> PyResult<bool> {
     _py_ord_instancecheck(py, cls, obj)
 }
 
@@ -360,6 +399,7 @@ fn _py_ord_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, P
 ///
 ///              >>> types.order(types.Uint(8), types.Bool())
 ///              Ordering.NONE
+#[cfg(feature = "py")]
 #[pyfunction(name = "order")]
 #[pyo3(signature=(left, right))]
 fn py_order(py: Python<'_>, left: Type, right: Type) -> Py<PyOrdering> {
@@ -384,6 +424,7 @@ fn py_order(py: Python<'_>, left: Type, right: Type) -> Py<PyOrdering> {
 ///             True
 ///             >>> types.is_subtype(types.Bool(), types.Bool(), strict=True)
 ///             False
+#[cfg(feature = "py")]
 #[pyfunction(name = "is_subtype")]
 #[pyo3(signature=(left, right, strict=false))]
 fn py_is_subtype(left: Type, right: Type, strict: bool) -> bool {
@@ -407,6 +448,7 @@ fn py_is_subtype(left: Type, right: Type, strict: bool) -> bool {
 ///             True
 ///             >>> types.is_supertype(types.Bool(), types.Bool(), strict=True)
 ///             False
+#[cfg(feature = "py")]
 #[pyfunction(name = "is_supertype")]
 #[pyo3(signature=(left, right, strict=false))]
 fn py_is_supertype(left: Type, right: Type, strict: bool) -> bool {
@@ -431,6 +473,7 @@ fn py_is_supertype(left: Type, right: Type, strict: bool) -> bool {
 ///             >>> from qiskit.circuit.classical import types
 ///             >>> types.greater(types.Uint(8), types.Uint(16))
 ///             types.Uint(16)
+#[cfg(feature = "py")]
 #[pyfunction(name = "greater")]
 #[pyo3(signature=(left, right))]
 fn py_greater(left: Type, right: Type) -> PyResult<Type> {
@@ -462,6 +505,7 @@ pub enum CastKind {
 }
 
 // Used to construct iterators for Python
+#[cfg(feature = "py")]
 const ALL_CAST_KINDS: &[CastKind] = &[
     CastKind::Equal,
     CastKind::Implicit,
@@ -514,6 +558,7 @@ pub fn cast_kind(from: Type, to: Type) -> CastKind {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for CastKind {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
@@ -530,9 +575,12 @@ impl<'py> IntoPyObject<'py> for CastKind {
     }
 }
 
-impl<'py> FromPyObject<'py> for CastKind {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
-        let cc: PyRef<'_, PyCastKind> = ob.downcast()?.borrow();
+#[cfg(feature = "py")]
+impl<'a, 'py> FromPyObject<'a, 'py> for CastKind {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let cc: PyRef<'_, PyCastKind> = ob.cast()?.borrow();
         match cc.inner {
             CastKind::Equal => Ok(CastKind::Equal),
             CastKind::Implicit => Ok(CastKind::Implicit),
@@ -546,6 +594,7 @@ impl<'py> FromPyObject<'py> for CastKind {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyclass(
     module = "qiskit._accelerate.circuit.classical.types.ordering",
     name = "CastKind",
@@ -559,7 +608,9 @@ struct PyCastKind {
     inner: CastKind,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
+#[cfg(feature = "py")]
 impl PyCastKind {
     #[getter]
     fn name(&self) -> &'static str {
@@ -614,6 +665,7 @@ impl PyCastKind {
     // }
 }
 
+#[cfg(feature = "py")]
 impl PyCastKind {
     fn get_singleton(py: Python<'_>, kind: CastKind) -> Py<PyCastKind> {
         match kind {
@@ -676,6 +728,7 @@ impl PyCastKind {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyclass(
     module = "qiskit._accelerate.circuit.classical.types.ordering",
     name = "CastKindIter"
@@ -684,6 +737,7 @@ struct PyCastKindIter {
     items: std::vec::IntoIter<Py<PyCastKind>>,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyCastKindIter {
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -695,6 +749,7 @@ impl PyCastKindIter {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ck_iter(py: Python<'_>) -> PyResult<Py<PyCastKindIter>> {
     let cks: Vec<Py<PyCastKind>> = ALL_CAST_KINDS
@@ -709,11 +764,13 @@ fn _py_ck_iter(py: Python<'_>) -> PyResult<Py<PyCastKindIter>> {
     )
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ck_len() -> usize {
     ALL_CAST_KINDS.len()
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 fn _py_ck_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
     // Accept PyCastKind member
@@ -736,10 +793,15 @@ fn _py_ck_contains(py: Python<'_>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(false)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
-fn _py_ck_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
-    let cls_ty: &Bound<'_, PyType> = cls.downcast()?; // the 'CastKind' class
-    let obj_ty: Bound<'_, PyType> = obj.get_type();   // type(obj)
+fn _py_ck_instancecheck(
+    py: Python<'_>,
+    cls: Bound<'_, PyAny>,
+    obj: Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let cls_ty: &Bound<'_, PyType> = cls.cast()?; // the 'CastKind' class
+    let obj_ty: Bound<'_, PyType> = obj.get_type(); // type(obj)
 
     let base_ty = <PyCastKind as pyo3::PyTypeInfo>::type_object(py); //cls.py());
     if obj_ty.is(&base_ty) && cls_ty.is_subclass(&base_ty)? {
@@ -749,8 +811,13 @@ fn _py_ck_instancecheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, Py
     Ok(false)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
-fn _py_ck_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, PyAny>) -> PyResult<bool> {
+fn _py_ck_subclasscheck(
+    py: Python<'_>,
+    cls: Bound<'_, PyAny>,
+    obj: Bound<'_, PyAny>,
+) -> PyResult<bool> {
     _py_ck_instancecheck(py, cls, obj)
 }
 
@@ -772,6 +839,7 @@ fn _py_ck_subclasscheck(py: Python<'_>, cls: Bound<'_, PyAny>, obj: Bound<'_, Py
 ///             <CastKind.LOSSLESS: 3>
 ///            >>> types.cast_kind(types.Uint(16), types.Uint(8))
 ///             <CastKind.DANGEROUS: 4>
+#[cfg(feature = "py")]
 #[pyfunction(name = "cast_kind")]
 #[pyo3(signature=(from, to))]
 fn py_cast_kind(py: Python<'_>, from: Type, to: Type) -> Py<PyCastKind> {
@@ -779,6 +847,7 @@ fn py_cast_kind(py: Python<'_>, from: Type, to: Type) -> Py<PyCastKind> {
     PyCastKind::get_singleton(py, kind)
 }
 
+#[cfg(feature = "py")]
 pub(crate) fn register_python(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<PyOrdering>()?;
     m.add_function(wrap_pyfunction!(py_order, m)?)?;

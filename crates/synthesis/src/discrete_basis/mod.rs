@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -12,12 +12,12 @@
 
 mod basic_approximations;
 mod math;
-mod solovay_kitaev;
+pub mod solovay_kitaev;
 
 use pyo3::prelude::*;
 
-pub fn discrete_basis(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<solovay_kitaev::SolovayKitaevSynthesis>()?;
-    m.add_class::<basic_approximations::GateSequence>()?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
+pub mod discrete_basis {
+    #[pymodule_export]
+    use super::{basic_approximations::GateSequence, solovay_kitaev::SolovayKitaevSynthesis};
 }

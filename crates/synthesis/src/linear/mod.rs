@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -12,11 +12,11 @@
 
 use crate::QiskitError;
 use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2, PyReadwriteArray2};
-use pyo3::prelude::*;
 use pyo3::IntoPyObjectExt;
+use pyo3::prelude::*;
 
 pub mod lnn;
-mod pmh;
+pub mod pmh;
 pub mod utils;
 
 #[pyfunction]
@@ -38,7 +38,7 @@ fn gauss_elimination_with_perm(
     mut mat: PyReadwriteArray2<bool>,
     ncols: Option<usize>,
     full_elim: Option<bool>,
-) -> PyResult<PyObject> {
+) -> PyResult<Py<PyAny>> {
     let matmut = mat.as_array_mut();
     let perm = utils::gauss_elimination_with_perm_inner(matmut, ncols, full_elim);
     perm.into_py_any(py)
@@ -71,7 +71,7 @@ fn gauss_elimination(
 ///     mat: a boolean matrix after gaussian elimination
 /// Returns:
 ///     rank: the rank of the matrix
-fn compute_rank_after_gauss_elim(py: Python, mat: PyReadonlyArray2<bool>) -> PyResult<PyObject> {
+fn compute_rank_after_gauss_elim(py: Python, mat: PyReadonlyArray2<bool>) -> PyResult<Py<PyAny>> {
     let view = mat.as_array();
     let rank = utils::compute_rank_after_gauss_elim_inner(view);
     rank.into_py_any(py)
@@ -84,7 +84,7 @@ fn compute_rank_after_gauss_elim(py: Python, mat: PyReadonlyArray2<bool>) -> PyR
 ///     mat: a boolean matrix
 /// Returns:
 ///     rank: the rank of the matrix
-fn compute_rank(py: Python, mat: PyReadonlyArray2<bool>) -> PyResult<PyObject> {
+fn compute_rank(py: Python, mat: PyReadonlyArray2<bool>) -> PyResult<Py<PyAny>> {
     let rank = utils::compute_rank_inner(mat.as_array());
     rank.into_py_any(py)
 }
@@ -176,19 +176,14 @@ fn check_invertible_binary_matrix(mat: PyReadonlyArray2<bool>) -> bool {
     utils::check_invertible_binary_matrix_inner(view)
 }
 
-pub fn linear(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(gauss_elimination_with_perm))?;
-    m.add_wrapped(wrap_pyfunction!(gauss_elimination))?;
-    m.add_wrapped(wrap_pyfunction!(compute_rank_after_gauss_elim))?;
-    m.add_wrapped(wrap_pyfunction!(compute_rank))?;
-    m.add_wrapped(wrap_pyfunction!(calc_inverse_matrix))?;
-    m.add_wrapped(wrap_pyfunction!(row_op))?;
-    m.add_wrapped(wrap_pyfunction!(col_op))?;
-    m.add_wrapped(wrap_pyfunction!(binary_matmul))?;
-    m.add_wrapped(wrap_pyfunction!(random_invertible_binary_matrix))?;
-    m.add_wrapped(wrap_pyfunction!(check_invertible_binary_matrix))?;
-    m.add_wrapped(wrap_pyfunction!(pmh::synth_cnot_count_full_pmh))?;
-    m.add_wrapped(wrap_pyfunction!(lnn::py_synth_cnot_depth_line_kms))?;
-    m.add_wrapped(wrap_pyfunction!(lnn::py_synth_cnot_lnn_instructions))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
+pub mod linear {
+    #[pymodule_export]
+    use super::{
+        binary_matmul, calc_inverse_matrix, check_invertible_binary_matrix, col_op, compute_rank,
+        compute_rank_after_gauss_elim, gauss_elimination, gauss_elimination_with_perm,
+        lnn::{py_synth_cnot_depth_line_kms, py_synth_cnot_lnn_instructions},
+        pmh::synth_cnot_count_full_pmh,
+        random_invertible_binary_matrix, row_op,
+    };
 }

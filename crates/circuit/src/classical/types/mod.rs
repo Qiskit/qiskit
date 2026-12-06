@@ -11,16 +11,22 @@
 // that they have been altered from the originals.
 
 mod ordering;
+#[allow(clippy::module_inception)]
 mod types;
 
-pub use ordering::{cast_kind, is_subtype, is_supertype, greater, order, CastKind, Ordering};
+#[cfg(feature = "py")]
+pub use ordering::greater;
+pub use ordering::{CastKind, Ordering, cast_kind, is_subtype, is_supertype, order};
 pub use types::Type;
 
+#[cfg(feature = "py")]
+pub(super) use types::{PyBool, PyDuration, PyFloat, PyType, PyUint};
+
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
+#[cfg(feature = "py")]
 pub(crate) fn register_python(m: &Bound<PyModule>) -> PyResult<()> {
-    types::register_python(&m)?;
-
     let ordering_mod = PyModule::new(m.py(), "ordering")?;
     ordering::register_python(&ordering_mod)?;
     m.add_submodule(&ordering_mod)?;
