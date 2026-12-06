@@ -73,6 +73,35 @@ class LayoutTest(QiskitTestCase):
         self.assertEqual(layout[3], qr1[1])
         self.assertEqual(layout[4], qr0[1])
 
+    def test_layout_from_dict_duplicate_physical_qubit(self):
+        """Constructor raises if two virtual qubits map to the same physical qubit."""
+        qr = QuantumRegister(4, "qr")
+
+        with self.assertRaises(LayoutError) as cm:
+            Layout({qr[0]: 0, qr[1]: 1, qr[2]: 1, qr[3]: 3})
+        self.assertIn("Duplicate physical qubit", str(cm.exception))
+
+        # Same failure mode when the duplicated physical qubit is idle (virtual=None).
+        with self.assertRaises(LayoutError) as cm:
+            Layout({qr[0]: 0, 5: None, 0: None})
+        self.assertIn("Duplicate physical qubit", str(cm.exception))
+
+    def test_layout_from_dict_duplicate_virtual_qubit(self):
+        """Constructor raises if a virtual qubit maps to two different physical qubits."""
+        qr = QuantumRegister(4, "qr")
+
+        with self.assertRaises(LayoutError) as cm:
+            Layout({qr[0]: 0, 1: qr[0]})
+        self.assertIn("Duplicate virtual qubit", str(cm.exception))
+
+    def test_layout_from_dict_redundant_entries_allowed(self):
+        """Restating the same virtual/physical pair from both directions is not a conflict."""
+        qr = QuantumRegister(2, "qr")
+
+        layout = Layout({qr[0]: 0, 0: qr[0], qr[1]: 1})
+        self.assertEqual(layout[qr[0]], 0)
+        self.assertEqual(layout[qr[1]], 1)
+
     def test_layout_set(self):
         """Setter"""
         layout = Layout()
