@@ -54,7 +54,7 @@ class TwoQubitPeepholeOptimization(TransformationPass):
 
     This pass is multithreaded, and will perform the analysis in parallel
     and use all the cores available on your local system. You can refer to
-    the `configuration guide <https://docs.quantum.ibm.com/guides/configure-qiskit-local>`__
+    the `configuration guide <https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local>`__
     for details on how to control the threading behavior for Qiskit more broadly
     which will also control this pass
 

@@ -51,6 +51,8 @@ use std::ops::Add;
 use bytemuck::{Pod, Zeroable};
 #[cfg(feature = "py")]
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+#[cfg(feature = "type_stubs")]
+use pyo3::inspect::{PyStaticConstant, PyStaticExpr};
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
 #[cfg(feature = "py")]
@@ -159,6 +161,9 @@ pub struct TupleLikeArg<'py> {
 impl<'a, 'py> FromPyObject<'a, 'py> for TupleLikeArg<'py> {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = pyo3::type_hint_identifier!("collections.abc", "Iterable");
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = match ob.cast::<PySequence>() {
             Ok(seq) => seq.to_tuple()?,
@@ -192,6 +197,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for TupleLikeArg<'py> {
 ///
 /// Usually this doesn't matter much to code authors, but it can help a lot when dealing with
 /// references nested in ad-hoc structures, like `(&T1, &T2)`.
+///
+/// The type hint is set only if the crate that invokes this macro has its `type_stubs` feature
+/// enabled.
 #[cfg(feature = "py")]
 #[macro_export]
 macro_rules! impl_intopyobject_for_copy_pyclass {
@@ -200,6 +208,10 @@ macro_rules! impl_intopyobject_for_copy_pyclass {
             type Target = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Target;
             type Output = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Output;
             type Error = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Error;
+
+            #[cfg(feature = "type_stubs")]
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                <$ty as ::pyo3::conversion::IntoPyObject<'py>>::OUTPUT_TYPE;
 
             fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
                 (*self).into_pyobject(py)
@@ -224,6 +236,20 @@ pub enum VarsMode {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for VarsMode {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = pyo3::type_hint_subscript!(
+        pyo3::type_hint_identifier!("typing", "Literal"),
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("alike")
+        },
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("captures")
+        },
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("drop")
+        }
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         match &*ob.cast::<PyString>()?.to_string_lossy() {

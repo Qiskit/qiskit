@@ -26,15 +26,18 @@
 //! used by subsequent operations. Otherwise, there will generally be correlations between those
 //! operations' outputs.
 
+use std::num::TryFromIntError;
+
 use ndarray::{ArcArrayD, IxDyn};
-use rand::distr::{Distribution, StandardUniform, Uniform};
+use rand::distr::Distribution;
+use rand::distr::uniform::SampleUniform;
 use rand_philox::Philox;
 use thiserror::Error;
 
 use super::{ProgramOp, QISKIT};
 use crate::tensor::{
-    DType, Dim, KeyTensor, PrngKind, Tensor, TensorError, TensorType, broadcast_dims,
-    broadcast_shape, dim_shape,
+    BitTensor, DType, Dim, KeyTensor, PauliTensor, PrngKind, Tensor, TensorError, TensorType,
+    broadcast_dims, broadcast_shape, dim_shape,
 };
 
 /// An open stream of one [`PrngKind`], positioned at a block.
@@ -49,13 +52,13 @@ impl Stream {
     ///
     /// Panics unless `key_words` is [`PrngKind::key_words`] long, which under normal usage of a
     /// stream is guaranteed by [`KeyTensor`].
-    fn at_block(kind: PrngKind, key_words: &[u32], block: usize) -> Self {
+    fn at_block(kind: PrngKind, key_words: &[u32], block: u128) -> Self {
         match kind {
             PrngKind::Philox4x32 => {
                 let [lo, hi] = key_words else {
                     panic!("a philox4x32 key is two words")
                 };
-                Stream::Philox4x32(Philox::new([*lo, *hi], block as u128))
+                Stream::Philox4x32(Philox::new([*lo, *hi], block))
             }
         }
     }
@@ -68,19 +71,19 @@ impl Stream {
     /// A common use for substreams is rejection sampling, where a draw consumes words in
     /// geometrically distributed runs. An attempt takes a fixed number of words and is rejected
     /// with some probability `p < 1`, so a draw exceeds `a` attempts with probability `p^a`.
-    /// [`Uniform`] samples integers by Lemire's method. An attempt is rejected only when the size
-    /// of the range is not a power of two, and then with probability `p < 1/2`. An attempt takes
-    /// one word for integer types of up to 32 bits and two words for 64-bit types. At 64 bits, a
-    /// stride of `s` blocks therefore holds `s * w / 2` attempts, for `w` words per block from
-    /// [`PrngKind::block_words`], and is overrun with probability under `2^(-s * w / 2)`. A draw
-    /// that does overrun continues into the next output's substream, and the two variates are
-    /// then correlated. This is a risk we accept.
+    /// [`rand::distr::Uniform`] samples integers by Lemire's method. An attempt is rejected only
+    /// when the size of the range is not a power of two, and then with probability `p < 1/2`. An
+    /// attempt takes one word for integer types of up to 32 bits and two words for 64-bit types.
+    /// At 64 bits, a stride of `s` blocks therefore holds `s * w / 2` attempts, for `w` words per
+    /// block from [`PrngKind::block_words`], and is overrun with probability under
+    /// `2^(-s * w / 2)`. A draw that does overrun continues into the next output's substream, and
+    /// the two variates are then correlated. This is a risk we accept.
     ///
     /// # Panics
     ///
     /// Panics unless `key_words` is [`PrngKind::key_words`] long.
     fn at_substream(kind: PrngKind, key_words: &[u32], output: usize, stride: usize) -> Self {
-        Self::at_block(kind, key_words, output.wrapping_mul(stride))
+        Self::at_block(kind, key_words, output.wrapping_mul(stride) as u128)
     }
 
     /// Fill `dest` with the words at the stream's position.
@@ -247,6 +250,27 @@ impl Layout {
         self.shape.iter().product()
     }
 
+    /// Return where each row starts if every row is a run of consecutive values from one key.
+    ///
+    /// A row is the whole last axis at one index of the leading axes. This returns `None` if the
+    /// key changes along the last axis, if the last axis has length one, or if there is no last
+    /// axis.
+    ///
+    /// The returned layout is this one with the last axis removed and the same strides. Its
+    /// [`sources`](Self::sources) yields the key and payload index of the first output of each
+    /// row. The row that starts at `(key, start)` holds values `start..start + n` of that key,
+    /// where `n` is the length of the last axis. For one key and a payload of shape `[3, 20]`, it
+    /// yields `(0, 0)`, `(0, 20)` and `(0, 40)`.
+    fn row_starts(&self) -> Option<Layout> {
+        let (&key_stride, key_strides) = self.key_strides.split_last()?;
+        let (&payload_stride, payload_strides) = self.payload_strides.split_last()?;
+        (key_stride == 0 && payload_stride == 1).then(|| Layout {
+            shape: self.shape[..self.shape.len() - 1].to_vec(),
+            key_strides: key_strides.to_vec(),
+            payload_strides: payload_strides.to_vec(),
+        })
+    }
+
     /// Return which key and corresponding value each output reads in row-major order.
     ///
     /// The indices are carried along rather than recovered from each position, so that stepping to the
@@ -397,7 +421,7 @@ impl ProgramOp for Split {
             if held != Some((key, block_index)) || filled < wanted {
                 let words = &source[key * width..][..width];
                 filled = wanted.max(kind.block_words());
-                Stream::at_block(kind, words, block_index).fill(&mut block[..filled]);
+                Stream::at_block(kind, words, block_index as u128).fill(&mut block[..filled]);
                 held = Some((key, block_index));
             }
             into.copy_from_slice(&block[offset..wanted]);
@@ -409,20 +433,24 @@ impl ProgramOp for Split {
     }
 }
 
-/// Draw uniformly distributed bits from a key into a specific dtype.
+/// Draw values from the standard uniform distribution of a dtype.
+///
+/// Floating point types draw uniformly from the half-open interval `[0, 1)`.
+/// Other types draw uniformly from their entire supported range.
 #[derive(Debug, Clone)]
-pub struct RandomBits {
+pub struct Uniform {
     dtype: DType,
     shape: Vec<usize>,
 }
 
-impl RandomBits {
-    /// Construct a `RandomBits` op producing `shape` values of `dtype` per key.
+impl Uniform {
+    /// Construct a `Uniform` op producing `shape` values of `dtype` per key.
     ///
-    /// Returns [`RandomOpError::NotBits`] unless `dtype` is [`DType::Bit`] or an unsigned integer.
+    /// Returns [`RandomOpError::NoStandardUniform`] if `dtype` has no standard uniform
+    /// distribution.
     pub fn new(dtype: DType, shape: Vec<usize>) -> Result<Self, RandomOpError> {
         if bits_per_value(dtype).is_none() {
-            return Err(RandomOpError::NotBits { dtype });
+            return Err(RandomOpError::NoStandardUniform { dtype });
         }
         Ok(Self { dtype, shape })
     }
@@ -438,23 +466,50 @@ impl RandomBits {
     }
 }
 
-/// Return how many bits one value of `dtype` takes, or `None` if it does not hold raw bits.
+/// Return how many bits of the stream one value of `dtype` takes, or `None` if `dtype` has no
+/// standard uniform distribution.
 fn bits_per_value(dtype: DType) -> Option<usize> {
     match dtype {
         DType::Bit => Some(1),
-        DType::U8 => Some(8),
-        DType::U16 => Some(16),
-        DType::U32 => Some(32),
-        DType::U64 => Some(64),
-        _ => None,
+        DType::Pauli => Some(2),
+        DType::U8 | DType::I8 => Some(8),
+        DType::U16 | DType::I16 => Some(16),
+        DType::U32 | DType::I32 | DType::F32 => Some(32),
+        DType::U64 | DType::I64 | DType::F64 => Some(64),
+        DType::C64 | DType::C128 | DType::Key(_) => None,
     }
 }
 
-impl ProgramOp for RandomBits {
+/// When sampling Paulis, where in the stream to stop generating x and start generating z.
+fn pauli_z_origin(kind: PrngKind) -> u128 {
+    1 << (kind.counter_bits() - 1)
+}
+
+/// Return the `i`th 8-bit value of `block`.
+fn u8_at(block: &[u32], i: usize) -> u8 {
+    (block[i / 4] >> (8 * (i % 4))) as u8
+}
+
+/// Return the `i`th 16-bit value of `block`.
+fn u16_at(block: &[u32], i: usize) -> u16 {
+    (block[i / 2] >> (16 * (i % 2))) as u16
+}
+
+/// Return the `i`th 32-bit value of `block`.
+fn u32_at(block: &[u32], i: usize) -> u32 {
+    block[i]
+}
+
+/// Return the `i`th 64-bit value of `block`, whose low word comes first.
+fn u64_at(block: &[u32], i: usize) -> u64 {
+    u64::from(block[2 * i]) | (u64::from(block[2 * i + 1]) << 32)
+}
+
+impl ProgramOp for Uniform {
     type Error = RandomOpError;
 
     fn name(&self) -> &str {
-        "random_bits"
+        "uniform"
     }
     fn namespace(&self) -> &str {
         QISKIT
@@ -481,98 +536,26 @@ impl ProgramOp for RandomBits {
         let layout = Layout::new(keys, &self.shape)?;
         let bits = bits_per_value(self.dtype).expect("the constructor checked the dtype");
 
-        // A value takes the next `bits` bits of its key's stream, least significant first.
         Ok(vec![match self.dtype {
-            DType::U64 => Tensor::U64(draw_values(keys, &layout, bits, |b, i| {
-                (b[2 * i] as u64) | ((b[2 * i + 1] as u64) << 32)
-            })),
-            DType::U32 => Tensor::U32(draw_values(keys, &layout, bits, |b, i| b[i])),
-            DType::U16 => Tensor::U16(draw_values(keys, &layout, bits, |b, i| {
-                (b[i / 2] >> (16 * (i % 2))) as u16
-            })),
-            DType::U8 => Tensor::U8(draw_values(keys, &layout, bits, |b, i| {
-                (b[i / 4] >> (8 * (i % 4))) as u8
-            })),
-            DType::Bit => Tensor::Bit(draw_values(keys, &layout, bits, |b, i| {
-                ((b[i / 32] >> (i % 32)) & 1) as u8
-            })),
-            dtype => unreachable!("the constructor refuses {dtype}"),
-        }])
-    }
-}
-
-/// Draw uniformly distributed reals from the half-open interval `[0, 1)` using a key.
-#[derive(Debug, Clone)]
-pub struct RandomReal {
-    dtype: DType,
-    shape: Vec<usize>,
-}
-
-impl RandomReal {
-    /// Construct a `RandomReal` op producing `shape` values of `dtype` per key.
-    ///
-    /// Returns [`RandomOpError::NotReal`] unless `dtype` is [`DType::F64`] or [`DType::F32`].
-    pub fn new(dtype: DType, shape: Vec<usize>) -> Result<Self, RandomOpError> {
-        if !is_drawable_real(dtype) {
-            return Err(RandomOpError::NotReal { dtype });
-        }
-        Ok(Self { dtype, shape })
-    }
-
-    /// Return the dtype of the values drawn.
-    pub fn dtype(&self) -> DType {
-        self.dtype
-    }
-}
-
-/// Return whether `dtype` is one `RandomReal` can draw, that is [`DType::F32`] or [`DType::F64`].
-fn is_drawable_real(dtype: DType) -> bool {
-    matches!(dtype, DType::F32 | DType::F64)
-}
-
-impl ProgramOp for RandomReal {
-    type Error = RandomOpError;
-
-    fn name(&self) -> &str {
-        "random_real"
-    }
-    fn namespace(&self) -> &str {
-        QISKIT
-    }
-    fn arity(&self) -> usize {
-        1
-    }
-    fn has_builtin_eval(&self) -> bool {
-        true
-    }
-    fn infer_output_types(&self, inputs: &[TensorType]) -> Result<Vec<TensorType>, Self::Error> {
-        crate::unpack_operands!(self, inputs, [x]);
-        let (kind, batch) = key_type(x)?;
-        check_substreams(kind, &self.shape, RANDOM_REAL_STRIDE)?;
-        Ok(vec![TensorType {
-            dtype: self.dtype,
-            shape: broadcast_dims(batch, &dim_shape(&self.shape))?,
-        }])
-    }
-    fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, Self::Error> {
-        crate::unpack_operands!(self, args, [x]);
-        let keys = key_operand(x)?;
-        let layout = Layout::new(keys, &self.shape)?;
-        // `StandardUniform` takes the top 53 (`F64`) or 24 (`F32`) bits of one word and scales them
-        // into `[0, 1)`, so `0.0` can be drawn and `1.0` never is.
-        Ok(vec![match self.dtype {
-            DType::F64 => Tensor::F64(sample_substreams(
-                keys,
-                &layout,
-                RANDOM_REAL_STRIDE,
-                &StandardUniform,
+            DType::Bit => Tensor::Bit(draw_bits(keys, &layout, 0)),
+            DType::Pauli => Tensor::Pauli(PauliTensor::new(
+                draw_bits(keys, &layout, 0),
+                draw_bits(keys, &layout, pauli_z_origin(keys.kind())),
             )),
-            DType::F32 => Tensor::F32(sample_substreams(
-                keys,
-                &layout,
-                RANDOM_REAL_STRIDE,
-                &StandardUniform,
-            )),
+            DType::U8 => Tensor::U8(draw_values(keys, &layout, bits, u8_at)),
+            DType::U16 => Tensor::U16(draw_values(keys, &layout, bits, u16_at)),
+            DType::U32 => Tensor::U32(draw_values(keys, &layout, bits, u32_at)),
+            DType::U64 => Tensor::U64(draw_values(keys, &layout, bits, u64_at)),
+            DType::I8 => Tensor::I8(draw_values(keys, &layout, bits, |b, i| u8_at(b, i) as i8)),
+            DType::I16 => Tensor::I16(draw_values(keys, &layout, bits, |b, i| u16_at(b, i) as i16)),
+            DType::I32 => Tensor::I32(draw_values(keys, &layout, bits, |b, i| u32_at(b, i) as i32)),
+            DType::I64 => Tensor::I64(draw_values(keys, &layout, bits, |b, i| u64_at(b, i) as i64)),
+            DType::F32 => Tensor::F32(draw_values(keys, &layout, bits, |b, i| {
+                (u32_at(b, i) >> 8) as f32 / (1u32 << 24) as f32
+            })),
+            DType::F64 => Tensor::F64(draw_values(keys, &layout, bits, |b, i| {
+                (u64_at(b, i) >> 11) as f64 / (1u64 << 53) as f64
+            })),
             dtype => unreachable!("the constructor refuses {dtype}"),
         }])
     }
@@ -590,27 +573,103 @@ fn draw_values<T: Clone>(
     bits: usize,
     value: impl Fn(&[u32], usize) -> T,
 ) -> ArcArrayD<T> {
+    let values: Vec<T> = values_in_order(keys, layout, bits, 0, value).collect();
+    ndarray::ArrayD::from_shape_vec(IxDyn(&layout.shape), values)
+        .expect("one value per output position")
+        .into_shared()
+}
+
+/// Return each key's values in output order, reading each key's stream from block `origin`.
+fn values_in_order<'a, T>(
+    keys: &'a KeyTensor,
+    layout: &'a Layout,
+    bits: usize,
+    origin: u128,
+    value: impl Fn(&[u32], usize) -> T + 'a,
+) -> impl ExactSizeIterator<Item = T> + 'a {
     let kind = keys.kind();
     let width = kind.key_words();
     let source = flat_key_words(keys);
     let per_block = (32 * kind.block_words()) / bits;
     let mut block = vec![0u32; kind.block_words()];
     let mut cached: Option<(usize, usize)> = None;
-    let values: Vec<T> = layout
+    layout.sources().map(move |(key, payload)| {
+        let wanted = (key, payload / per_block);
+        if cached != Some(wanted) {
+            let words = &source[key * width..][..width];
+            Stream::at_block(kind, words, origin + wanted.1 as u128).fill(&mut block);
+            cached = Some(wanted);
+        }
+        value(&block, payload % per_block)
+    })
+}
+
+/// Draw one bit per output position, packed into a [`BitTensor`].
+///
+/// Each key's stream is read from block `origin`. Bit `i` of a key's stream is bit `i % 8` of byte
+/// `i / 8` of its words read little-endian. This is the byte format of a [`BitTensor`] row. When
+/// every row reads consecutive values of one key, each row is copied from the stream a byte at a
+/// time. Otherwise, each bit is drawn separately.
+fn draw_bits(keys: &KeyTensor, layout: &Layout, origin: u128) -> BitTensor {
+    let Some(row_starts) = layout.row_starts() else {
+        let bits = values_in_order(keys, layout, 1, origin, |b, i| {
+            (b[i / 32] >> (i % 32)) & 1 == 1
+        });
+        return BitTensor::from_bools(bits, &layout.shape).expect("one bit per output position");
+    };
+    let kind = keys.kind();
+    let width = kind.key_words();
+    let source = flat_key_words(keys);
+    let block_bits = 32 * kind.block_words();
+    let num_bits = *layout
+        .shape
+        .last()
+        .expect("a layout with rows has a last axis");
+    let bytes_per_row = num_bits.div_ceil(8);
+    let mut packed = vec![0u8; row_starts.len() * bytes_per_row];
+    if bytes_per_row == 0 {
+        return BitTensor::new(packed, layout.shape.clone());
+    }
+
+    // A row may start anywhere in a block, so this many whole blocks is sufficient.
+    let capacity = (block_bits - 1 + num_bits)
+        .div_ceil(32)
+        .next_multiple_of(kind.block_words());
+    let mut words = vec![0u32; capacity];
+    // The words as little-endian bytes, plus a spare byte so that every output byte reads a pair.
+    let mut stream_bytes = vec![0u8; 4 * capacity + 1];
+    // The (key, block) the buffers start at, and how many words they hold.
+    let mut held: Option<(usize, usize)> = None;
+    let mut filled = 0;
+    // The bits of a row's final byte past the end of the row are padding, and are zero.
+    let final_byte_mask = match num_bits % 8 {
+        0 => u8::MAX,
+        used => (1u8 << used) - 1,
+    };
+    for ((key, start), row) in row_starts
         .sources()
-        .map(|(key, payload)| {
-            let wanted = (key, payload / per_block);
-            if cached != Some(wanted) {
-                let words = &source[key * width..][..width];
-                Stream::at_block(kind, words, wanted.1).fill(&mut block);
-                cached = Some(wanted);
+        .zip(packed.chunks_exact_mut(bytes_per_row))
+    {
+        let (block, offset) = (start / block_bits, start % block_bits);
+        let wanted = (offset + num_bits).div_ceil(32);
+        if held != Some((key, block)) || filled < wanted {
+            filled = wanted.next_multiple_of(kind.block_words());
+            let key_words = &source[key * width..][..width];
+            Stream::at_block(kind, key_words, origin + block as u128).fill(&mut words[..filled]);
+            for (chunk, word) in stream_bytes.chunks_exact_mut(4).zip(&words[..filled]) {
+                chunk.copy_from_slice(&word.to_le_bytes());
             }
-            value(&block, payload % per_block)
-        })
-        .collect();
-    ndarray::ArrayD::from_shape_vec(IxDyn(&layout.shape), values)
-        .expect("one value per output position")
-        .into_shared()
+            held = Some((key, block));
+        }
+        // Output byte `j` is the eight stream bits from `offset + 8 * j`.
+        let (first, shift) = (offset / 8, offset % 8);
+        let pairs = stream_bytes[first..=first + bytes_per_row].windows(2);
+        for (byte, pair) in row.iter_mut().zip(pairs) {
+            *byte = (u16::from_le_bytes([pair[0], pair[1]]) >> shift) as u8;
+        }
+        row[bytes_per_row - 1] &= final_byte_mask;
+    }
+    BitTensor::new(packed, layout.shape.clone())
 }
 
 /// Draw one value per output position by sampling `distribution` from a stretch of the key's
@@ -648,33 +707,91 @@ fn sample_substreams<T: Clone, D: Distribution<T>>(
 /// probability under 1/2, so a draw overruns its substream with probability under `2^-512`.
 const UNIFORM_INT_STRIDE: usize = 1 << 8;
 
-/// How many blocks [`RandomReal`] reserves for each value it draws.
-///
-/// A draw takes exactly one word of the stream, so a single block per value is never overrun.
-const RANDOM_REAL_STRIDE: usize = 1;
-
 /// Draw integers uniformly from an inclusive range.
 #[derive(Debug, Clone)]
 pub struct UniformInt {
+    dtype: DType,
     shape: Vec<usize>,
-    low: i64,
-    high: i64,
+    low: i128,
+    high: i128,
 }
 
 impl UniformInt {
-    /// Construct a `UniformInt` op drawing `shape` values from `low..=high` per key.
+    /// Construct a `UniformInt` op drawing `shape` values of `dtype` from `low..=high` per key.
     ///
-    /// Returns [`RandomOpError::EmptyRange`] if `low` exceeds `high`.
-    pub fn new(shape: Vec<usize>, low: i64, high: i64) -> Result<Self, RandomOpError> {
+    /// Returns [`RandomOpError::NotInteger`] unless `dtype` is an integer dtype,
+    /// [`RandomOpError::BoundOutOfRange`] if a bound is not a value of `dtype`, and
+    /// [`RandomOpError::EmptyRange`] if `low` exceeds `high`.
+    pub fn new(
+        dtype: DType,
+        shape: Vec<usize>,
+        low: i128,
+        high: i128,
+    ) -> Result<Self, RandomOpError> {
+        let Some((min, max)) = int_range(dtype) else {
+            return Err(RandomOpError::NotInteger { dtype });
+        };
+        for bound in [low, high] {
+            if !(min..=max).contains(&bound) {
+                return Err(RandomOpError::BoundOutOfRange { dtype, bound });
+            }
+        }
         if low > high {
             return Err(RandomOpError::EmptyRange { low, high });
         }
-        Ok(Self { shape, low, high })
+        Ok(Self {
+            dtype,
+            shape,
+            low,
+            high,
+        })
+    }
+
+    /// Return the dtype of the values drawn.
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    /// Return the shape of the values drawn per key.
+    pub fn shape(&self) -> &[usize] {
+        &self.shape
     }
 
     /// Return the inclusive bounds values are drawn from.
-    pub fn range(&self) -> (i64, i64) {
+    pub fn range(&self) -> (i128, i128) {
         (self.low, self.high)
+    }
+
+    /// Draw one value of `T` from `low..=high` at each output position.
+    fn sample<T>(&self, keys: &KeyTensor, layout: &Layout) -> ArcArrayD<T>
+    where
+        T: SampleUniform + Clone + TryFrom<i128, Error = TryFromIntError>,
+    {
+        let bound = |b: i128| T::try_from(b).expect("the constructor checked the bounds");
+        let range = rand::distr::Uniform::new_inclusive(bound(self.low), bound(self.high))
+            .expect("low <= high is checked in the constructor");
+        sample_substreams(keys, layout, UNIFORM_INT_STRIDE, &range)
+    }
+}
+
+/// Return the smallest and largest values of `dtype`, or `None` unless `dtype` is an integer dtype.
+fn int_range(dtype: DType) -> Option<(i128, i128)> {
+    match dtype {
+        DType::U8 => Some((0, u8::MAX.into())),
+        DType::U16 => Some((0, u16::MAX.into())),
+        DType::U32 => Some((0, u32::MAX.into())),
+        DType::U64 => Some((0, u64::MAX.into())),
+        DType::I8 => Some((i8::MIN.into(), i8::MAX.into())),
+        DType::I16 => Some((i16::MIN.into(), i16::MAX.into())),
+        DType::I32 => Some((i32::MIN.into(), i32::MAX.into())),
+        DType::I64 => Some((i64::MIN.into(), i64::MAX.into())),
+        DType::Bit
+        | DType::F32
+        | DType::F64
+        | DType::C64
+        | DType::C128
+        | DType::Key(_)
+        | DType::Pauli => None,
     }
 }
 
@@ -698,7 +815,7 @@ impl ProgramOp for UniformInt {
         let (kind, batch) = key_type(x)?;
         check_substreams(kind, &self.shape, UNIFORM_INT_STRIDE)?;
         Ok(vec![TensorType {
-            dtype: DType::I64,
+            dtype: self.dtype,
             shape: broadcast_dims(batch, &dim_shape(&self.shape))?,
         }])
     }
@@ -706,14 +823,17 @@ impl ProgramOp for UniformInt {
         crate::unpack_operands!(self, args, [x]);
         let keys = key_operand(x)?;
         let layout = Layout::new(keys, &self.shape)?;
-        let range = Uniform::new_inclusive(self.low, self.high)
-            .expect("low <= high is checked in the constructor");
-        Ok(vec![Tensor::I64(sample_substreams(
-            keys,
-            &layout,
-            UNIFORM_INT_STRIDE,
-            &range,
-        ))])
+        Ok(vec![match self.dtype {
+            DType::U8 => Tensor::U8(self.sample(keys, &layout)),
+            DType::U16 => Tensor::U16(self.sample(keys, &layout)),
+            DType::U32 => Tensor::U32(self.sample(keys, &layout)),
+            DType::U64 => Tensor::U64(self.sample(keys, &layout)),
+            DType::I8 => Tensor::I8(self.sample(keys, &layout)),
+            DType::I16 => Tensor::I16(self.sample(keys, &layout)),
+            DType::I32 => Tensor::I32(self.sample(keys, &layout)),
+            DType::I64 => Tensor::I64(self.sample(keys, &layout)),
+            dtype => unreachable!("the constructor rejects {dtype}"),
+        }])
     }
 }
 
@@ -739,15 +859,20 @@ pub enum RandomOpError {
     /// The operand is not a key.
     #[error("expected a key operand, got {actual}")]
     KeyType { actual: TensorType },
-    /// The dtype does not hold raw bits.
-    #[error("{dtype} does not have raw bit support: expected Bit, U8, U16, U32 or U64")]
-    NotBits { dtype: DType },
-    /// The dtype is not a real that can be drawn.
-    #[error("{dtype} is not a real dtype that can be drawn: expected F64 or F32")]
-    NotReal { dtype: DType },
+    /// The dtype has no standard uniform distribution.
+    #[error(
+        "{dtype} has no standard uniform distribution: expected Bit, Pauli, an integer, F32 or F64"
+    )]
+    NoStandardUniform { dtype: DType },
+    /// The dtype is not an integer dtype.
+    #[error("{dtype} is not an integer dtype")]
+    NotInteger { dtype: DType },
+    /// A bound is not a value of the dtype.
+    #[error("the bound {bound} is out of range for {dtype}")]
+    BoundOutOfRange { dtype: DType, bound: i128 },
     /// The range holds no values.
     #[error("the range {low}..={high} is empty")]
-    EmptyRange { low: i64, high: i64 },
+    EmptyRange { low: i128, high: i128 },
     /// The payload needs more blocks than the counter can address.
     #[error("{kind} has {afforded} {unit} but this payload needs {needed}")]
     CounterExhausted {
@@ -764,6 +889,7 @@ pub enum RandomOpError {
 #[cfg(test)]
 mod test {
     use super::*;
+    use rand::distr::StandardUniform;
 
     /// Return a tensor of `shape` keys laid out row-major.
     fn keys_of(shape: &[usize], key_words: Vec<u32>) -> Tensor {
@@ -812,12 +938,12 @@ mod test {
             ),
             (&Split::new(vec![]), "qiskit.split", 1),
             (
-                &RandomBits::new(DType::U32, vec![]).unwrap(),
-                "qiskit.random_bits",
+                &Uniform::new(DType::U32, vec![]).unwrap(),
+                "qiskit.uniform",
                 1,
             ),
             (
-                &UniformInt::new(vec![], 0, 9).unwrap(),
+                &UniformInt::new(DType::I64, vec![], 0, 9).unwrap(),
                 "qiskit.uniform_int",
                 1,
             ),
@@ -837,7 +963,7 @@ mod test {
 
         // A batch of keys and a payload shape broadcast, right-aligned.
         assert_eq!(
-            RandomBits::new(DType::U32, vec![4])
+            Uniform::new(DType::U32, vec![4])
                 .unwrap()
                 .infer_output_types(&[key_type(dim_shape([3, 1]))])
                 .unwrap(),
@@ -846,7 +972,7 @@ mod test {
                 shape: dim_shape([3, 4]),
             }]
         );
-        // A split keeps the key dtype, and uniform_int produces I64.
+        // A split keeps the key dtype, and a uniform_int draw has the op's dtype.
         assert_eq!(
             Split::new(vec![3])
                 .infer_output_types(&[key_type(vec![])])
@@ -854,12 +980,12 @@ mod test {
             vec![key_type(dim_shape([3]))]
         );
         assert_eq!(
-            UniformInt::new(vec![2], 0, 5)
+            UniformInt::new(DType::U16, vec![2], 0, 5)
                 .unwrap()
                 .infer_output_types(&[key_type(vec![])])
                 .unwrap(),
             vec![TensorType {
-                dtype: DType::I64,
+                dtype: DType::U16,
                 shape: dim_shape([2]),
             }]
         );
@@ -871,13 +997,13 @@ mod test {
         // is checked against the library's own block function rather than against our output.
         let key = key_from(11);
         let flat = words_of(
-            &RandomBits::new(DType::U32, vec![8])
+            &Uniform::new(DType::U32, vec![8])
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()[0],
         );
         let nested = words_of(
-            &RandomBits::new(DType::U32, vec![2, 4])
+            &Uniform::new(DType::U32, vec![2, 4])
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()[0],
@@ -897,7 +1023,7 @@ mod test {
     #[test]
     fn test_distinct_keys_give_distinct_words_and_equal_keys_agree() {
         // A [3, 1] batch of keys against a [4] payload gives each key its own row of four words.
-        let op = RandomBits::new(DType::U32, vec![4]).unwrap();
+        let op = Uniform::new(DType::U32, vec![4]).unwrap();
         let rows_of = |keys: Tensor| words_of(&op.eval(&[keys]).unwrap()[0]);
 
         let distinct = rows_of(numbered_keys(&[3, 1], 100));
@@ -948,12 +1074,13 @@ mod test {
 
     #[test]
     fn test_every_dtype_reads_the_same_bits() {
-        // One stream, read at five widths. A U64 is two words low-first, a U16 or U8 is a slice of
+        // One stream, read by every dtype. A U64 is two words low-first, a U16 or U8 is a slice of
         // one word from its low end, and a Bit is one bit, so every narrower dtype has to agree
-        // with U32 on the bits they share.
+        // with U32 on the bits they share. A signed integer has the bits of the unsigned integer
+        // of its width, and a float is `StandardUniform`'s mapping of them.
         let key = key_from(55);
         let draw = |dtype: DType, count: usize| {
-            RandomBits::new(dtype, vec![count])
+            Uniform::new(dtype, vec![count])
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()
@@ -989,23 +1116,53 @@ mod test {
         let Tensor::Bit(bits) = draw(DType::Bit, 64) else {
             panic!("expected Bit")
         };
-        for (i, &value) in bits.iter().enumerate() {
-            let expected = ((words[i / 32] >> (i % 32)) & 1) as u8;
+        for (i, value) in bits.to_bool_vec().into_iter().enumerate() {
+            let expected = (words[i / 32] >> (i % 32)) & 1 == 1;
             assert_eq!(value, expected, "bit {i} is LSB-first within a word");
-            assert!(value <= 1, "a Bit holds 0 or 1");
+        }
+
+        let Tensor::I64(signed) = draw(DType::I64, 2) else {
+            panic!("expected I64")
+        };
+        assert!(signed.iter().zip(&wide).all(|(&s, &u)| s == u as i64));
+        let Tensor::I32(signed) = draw(DType::I32, 4) else {
+            panic!("expected I32")
+        };
+        assert!(signed.iter().zip(&words).all(|(&s, &u)| s == u as i32));
+        let Tensor::I16(signed) = draw(DType::I16, 4) else {
+            panic!("expected I16")
+        };
+        assert!(signed.iter().zip(&narrow).all(|(&s, &u)| s == u as i16));
+        let Tensor::I8(signed) = draw(DType::I8, 8) else {
+            panic!("expected I8")
+        };
+        assert!(signed.iter().zip(&bytes).all(|(&s, &u)| s == u as i8));
+
+        let Tensor::F64(reals) = draw(DType::F64, 2) else {
+            panic!("expected F64")
+        };
+        for (i, (&value, &bits)) in reals.iter().zip(&wide).enumerate() {
+            let expected: f64 = StandardUniform.sample(&mut Fixed(bits));
+            assert_eq!(value, expected, "F64 {i}");
+        }
+        let Tensor::F32(reals) = draw(DType::F32, 4) else {
+            panic!("expected F32")
+        };
+        for (i, (&value, &word)) in reals.iter().zip(&words).enumerate() {
+            let expected: f32 = StandardUniform.sample(&mut Fixed(word.into()));
+            assert_eq!(value, expected, "F32 {i}");
         }
     }
 
     #[test]
-    fn test_random_bits_refuses_a_dtype_that_is_not_bits() {
-        // A signed or floating draw is a distribution, not raw bits, so it is not this op's job.
-        for dtype in [DType::I32, DType::I64, DType::F64, DType::C64] {
-            let Err(error) = RandomBits::new(dtype, vec![2]) else {
-                panic!("{dtype} is not raw bits")
+    fn test_uniform_refuses_a_dtype_with_no_standard_uniform() {
+        for dtype in [DType::C64, DType::C128, DType::Key(PrngKind::Philox4x32)] {
+            let Err(error) = Uniform::new(dtype, vec![2]) else {
+                panic!("{dtype} has no standard uniform distribution")
             };
             assert!(matches!(
                 error,
-                RandomOpError::NotBits { dtype: reported } if reported == dtype
+                RandomOpError::NoStandardUniform { dtype: reported } if reported == dtype
             ));
         }
     }
@@ -1016,9 +1173,22 @@ mod test {
             dtype: DType::Key(PrngKind::Philox4x32),
             shape: vec![],
         };
-        for dtype in [DType::Bit, DType::U8, DType::U16, DType::U32, DType::U64] {
+        for dtype in [
+            DType::Bit,
+            DType::Pauli,
+            DType::U8,
+            DType::U16,
+            DType::U32,
+            DType::U64,
+            DType::I8,
+            DType::I16,
+            DType::I32,
+            DType::I64,
+            DType::F32,
+            DType::F64,
+        ] {
             assert_eq!(
-                RandomBits::new(dtype, vec![3])
+                Uniform::new(dtype, vec![3])
                     .unwrap()
                     .infer_output_types(std::slice::from_ref(&key_type))
                     .unwrap(),
@@ -1035,7 +1205,7 @@ mod test {
         // The key batch and the payload shape broadcast against each other, so the two may share
         // axes. A [2] batch against a payload of [2] gives two outputs, not four.
         let keys = keys_of(&[2], vec![10, 11, 20, 21]);
-        let draw = RandomBits::new(DType::U32, vec![2]).unwrap();
+        let draw = Uniform::new(DType::U32, vec![2]).unwrap();
         assert_eq!(
             draw.infer_output_types(&[keys.tensor_type()]).unwrap()[0].shape,
             dim_shape([2])
@@ -1047,7 +1217,7 @@ mod test {
         // value. `test_a_draw_follows_the_documented_semantics` pins the rule itself; this only
         // records that the two indices move together here.
         let first_values = words_of(
-            &RandomBits::new(DType::U32, vec![1])
+            &Uniform::new(DType::U32, vec![1])
                 .unwrap()
                 .eval(&[keys_of(&[2], vec![10, 11, 20, 21])])
                 .unwrap()[0],
@@ -1059,8 +1229,9 @@ mod test {
         // Every op agrees on the layout.
         for op in [
             &Split::new(vec![2]) as &dyn ProgramOp<Error = RandomOpError>,
-            &RandomBits::new(DType::Bit, vec![2]).unwrap(),
-            &UniformInt::new(vec![2], 0, 7).unwrap(),
+            &Uniform::new(DType::Bit, vec![2]).unwrap(),
+            &Uniform::new(DType::Pauli, vec![2]).unwrap(),
+            &UniformInt::new(DType::I64, vec![2], 0, 7).unwrap(),
         ] {
             let inferred = op
                 .infer_output_types(&[keys.tensor_type()])
@@ -1082,7 +1253,7 @@ mod test {
         // payload draws four values from one stream, and a [4] batch against a [1] payload draws
         // one value from each of four streams.
         let shared = words_of(
-            &RandomBits::new(DType::U32, vec![4])
+            &Uniform::new(DType::U32, vec![4])
                 .unwrap()
                 .eval(&[keys_of(&[1], vec![3, 4])])
                 .unwrap()[0],
@@ -1091,7 +1262,7 @@ mod test {
         assert_eq!(
             shared,
             words_of(
-                &RandomBits::new(DType::U32, vec![4])
+                &Uniform::new(DType::U32, vec![4])
                     .unwrap()
                     .eval(&[keys_of(&[], vec![3, 4])])
                     .unwrap()[0]
@@ -1100,7 +1271,7 @@ mod test {
         );
 
         let per_key = words_of(
-            &RandomBits::new(DType::U32, vec![1])
+            &Uniform::new(DType::U32, vec![1])
                 .unwrap()
                 .eval(&[numbered_keys(&[4], 50)])
                 .unwrap()[0],
@@ -1153,7 +1324,7 @@ mod test {
             let keys = Tensor::Key(
                 KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap(),
             );
-            let op = RandomBits::new(DType::U32, payload.clone()).unwrap();
+            let op = Uniform::new(DType::U32, payload.clone()).unwrap();
 
             // Property 1: the output shape is the broadcast of the two.
             let out = broadcast_shape(&batch, &payload).unwrap();
@@ -1177,13 +1348,119 @@ mod test {
         }
     }
 
+    /// Return pairs of a key batch shape and a payload shape, each with whether every row reads
+    /// consecutive values of one key.
+    ///
+    /// The rows start mid-byte, span several blocks, share a block, cross a block boundary and
+    /// switch keys. A layout whose rows read consecutive values of one key is copied from the
+    /// stream a byte at a time rather than a value at a time.
+    fn row_configurations() -> [(Vec<usize>, Vec<usize>, bool); 12] {
+        [
+            (vec![], vec![], false),
+            (vec![], vec![64], true),
+            (vec![], vec![5, 11], true),
+            (vec![], vec![3, 300], true),
+            (vec![], vec![4, 100], true),
+            (vec![], vec![200, 3], true),
+            (vec![4, 1], vec![6], true),
+            (vec![2, 1], vec![3, 1, 20], true),
+            (vec![3], vec![3], false),
+            (vec![4], vec![1], false),
+            (vec![], vec![0, 5], true),
+            (vec![], vec![5, 0], true),
+        ]
+    }
+
+    #[test]
+    fn test_bit_draw_configurations() {
+        // Bit `p` of a key's stream is bit `p % 32` of word `p / 32`.
+        let kind = PrngKind::Philox4x32;
+        for (batch, payload, consecutive) in row_configurations() {
+            let count = batch.iter().product::<usize>();
+            let words: Vec<u32> = (0..(2 * count) as u32).map(|w| w + 100).collect();
+            let keys = KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap();
+            assert_eq!(
+                Layout::new(&keys, &payload).unwrap().row_starts().is_some(),
+                consecutive,
+                "B={batch:?} S={payload:?}"
+            );
+
+            let Tensor::Bit(drawn) = Uniform::new(DType::Bit, payload.clone())
+                .unwrap()
+                .eval(&[Tensor::Key(keys)])
+                .unwrap()
+                .remove(0)
+            else {
+                panic!("expected Bit")
+            };
+            let out = broadcast_shape(&batch, &payload).unwrap();
+            assert_eq!(drawn.shape(), out);
+            for (position, bit) in drawn.to_bool_vec().into_iter().enumerate() {
+                let key_index = project(&out, position, &batch);
+                let payload_index = project(&out, position, &payload);
+                let key = [words[key_index * 2], words[key_index * 2 + 1]];
+                let counter = [(payload_index / 128) as u32, 0, 0, 0];
+                let word = rand_philox::philox4x32_10(counter, key)[payload_index % 128 / 32];
+                assert_eq!(
+                    bit,
+                    (word >> (payload_index % 32)) & 1 == 1,
+                    "B={batch:?} S={payload:?} at output {position}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_pauli_draw_configurations() {
+        // The `x` bit of Pauli `p` is bit `p` of a key's stream, and its `z` bit is bit `p` from
+        // block `2^127` on, halfway through philox's counter. The origin is written out, rather
+        // than read from `pauli_z_origin`, to pin the stream format.
+        let kind = PrngKind::Philox4x32;
+        for (batch, payload, _) in row_configurations() {
+            let count = batch.iter().product::<usize>();
+            let words: Vec<u32> = (0..(2 * count) as u32).map(|w| w + 100).collect();
+            let keys = KeyTensor::new(kind, key_words_array(&batch, kind, words.clone())).unwrap();
+            let stream_bit = |key_index: usize, origin: u128, bit: usize| {
+                let key = [words[key_index * 2], words[key_index * 2 + 1]];
+                let block = origin + (bit / 128) as u128;
+                let counter = [0, 32, 64, 96].map(|shift| (block >> shift) as u32);
+                let word = rand_philox::philox4x32_10(counter, key)[bit % 128 / 32];
+                (word >> (bit % 32)) & 1 == 1
+            };
+
+            let Tensor::Pauli(drawn) = Uniform::new(DType::Pauli, payload.clone())
+                .unwrap()
+                .eval(&[Tensor::Key(keys)])
+                .unwrap()
+                .remove(0)
+            else {
+                panic!("expected Pauli")
+            };
+            let out = broadcast_shape(&batch, &payload).unwrap();
+            assert_eq!(drawn.shape(), out);
+            let (x, z) = (drawn.x().to_bool_vec(), drawn.z().to_bool_vec());
+            for position in 0..out.iter().product() {
+                let key_index = project(&out, position, &batch);
+                let payload_index = project(&out, position, &payload);
+                assert_eq!(
+                    (x[position], z[position]),
+                    (
+                        stream_bit(key_index, 0, payload_index),
+                        stream_bit(key_index, 1 << 127, payload_index)
+                    ),
+                    "B={batch:?} S={payload:?} at output {position}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_a_bounded_key_batch_flows_through() {
         // A key operand's axis may be bounded, since its true size arrives with the operand. The
         // result carries the bound, and evaluation reads the size the keys actually have. A
         // payload axis is never bounded, because an op holds its payload shape as sizes.
         let shots = Dim::Bounded { max: 8 };
-        let op = RandomBits::new(DType::U32, vec![4]).unwrap();
+        let op = Uniform::new(DType::U32, vec![4]).unwrap();
         let operand = TensorType {
             dtype: DType::Key(PrngKind::Philox4x32),
             shape: vec![shots, Dim::Fixed(1)],
@@ -1221,7 +1498,7 @@ mod test {
             .copied()
             .collect();
         let drawn = words_of(
-            &RandomBits::new(DType::U32, vec![6])
+            &Uniform::new(DType::U32, vec![6])
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()[0],
@@ -1256,7 +1533,7 @@ mod test {
                 .unwrap(),
             );
             words_of(
-                &RandomBits::new(DType::U32, vec![4])
+                &Uniform::new(DType::U32, vec![4])
                     .unwrap()
                     .eval(&[one])
                     .unwrap()[0],
@@ -1287,8 +1564,9 @@ mod test {
         };
         let huge = vec![usize::MAX];
         for op in [
-            &UniformInt::new(huge.clone(), 0, 5).unwrap() as &dyn ProgramOp<Error = RandomOpError>,
-            &RandomBits::new(DType::U64, huge.clone()).unwrap(),
+            &UniformInt::new(DType::I64, huge.clone(), 0, 5).unwrap()
+                as &dyn ProgramOp<Error = RandomOpError>,
+            &Uniform::new(DType::U64, huge.clone()).unwrap(),
             &Split::new(huge),
         ] {
             assert!(
@@ -1360,7 +1638,7 @@ mod test {
 
         for block in [0usize, 1, 2, 4095, 4096] {
             assert_eq!(
-                block_of(&mut Stream::at_block(kind, &key, block)),
+                block_of(&mut Stream::at_block(kind, &key, block as u128)),
                 rand_philox::philox4x32_10([block as u32, 0, 0, 0], key),
                 "at block {block}"
             );
@@ -1372,7 +1650,7 @@ mod test {
             for output in [0usize, 1, 2] {
                 assert_eq!(
                     block_of(&mut Stream::at_substream(kind, &key, output, stride)),
-                    block_of(&mut Stream::at_block(kind, &key, output * stride)),
+                    block_of(&mut Stream::at_block(kind, &key, (output * stride) as u128)),
                     "substream {output} of stride {stride}"
                 );
             }
@@ -1398,7 +1676,7 @@ mod test {
                     .unwrap(),
                 );
                 words_of(
-                    &RandomBits::new(DType::U32, vec![4])
+                    &Uniform::new(DType::U32, vec![4])
                         .unwrap()
                         .eval(&[one])
                         .unwrap()[0],
@@ -1416,7 +1694,7 @@ mod test {
         let key = key_from(3);
         let drawn = |low, high| {
             ints_of(
-                &UniformInt::new(vec![64], low, high)
+                &UniformInt::new(DType::I64, vec![64], low, high)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0],
@@ -1431,7 +1709,7 @@ mod test {
         assert_eq!(drawn(7, 7), vec![7; 64]);
 
         // An empty range is refused.
-        let error = UniformInt::new(vec![2], 5, 4).unwrap_err();
+        let error = UniformInt::new(DType::I64, vec![2], 5, 4).unwrap_err();
         assert!(matches!(
             error,
             RandomOpError::EmptyRange { low: 5, high: 4 }
@@ -1439,14 +1717,135 @@ mod test {
     }
 
     #[test]
-    fn test_random_real_reads_its_own_substream() {
-        // Each value is one `StandardUniform` draw from its own substream: position 0 uses
-        // substream 0, position 1 uses substream 1, and so on. Were neighbouring values slots of
-        // one block instead, they would share words, so the output is compared with substreams
-        // opened directly on the generator, without the op.
+    fn test_uniform_int_draws_every_integer_dtype() {
+        // Each dtype is drawn over its full range, so every dtype accepts its own extremes.
+        let key = key_from(17);
+        for (dtype, low, high) in [
+            (DType::U8, 0, u8::MAX.into()),
+            (DType::U16, 0, u16::MAX.into()),
+            (DType::U32, 0, u32::MAX.into()),
+            (DType::U64, 0, u64::MAX.into()),
+            (DType::I8, i8::MIN.into(), i8::MAX.into()),
+            (DType::I16, i16::MIN.into(), i16::MAX.into()),
+            (DType::I32, i32::MIN.into(), i32::MAX.into()),
+            (DType::I64, i64::MIN.into(), i64::MAX.into()),
+        ] {
+            let op = UniformInt::new(dtype, vec![3], low, high).unwrap();
+            let inferred = op
+                .infer_output_types(&[key.tensor_type()])
+                .unwrap()
+                .remove(0);
+            assert_eq!(
+                inferred,
+                TensorType {
+                    dtype,
+                    shape: dim_shape([3]),
+                }
+            );
+            let drawn = op.eval(std::slice::from_ref(&key)).unwrap().remove(0);
+            assert!(drawn.matches(&inferred), "{dtype}");
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_samples_with_the_sampler_of_its_dtype() {
+        // A value of `T` is `rand`'s `Uniform<T>` sampled from the value's own substream. The U64
+        // range lies above `i64::MAX`.
+        let key = key_from(23);
+        let key_words: Vec<u32> = key.keys().unwrap().words().iter().copied().collect();
+        let substream = |position: usize| {
+            Philox::new([key_words[0], key_words[1]], (position as u128) * (1 << 8))
+        };
+
+        let Tensor::U8(samples) = &UniformInt::new(DType::U8, vec![6], 3, 200)
+            .unwrap()
+            .eval(std::slice::from_ref(&key))
+            .unwrap()[0]
+        else {
+            panic!("expected U8")
+        };
+        let range = rand::distr::Uniform::new_inclusive(3u8, 200).unwrap();
+        for (position, &sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample,
+                range.sample(&mut substream(position)),
+                "U8 {position}"
+            );
+        }
+
+        let low = u64::MAX - 9;
+        let Tensor::U64(samples) =
+            &UniformInt::new(DType::U64, vec![6], low.into(), u64::MAX.into())
+                .unwrap()
+                .eval(std::slice::from_ref(&key))
+                .unwrap()[0]
+        else {
+            panic!("expected U64")
+        };
+        let range = rand::distr::Uniform::new_inclusive(low, u64::MAX).unwrap();
+        for (position, &sample) in samples.iter().enumerate() {
+            assert_eq!(
+                sample,
+                range.sample(&mut substream(position)),
+                "U64 {position}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_rejects_a_dtype_that_is_not_an_integer() {
+        for dtype in [
+            DType::Bit,
+            DType::F32,
+            DType::F64,
+            DType::C64,
+            DType::C128,
+            DType::Key(PrngKind::Philox4x32),
+            DType::Pauli,
+        ] {
+            let Err(error) = UniformInt::new(dtype, vec![2], 0, 1) else {
+                panic!("{dtype} is not an integer dtype")
+            };
+            assert!(matches!(
+                error,
+                RandomOpError::NotInteger { dtype: reported } if reported == dtype
+            ));
+        }
+    }
+
+    #[test]
+    fn test_uniform_int_rejects_a_bound_outside_its_dtype() {
+        let above_u64 = i128::from(u64::MAX) + 1;
+        let below_i64 = i128::from(i64::MIN) - 1;
+        for (dtype, low, high, bound) in [
+            (DType::U8, 0, 256, 256),
+            (DType::U8, -1, 9, -1),
+            (DType::I8, -129, 0, -129),
+            (DType::I8, 0, 128, 128),
+            (DType::U64, 0, above_u64, above_u64),
+            (DType::I64, below_i64, 0, below_i64),
+        ] {
+            let Err(error) = UniformInt::new(dtype, vec![2], low, high) else {
+                panic!("{low}..={high} does not fit {dtype}")
+            };
+            assert!(
+                matches!(
+                    error,
+                    RandomOpError::BoundOutOfRange { dtype: d, bound: b }
+                        if d == dtype && b == bound
+                ),
+                "{dtype} {low}..={high}: got {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_uniform_real_matches_the_block_function() {
+        // Each value is `StandardUniform`'s mapping of the bits at its position of the stream. The
+        // output is compared with values read from the block function directly, without the op.
         let key = key_from(9);
 
-        let Tensor::F64(reals) = &RandomReal::new(DType::F64, vec![7])
+        let Tensor::F64(reals) = &Uniform::new(DType::F64, vec![7])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap()[0]
@@ -1461,7 +1860,7 @@ mod test {
             );
         }
 
-        let Tensor::F32(reals) = &RandomReal::new(DType::F32, vec![7])
+        let Tensor::F32(reals) = &Uniform::new(DType::F32, vec![7])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap()[0]
@@ -1478,7 +1877,7 @@ mod test {
     }
 
     #[test]
-    fn test_a_uniform_sample_reads_its_own_substream() {
+    fn test_a_uniform_int_sample_reads_its_own_substream() {
         // Each sample comes from the substream its own position opens. Were positions adjacent
         // blocks instead, a sample would read words belonging to its neighbour, so this compares
         // the op's output against substreams opened independently of it.
@@ -1487,12 +1886,12 @@ mod test {
         let key_pair = [key_words[0], key_words[1]];
 
         let samples = ints_of(
-            &UniformInt::new(vec![6], 0, 2)
+            &UniformInt::new(DType::I64, vec![6], 0, 2)
                 .unwrap()
                 .eval(std::slice::from_ref(&key))
                 .unwrap()[0],
         );
-        let range = Uniform::new_inclusive(0i64, 2).unwrap();
+        let range = rand::distr::Uniform::new_inclusive(0i64, 2).unwrap();
         for (position, &sample) in samples.iter().enumerate() {
             // Spelled out rather than taken from `UNIFORM_INT_STRIDE`, so that a change to the
             // stride has to be made here too rather than passing silently.
@@ -1530,7 +1929,7 @@ mod test {
 
         // The keys need no conversion to be drawn from, and each opens its own stream.
         let draws = words_of(
-            &RandomBits::new(DType::U32, vec![1])
+            &Uniform::new(DType::U32, vec![1])
                 .unwrap()
                 .eval(&[first])
                 .unwrap()[0],
@@ -1550,7 +1949,7 @@ mod test {
     }
 
     #[test]
-    fn test_random_bits_matches_its_recorded_output() {
+    fn test_uniform_matches_its_recorded_output() {
         // Every value an op produces is recorded here, so a change to the composition of key,
         // counter and dtype is caught even where it keeps the documented semantics self
         // consistent. The all-zero key anchors the numbers to the published vectors: the first
@@ -1558,7 +1957,7 @@ mod test {
         // record of whatever the code did when they were written.
         assert_eq!(
             words_of(
-                &RandomBits::new(DType::U32, vec![8])
+                &Uniform::new(DType::U32, vec![8])
                     .unwrap()
                     .eval(&[keys_of(&[], vec![0, 0])])
                     .unwrap()[0]
@@ -1570,7 +1969,7 @@ mod test {
         );
         assert_eq!(
             &words_of(
-                &RandomBits::new(DType::U32, vec![8])
+                &Uniform::new(DType::U32, vec![8])
                     .unwrap()
                     .eval(&[keys_of(&[], vec![0, 0])])
                     .unwrap()[0]
@@ -1582,7 +1981,7 @@ mod test {
         let key = golden_key();
         assert_eq!(
             words_of(
-                &RandomBits::new(DType::U32, vec![8])
+                &Uniform::new(DType::U32, vec![8])
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0]
@@ -1596,7 +1995,7 @@ mod test {
         // The narrower dtypes read those same words, so each recorded value is also a check on
         // the packing: a U64 is two words low first, a U8 is a byte of one word from its low end,
         // and a Bit is one bit.
-        let Tensor::U64(wide) = &RandomBits::new(DType::U64, vec![4])
+        let Tensor::U64(wide) = &Uniform::new(DType::U64, vec![4])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap()[0]
@@ -1613,7 +2012,7 @@ mod test {
             ]
         );
 
-        let Tensor::U8(bytes) = &RandomBits::new(DType::U8, vec![8])
+        let Tensor::U8(bytes) = &Uniform::new(DType::U8, vec![8])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap()[0]
@@ -1625,7 +2024,7 @@ mod test {
             [0x17, 0x02, 0x83, 0xd8, 0x86, 0xb3, 0x8b, 0xd1]
         );
 
-        let Tensor::Bit(bits) = &RandomBits::new(DType::Bit, vec![16])
+        let Tensor::Bit(bits) = &Uniform::new(DType::Bit, vec![16])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap()[0]
@@ -1633,15 +2032,42 @@ mod test {
             panic!("expected Bit")
         };
         assert_eq!(
-            bits.iter().copied().collect::<Vec<u8>>(),
+            bits.to_bool_vec()
+                .into_iter()
+                .map(u8::from)
+                .collect::<Vec<u8>>(),
             [1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
             "the low 16 bits of 0xd8830217, least significant first"
+        );
+
+        let Tensor::Pauli(paulis) = &Uniform::new(DType::Pauli, vec![8])
+            .unwrap()
+            .eval(std::slice::from_ref(&key))
+            .unwrap()[0]
+        else {
+            panic!("expected Pauli")
+        };
+        let labels: String = paulis
+            .x()
+            .to_bool_vec()
+            .into_iter()
+            .zip(paulis.z().to_bool_vec())
+            .map(|xz| match xz {
+                (false, false) => 'I',
+                (true, false) => 'X',
+                (false, true) => 'Z',
+                (true, true) => 'Y',
+            })
+            .collect();
+        assert_eq!(
+            labels, "YXXZYZZZ",
+            "x is the low byte of 0xd8830217, and z is the low byte of 0xcdc694f9 at block 2^127"
         );
 
         // A batch of keys against a payload, where each output reads its own key.
         assert_eq!(
             words_of(
-                &RandomBits::new(DType::U32, vec![2])
+                &Uniform::new(DType::U32, vec![2])
                     .unwrap()
                     .eval(&[golden_batch()])
                     .unwrap()[0]
@@ -1784,7 +2210,7 @@ mod test {
             "split eval",
         );
 
-        let uniform = UniformInt::new(vec![2], 0, 5).unwrap();
+        let uniform = UniformInt::new(DType::I64, vec![2], 0, 5).unwrap();
         assert_key_type(
             uniform
                 .infer_output_types(std::slice::from_ref(&not_a_key))
@@ -1796,12 +2222,12 @@ mod test {
             "uniform_int eval",
         );
 
-        let draw = RandomBits::new(DType::U32, vec![2]).unwrap();
+        let draw = Uniform::new(DType::U32, vec![2]).unwrap();
         assert_key_type(
             draw.infer_output_types(&[not_a_key]).unwrap_err(),
-            "random_bits inference",
+            "uniform inference",
         );
-        assert_key_type(draw.eval(&[operand]).unwrap_err(), "random_bits eval");
+        assert_key_type(draw.eval(&[operand]).unwrap_err(), "uniform eval");
     }
 
     #[test]
@@ -1847,7 +2273,7 @@ mod test {
             "split eval",
         );
 
-        let uniform = UniformInt::new(vec![4], 0, 5).unwrap();
+        let uniform = UniformInt::new(DType::I64, vec![4], 0, 5).unwrap();
         assert_inference(
             uniform
                 .infer_output_types(std::slice::from_ref(&key_type))
@@ -1859,22 +2285,22 @@ mod test {
             "uniform_int eval",
         );
 
-        let draw = RandomBits::new(DType::U32, vec![4]).unwrap();
+        let draw = Uniform::new(DType::U32, vec![4]).unwrap();
         assert_inference(
             draw.infer_output_types(&[key_type]).unwrap_err(),
-            "random_bits inference",
+            "uniform inference",
         );
-        assert_eval(draw.eval(&[keys]).unwrap_err(), "random_bits eval");
+        assert_eval(draw.eval(&[keys]).unwrap_err(), "uniform eval");
     }
 
     #[test]
     fn test_uniform_int_matches_its_recorded_output() {
         // These pin the substream addressing and the distribution together, so a change to the
-        // stride, to the counter layout, or to how `Uniform` is driven shows up here.
+        // stride, to the counter layout, or to how `rand::distr::Uniform` is driven shows up here.
         let key = golden_key();
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![8], 0, 99)
+                &UniformInt::new(DType::I64, vec![8], 0, 99)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0]
@@ -1883,7 +2309,7 @@ mod test {
         );
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![8], -1000, 1000)
+                &UniformInt::new(DType::I64, vec![8], -1000, 1000)
                     .unwrap()
                     .eval(std::slice::from_ref(&key))
                     .unwrap()[0]
@@ -1892,7 +2318,7 @@ mod test {
         );
         assert_eq!(
             ints_of(
-                &UniformInt::new(vec![2], 0, 7)
+                &UniformInt::new(DType::I64, vec![2], 0, 7)
                     .unwrap()
                     .eval(&[golden_batch()])
                     .unwrap()[0]
@@ -1910,7 +2336,7 @@ mod test {
 
         let kind = PrngKind::Philox4x32;
         let key = key_from(1234);
-        let draw = RandomBits::new(DType::U32, vec![4]).unwrap();
+        let draw = Uniform::new(DType::U32, vec![4]).unwrap();
 
         // A caller supplies the key as an argument.
         let mut function = ProgramFunction::default();
@@ -1941,18 +2367,38 @@ mod test {
         assert_eq!(function.eval(&[]).unwrap()[0].dtype(), DType::U32);
     }
 
-    /// Return the `F64` and `F32` values `StandardUniform` draws from the substream `position` of
-    /// `key`, opened directly on the generator and independently of the op under test.
+    /// A generator that yields the same 64 bits on every call, or their low 32 bits.
+    struct Fixed(u64);
+
+    impl rand::TryRng for Fixed {
+        type Error = std::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(self.0 as u32)
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(self.0)
+        }
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            unreachable!("a float is drawn from one word or one pair of words")
+        }
+    }
+
+    /// Return the `F64` or `F32` value that `StandardUniform` maps the bits at `position` of
+    /// `key`'s stream to, read from the block function independently of the op under test.
     fn reference_real<T>(key: &Tensor, position: usize) -> T
     where
         StandardUniform: Distribution<T>,
     {
-        let words: Vec<u32> = key.keys().unwrap().words().iter().copied().collect();
-        // Spelled out rather than taken from `RANDOM_REAL_STRIDE`, so that a change to the stride
-        // has to be made here too rather than passing silently.
-        assert_eq!(RANDOM_REAL_STRIDE, 1, "the stride this helper assumes");
-        let mut substream = Philox::new([words[0], words[1]], position as u128);
-        StandardUniform.sample(&mut substream)
+        let key_words: Vec<u32> = key.keys().unwrap().words().iter().copied().collect();
+        let width = size_of::<T>() / 4;
+        let word = position * width;
+        let block =
+            rand_philox::philox4x32_10([(word / 4) as u32, 0, 0, 0], [key_words[0], key_words[1]]);
+        let bits = (0..width).fold(0u64, |bits, i| {
+            bits | u64::from(block[word % 4 + i]) << (32 * i)
+        });
+        StandardUniform.sample(&mut Fixed(bits))
     }
 
     /// Copy and return the flattened values of an F64 tensor.
@@ -1962,32 +2408,15 @@ mod test {
         };
         array.iter().copied().collect()
     }
-    #[test]
-    fn test_random_real_refuses_a_dtype_that_is_not_a_drawable_real() {
-        for dtype in [
-            DType::Bit,
-            DType::U32,
-            DType::I64,
-            DType::C64,
-            DType::Key(PrngKind::Philox4x32),
-        ] {
-            assert!(matches!(
-                RandomReal::new(dtype, vec![2]),
-                Err(RandomOpError::NotReal { dtype: d }) if d == dtype
-            ));
-        }
-        assert!(RandomReal::new(DType::F64, vec![2]).is_ok());
-        assert!(RandomReal::new(DType::F32, vec![2]).is_ok());
-    }
 
     #[test]
-    fn test_random_real_infers_dtype_and_broadcast_shape() {
+    fn test_uniform_real_infers_dtype_and_broadcast_shape() {
         let key = TensorType {
             dtype: DType::Key(PrngKind::Philox4x32),
             shape: dim_shape([3, 1]),
         };
         for dtype in [DType::F64, DType::F32] {
-            let op = RandomReal::new(dtype, vec![1, 5]).unwrap();
+            let op = Uniform::new(dtype, vec![1, 5]).unwrap();
             assert_eq!(
                 op.infer_output_types(std::slice::from_ref(&key)).unwrap(),
                 vec![TensorType {
@@ -2001,7 +2430,7 @@ mod test {
             shape: dim_shape([3]),
         };
         assert!(matches!(
-            RandomReal::new(DType::F64, vec![2])
+            Uniform::new(DType::F64, vec![2])
                 .unwrap()
                 .infer_output_types(&[not_a_key]),
             Err(RandomOpError::KeyType { .. })
@@ -2009,9 +2438,9 @@ mod test {
     }
 
     #[test]
-    fn test_random_real_is_in_the_half_open_unit_interval() {
+    fn test_uniform_real_is_in_the_half_open_unit_interval() {
         let key = key_from(1);
-        let out = RandomReal::new(DType::F64, vec![20_000])
+        let out = Uniform::new(DType::F64, vec![20_000])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap();
@@ -2020,7 +2449,7 @@ mod test {
         let mean = values.iter().sum::<f64>() / values.len() as f64;
         assert!((mean - 0.5).abs() < 0.01, "mean {mean}");
 
-        let out = RandomReal::new(DType::F32, vec![20_000])
+        let out = Uniform::new(DType::F32, vec![20_000])
             .unwrap()
             .eval(&[key])
             .unwrap();
@@ -2031,12 +2460,12 @@ mod test {
     }
 
     #[test]
-    fn test_random_real_broadcasts_a_key_batch_against_the_payload() {
+    fn test_uniform_real_broadcasts_a_key_batch_against_the_payload() {
         // Key batch `[3, 1]` against payload `[1, 4]` gives `[3, 4]`. Each `row` comes from its
         // own key, and the key never enters the counter, so every row reads the same four
-        // substreams, one per `column`.
+        // positions of its key's stream, one per `column`.
         let keys = numbered_keys(&[3, 1], 10);
-        let reals = RandomReal::new(DType::F64, vec![1, 4])
+        let reals = Uniform::new(DType::F64, vec![1, 4])
             .unwrap()
             .eval(std::slice::from_ref(&keys))
             .unwrap();
@@ -2054,9 +2483,9 @@ mod test {
             }
         }
 
-        // One shared key and payload `[3, 4]`: twelve consecutive substreams of that key.
+        // One shared key and payload `[3, 4]`: twelve consecutive positions of that key.
         let key = key_from(2);
-        let reals = RandomReal::new(DType::F64, vec![3, 4])
+        let reals = Uniform::new(DType::F64, vec![3, 4])
             .unwrap()
             .eval(std::slice::from_ref(&key))
             .unwrap();
@@ -2070,12 +2499,12 @@ mod test {
     }
 
     #[test]
-    fn test_random_real_changes_stream_when_only_the_key_changes() {
-        // Payload `[1, 2]` reads substreams 0 and 1 of every key, so consecutive rows read the same
+    fn test_uniform_real_changes_stream_when_only_the_key_changes() {
+        // Payload `[1, 2]` reads positions 0 and 1 of every key, so consecutive rows read the same
         // positions of different keys. A draw that remembered only the position would reuse the
         // previous row.
         let keys = numbered_keys(&[3, 1], 10);
-        let reals = RandomReal::new(DType::F64, vec![1, 2])
+        let reals = Uniform::new(DType::F64, vec![1, 2])
             .unwrap()
             .eval(std::slice::from_ref(&keys))
             .unwrap();
@@ -2093,8 +2522,8 @@ mod test {
         assert_ne!(got[0..2], got[2..4], "rows come from different keys");
     }
     #[test]
-    fn test_random_real_is_deterministic_and_single_use() {
-        let op = RandomReal::new(DType::F64, vec![5]).unwrap();
+    fn test_uniform_real_is_deterministic_and_single_use() {
+        let op = Uniform::new(DType::F64, vec![5]).unwrap();
         let a = op.eval(&[key_from(3)]).unwrap();
         let b = op.eval(&[key_from(3)]).unwrap();
         assert_eq!(a, b);
@@ -2102,8 +2531,8 @@ mod test {
     }
 
     #[test]
-    fn test_random_real_runs_inside_a_program() {
-        // A seeded key enters as a program input; RandomReal feeds the arithmetic ops like any value.
+    fn test_uniform_real_runs_inside_a_program() {
+        // A seeded key enters as a program input; Uniform feeds the arithmetic ops like any value.
         use crate::DataTree;
         use crate::ops::{Add, Constant, Mean, Multiply};
         use crate::program::{ProgramFunction, QuantumProgram};
@@ -2114,7 +2543,7 @@ mod test {
             shape: vec![],
         });
         let u = function
-            .add_op(RandomReal::new(DType::F64, vec![1000]).unwrap(), &[key])
+            .add_op(Uniform::new(DType::F64, vec![1000]).unwrap(), &[key])
             .unwrap()[0];
         let two = function
             .add_op(Constant::new(Tensor::from([2.0_f64])), &[])

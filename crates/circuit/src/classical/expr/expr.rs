@@ -450,6 +450,9 @@ impl<'py> IntoPyObject<'py> for Expr {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyExpr as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Expr::Unary(u) => u.into_bound_py_any(py),
@@ -466,6 +469,9 @@ impl<'py> IntoPyObject<'py> for Expr {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Expr {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyExpr as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let expr: PyRef<'_, PyExpr> = ob.cast()?.borrow();

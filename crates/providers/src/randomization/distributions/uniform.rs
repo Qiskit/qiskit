@@ -12,9 +12,11 @@
 
 //! Distributions drawn uniformly.
 
-use crate::program::ProgramFunction;
+use crate::ops::Uniform;
+use crate::program::{FunctionError, ProgramFunction};
 use crate::randomization::partition::Partition;
 use crate::randomization::virtual_type::VirtualType;
+use crate::tensor::{DType, Dim, PrngKind, TensorType};
 
 use super::Distribution;
 
@@ -45,8 +47,25 @@ impl Distribution for UniformPauli {
         &self.factorization
     }
 
-    fn program_function(&self) -> ProgramFunction {
-        todo!("drawing a uniform Pauli is not implemented yet")
+    fn program_function(
+        &self,
+        kind: PrngKind,
+        leading: &[Dim],
+    ) -> Result<ProgramFunction, FunctionError> {
+        let draw = Uniform::new(DType::Pauli, vec![self.num_factors()])
+            .expect("Pauli has a standard uniform");
+
+        let mut shape = leading.to_vec();
+        // The new singleton axis is to broadcast over the factors (i.e. the Pauli string length).
+        shape.push(Dim::Fixed(1));
+        let mut function = ProgramFunction::new();
+        let keys = function.add_parameter(TensorType {
+            dtype: DType::Key(kind),
+            shape,
+        });
+        let paulis = function.add_op(draw, &[keys])?[0];
+        function.add_result(paulis)?;
+        Ok(function)
     }
 }
 
@@ -77,7 +96,46 @@ impl Distribution for HaarU2 {
         &self.factorization
     }
 
-    fn program_function(&self) -> ProgramFunction {
+    fn program_function(
+        &self,
+        _kind: PrngKind,
+        _leading: &[Dim],
+    ) -> Result<ProgramFunction, FunctionError> {
         todo!("drawing a Haar-random U2 is not implemented yet")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KIND: PrngKind = PrngKind::Philox4x32;
+
+    fn uniform_pauli(num_qubits: u32) -> UniformPauli {
+        let factorization = Partition::singletons(0..num_qubits).expect("a range has no repeats");
+        UniformPauli::new(factorization).expect("uniform Paulis resolve over singletons")
+    }
+
+    #[test]
+    fn test_uniform_pauli_signature() {
+        let leading = [Dim::Fixed(4), Dim::Bounded { max: 8 }];
+        let signature = uniform_pauli(3)
+            .program_function(KIND, &leading)
+            .unwrap()
+            .signature();
+        assert_eq!(
+            signature.inputs,
+            [TensorType {
+                dtype: DType::Key(KIND),
+                shape: [&leading[..], &[Dim::Fixed(1)]].concat(),
+            }]
+        );
+        assert_eq!(
+            signature.outputs,
+            [TensorType {
+                dtype: DType::Pauli,
+                shape: [&leading[..], &[Dim::Fixed(3)]].concat(),
+            }]
+        );
     }
 }
