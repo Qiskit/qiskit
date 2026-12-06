@@ -1788,7 +1788,7 @@ static int test_circuit_add_stretch(void) {
 }
 
 /*
- * Test that a failure to add a var is reported as a circuit error
+ * Test that a failure to add a var is reported with the matching exit code
  */
 static int test_circuit_add_var_error(void) {
     enum TestResult result = Ok;
@@ -1800,8 +1800,8 @@ static int test_circuit_add_var_error(void) {
     QkExitCode ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
     QkExitCode dup_ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
 
-    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_CircuitError)) {
-        fprintf(stderr, "Adding a var twice should fail with CircuitError\n");
+    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_DuplicateIdentifier)) {
+        fprintf(stderr, "Adding a var twice should fail with DuplicateIdentifier\n");
         result = EqualityError;
     }
 
@@ -1811,7 +1811,7 @@ static int test_circuit_add_var_error(void) {
 }
 
 /*
- * Test that a failure to add a stretch is reported as a circuit error
+ * Test that a failure to add a stretch is reported with the matching exit code
  */
 static int test_circuit_add_stretch_error(void) {
     enum TestResult result = Ok;
@@ -1823,8 +1823,8 @@ static int test_circuit_add_stretch_error(void) {
     QkExitCode ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
     QkExitCode dup_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
 
-    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_CircuitError)) {
-        fprintf(stderr, "Adding a stretch twice should fail with CircuitError\n");
+    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_DuplicateIdentifier)) {
+        fprintf(stderr, "Adding a stretch twice should fail with DuplicateIdentifier\n");
         result = EqualityError;
     }
 

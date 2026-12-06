@@ -3862,17 +3862,21 @@ impl TryFrom<CStretchScope> for StretchScope {
 ///
 /// The circuit stores its own copy of ``var``, so the caller keeps ownership of ``var``.
 ///
+/// @note Only standalone variables can be added. Variables created through the C API are always
+///     standalone, but a variable taken from a circuit built elsewhere (e.g. in Python) can wrap a
+///     classical bit or register. Check with ``qk_var_kind(var) == QkVarKind_Standalone``.
+///
 /// @param circuit A pointer to the circuit.
-/// @param var A pointer to the variable to add. It must be a standalone variable, i.e.
-///     not one wrapping a classical bit or register.
+/// @param var A pointer to the variable to add.
 /// @param scope The scope of the variable within the circuit.
 /// @param out_var_idx An output parameter that will be set to the index of the added variable
 ///     on success, or ``NULL`` if the index is not needed.
 ///
-/// @return An exit code. `QkExitCode_CircuitError` is returned if the variable cannot be
-///     added, e.g. if it is already present in the circuit, its name shadows an existing
-///     identifier, it wraps a classical bit or register, or input and captured variables
-///     would be mixed in the same circuit.
+/// @return An exit code. Failures include:
+/// * `QkExitCode_DuplicateIdentifier` if ``var`` is already in the circuit
+/// * `QkExitCode_NameConflict` if another variable or stretch has the same name
+/// * `QkExitCode_IncompatibleVarScope` if input and captured variables or stretches would be mixed
+/// * `QkExitCode_InvalidVarKind` if ``var`` is not a standalone variable
 ///
 /// # Example
 /// ```c
@@ -3911,6 +3915,7 @@ pub unsafe extern "C" fn qk_circuit_add_var(
             }
             ExitCode::Success
         }
+        Err(CircuitDataError::VarStretchContainerError(err)) => err.into(),
         Err(_) => ExitCode::CircuitError,
     }
 }
@@ -3926,9 +3931,11 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 /// @param out_stretch_idx An output parameter that will be set to the index of the added
 ///     stretch on success, or ``NULL`` if the index is not needed.
 ///
-/// @return An exit code. `QkExitCode_CircuitError` is returned if the stretch cannot be
-///     added, e.g. if it is already present in the circuit, its name shadows an existing
-///     identifier, or a captured stretch is added to a circuit with input variables.
+/// @return An exit code. Failures include:
+/// * `QkExitCode_DuplicateIdentifier` if ``stretch`` is already in the circuit
+/// * `QkExitCode_NameConflict` if another variable or stretch has the same name
+/// * `QkExitCode_IncompatibleVarScope` if ``scope`` is `QkStretchScope_Capture` and the circuit
+///   has input variables
 ///
 /// # Example
 /// ```c
@@ -3967,6 +3974,7 @@ pub unsafe extern "C" fn qk_circuit_add_stretch(
             }
             ExitCode::Success
         }
+        Err(CircuitDataError::VarStretchContainerError(err)) => err.into(),
         Err(_) => ExitCode::CircuitError,
     }
 }
