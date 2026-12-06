@@ -264,8 +264,8 @@ class GenericBackendV2(BackendV2):
             self._target.add_instruction(WhileLoopOp, name="while_loop")
             self._target.add_instruction(ForLoopOp, name="for_loop")
             self._target.add_instruction(SwitchCaseOp, name="switch_case")
-            self._target.add_instruction(BreakLoopOp, name="break")
-            self._target.add_instruction(ContinueLoopOp, name="continue")
+            self._target.add_instruction(BreakLoopOp, name="break_loop")
+            self._target.add_instruction(ContinueLoopOp, name="continue_loop")
             self._target.add_instruction(BoxOp, name="box")
 
     def _add_noisy_instruction_to_target(
