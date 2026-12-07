@@ -28,6 +28,7 @@
 //!   uint8_t qiskit_minor_version;
 //!   uint8_t qiskit_patch_version;
 //! }
+//! ```
 //!
 //! This is then followed by two `DATA_TREE` structs representing first the input
 //! structure data tree and then the output structure data tree. Following that
@@ -40,13 +41,14 @@
 //! struct {
 //!   uint64_t num_nodes;
 //! }
+//! ```
 //!
 //! which is immediately followed by an array of `num_nodes` node representations.
 //! Each node representation starts with a discriminant of a single `uint8_t` that
 //! is valued either 0 or 1, where 0 represents a leaf or 1 represents a branch. If
 //! the value is 1 it is immediately followed by a `DATA_TREE_BRANCH` data.
 //!
-//! ### `DATA_TREE_BRANCH
+//! ### `DATA_TREE_BRANCH`
 //!
 //! ```c
 //! struct {
@@ -54,6 +56,7 @@
 //!   uin32_t num_keys;
 //! }
 //! ```
+//!
 //! which is then immediately followed by `num_keys` key representations. Each key
 //! representation starts with a `uint64_t` that representas the string length, that
 //! is then followed by that number of UTF8 bytes for the string of the name. Finally
@@ -93,7 +96,7 @@
 //!
 //! `p` and `r` are followed by no additional data. If the value is a `c` for a call this
 //! includes a `uint32_t` for the index being called. If the value is an `o` the following
-//! data immediately follows it.is another char discriminant indicating the operation and depnding
+//! data immediately follows it is another char discriminant indicating the operation and depnding
 //! on the discriminant there might be additional data following it. You can refer to the following
 //! table for the details
 //!
@@ -107,23 +110,23 @@
 //! | s | Subtract | N/A |
 //! | & | Bitwise And | N/A |
 //! | ! | Bitwise Not | N/A |
-//! | | | Bitwise Or | N/A |
+//! | \| | Bitwise Or | N/A |
 //! | ^ | Bitwise Xor | N/A |
 //! | p | Parity | `uint64_t` representing the axis |
 //! | b | Broadcast To | `uint64_t` representing the num of targets followed that number of a char `f` or `b` representing either a fixed or bound dimension and a `uint64_t` representing the dimension |
-//! | c | Cast | char following the values in [DTYPE] |
+//! | c | Cast | char following the values in [`DTYPE`](crate::serialization::format#dtype) |
 //! | C | Constant | Data defined in TENSOR |
 //! | m | Mean | `uint64_t` representing the axis |
 //! | S | Std | `uint64_t` & `double` representing the axis and ddof |
 //! | v | Variance | `uint64_t` & `double` representing the axis and ddof |
-//! | L | Shot Loop | Data defined in SHOT_LOOP |
+//! | L | Shot Loop | Data defined in [`SHOT_LOOP`](crate::serialization::format#shot_loop) |
 //! | E | Euler Angles ZYZ | `double` representing atol |
 //! | e | Entropy | `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | P | Split |  `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | D | DotGeneral | 4 `uint64_t` representing the lengths of lhs and rhs batches, and lhs and rhs contracts`, followed by arrays of `uint64_t` in that order for the values |
-//! | u | Uniform | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
-//! | U | UniformInt | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape followed by 2 `int128_t` representing the low and high range values |
-//! | B | BindParameters | A char following the values in [DTYPE] followed by 2 `uint64_t` that represent the number of expressions and then number of symbols, followed by that number of QPY 18 representation of ParameterExpressions and Parameters respectively |
+//! | u | Uniform | A char following the values in [`DTYPE`](crate::serialization::format#dtype) followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
+//! | U | UniformInt | A char following the values in [`DTYPE`](crate::serialization::format#dtype) followed by a `uint64_t` and then that many `uint64_t` which represent the shape followed by 2 `int128_t` representing the low and high range values |
+//! | B | BindParameters | A char following the values in [`DTYPE`](crate::serialization::format#dtype) followed by 2 `uint64_t` that represent the number of expressions and then number of symbols, followed by that number of QPY 18 representation of ParameterExpressions and Parameters respectively |
 //!
 //! #### `SHOT_LOOP`
 //!
@@ -134,7 +137,7 @@
 //! }
 //! ```
 //! which is immediately followed by `circuits_bytes` bytes of QPY data that encodes the circuits
-//! in the shot loop.
+//! in the shot loop. The QPY data must be version QPY format version 13 or newer.
 //!
 //! #### `TENSOR`
 //!
@@ -144,7 +147,7 @@
 //!   u32 shape_len;
 //! }
 //! ```
-//! where dtype follows the values in DTYPE. This struct is immediately followed by `shape_len`
+//! where dtype follows the values in [`DTYPE`](crate::serialization::format#dtype). This struct is immediately followed by `shape_len`
 //! `uint64_t` values which represent the shape of the tensor. This is followed by a `uint64_t`
 //! which is the number of elements (it must always be equal to the product of all the shape
 //! values). This is then followed by `num_elems` values that match the dtype. The following
@@ -152,8 +155,8 @@
 //!
 //! | Dtype | Data |
 //! |-------|------|
-//! | c128  | [double, double] (representing real and imaginary |
-//! | c64 | [float, float] (representing real and imaginary |
+//! | c128  | [double, double] representing real and imaginary |
+//! | c64 | [float, float] representing real and imaginary |
 //! | f64 | double |
 //! | f32 | float |
 //! | i64 | int64_t |
@@ -174,7 +177,6 @@
 //!   uint32_t instruction;
 //!   uint16_t slot;
 //! }
-//!
 //! ```
 //!
 //! where slot and instruction represent the index for each.
@@ -187,7 +189,8 @@
 //!   uint32_t shape_len;
 //! }
 //! ```
-//! This struct is followed immediately by an array of `shape_len` values which are a uint64_t
+//!
+//! This struct is followed immediately by an array of `shape_len` values which are a `uint64_t`
 //! with a single byte discriminant prior to the value of either 'f' or 'b' representing either a
 //! fixed or bound dimension value. The dtype field defines the dtype of the tensor type.
 //!
@@ -211,7 +214,6 @@
 //! | B | u8 |
 //! | n | bool |
 //! | P | Philox 4x32 rng key |
-//!
 
 use std::io::Read;
 
