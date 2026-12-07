@@ -69,4 +69,5 @@ jobs:
             echo "::warning::abidiff reported incompatible ABI changes"
           fi
 
+          echo "exit code $code"
           exit 0
