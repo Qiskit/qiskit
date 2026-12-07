@@ -36,9 +36,9 @@ use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::Symbol;
 use qiskit_circuit::{Clbit, Qubit};
 use qiskit_providers::ops::{
-    Add, BitwiseAnd, BitwiseNot, BitwiseOr, BitwiseXor, BroadcastTo, Cast, Constant, Divide,
-    DotDims, DotGeneral, Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power, Remainder,
-    ShotLoop, Split, Std, Subtract, Uniform, UniformInt, Variance,
+    Add, BindParameters, BitwiseAnd, BitwiseNot, BitwiseOr, BitwiseXor, BroadcastTo, Cast,
+    Constant, Divide, DotDims, DotGeneral, Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power,
+    Remainder, ShotLoop, Split, Std, Subtract, Uniform, UniformInt, Variance,
 };
 use qiskit_providers::serialization::{format, program_writer, read_program_pack};
 use qiskit_providers::tensor::{
@@ -64,9 +64,9 @@ const DTYPES: [DType; 14] = [
 ];
 
 /// Return all programs defined in this module.
-fn programs() -> Vec<(&'static str, QuantumProgram)> {
+fn programs(use_params: bool) -> Vec<(&'static str, QuantumProgram)> {
     vec![
-        ("ops", ops_program()),
+        ("ops", ops_program(use_params)),
         ("tensors", tensors_program()),
         ("calls", calls_program()),
         ("layout", layout_program()),
@@ -75,8 +75,8 @@ fn programs() -> Vec<(&'static str, QuantumProgram)> {
 }
 
 /// Return one function per built-in op.
-fn op_functions() -> Vec<(&'static str, ProgramFunction)> {
-    vec![
+fn op_functions(use_params: bool) -> Vec<(&'static str, ProgramFunction)> {
+    let mut out = vec![
         ("add", add()),
         ("subtract", subtract()),
         ("multiply", multiply()),
@@ -100,7 +100,11 @@ fn op_functions() -> Vec<(&'static str, ProgramFunction)> {
         ("dot_general", dot_general()),
         ("uniform", uniform()),
         ("uniform_int", uniform_int()),
-    ]
+    ];
+    if use_params {
+        out.push(("bind_params", bind_params()));
+    }
+    out
 }
 
 /// Return a program whose entry calls each function of `op_functions` once.
@@ -108,14 +112,14 @@ fn op_functions() -> Vec<(&'static str, ProgramFunction)> {
 /// The entry has a parameter for each parameter of each callee, and a result for each result. The
 /// input structure has a sequence per op with a leaf per parameter, and the output structure has a
 /// sequence per op with a leaf per result.
-fn ops_program() -> QuantumProgram {
+fn ops_program(use_params: bool) -> QuantumProgram {
     let mut functions = Vec::new();
     let mut entry = ProgramFunction::new();
     let mut inputs = DataTree::new();
     let mut outputs = DataTree::new();
     let leaves =
         |types: &[TensorType]| DataTree::sequence(types.iter().map(|_| DataTree::Leaf(())));
-    for (index, (name, function)) in op_functions().into_iter().enumerate() {
+    for (index, (name, function)) in op_functions(use_params).into_iter().enumerate() {
         let signature = function.signature();
         let operands: Vec<_> = signature
             .inputs
@@ -501,6 +505,29 @@ fn uniform_int() -> ProgramFunction {
     f
 }
 
+fn bind_params() -> ProgramFunction {
+    let mut f = ProgramFunction::new();
+    let x = Symbol::standalone("x".to_string(), None);
+    let z = Symbol::standalone("z".to_string(), None);
+    let add = ParameterExpression::from_symbol(x.clone())
+        .add(&ParameterExpression::from_symbol(z.clone()))
+        .unwrap();
+    let minus = ParameterExpression::from_symbol(x.clone())
+        .sub(&ParameterExpression::from_symbol(z.clone()))
+        .unwrap();
+    let expressions = vec![add, minus];
+    let op = BindParameters::new(expressions, vec![x, z], DType::F64).unwrap();
+    let input = f.add_parameter(TensorType {
+        dtype: DType::F64,
+        shape: vec![Dim::Fixed(2), Dim::Fixed(2)],
+    });
+    let values = f.add_op(op, &[input]);
+    for value in values.unwrap() {
+        f.add_result(value).unwrap();
+    }
+    f
+}
+
 /// Return a circuit of three parameters and two classical registers.
 fn circuit_with_parameters() -> CircuitData {
     let mut circuit = CircuitData::new(None, None, Param::Float(0.0)).unwrap();
@@ -793,14 +820,14 @@ fn structures_program() -> QuantumProgram {
 #[test]
 fn test_programs_are_equal() {
     // sanity check on assert_same_program
-    for ((name, actual), (_, expected)) in programs().into_iter().zip(programs()) {
+    for ((name, actual), (_, expected)) in programs(false).into_iter().zip(programs(false)) {
         assert_same_program(name, &actual, &expected);
     }
 }
 
 #[test]
 fn test_roundtrip_serialization() {
-    for (name, prog) in programs().into_iter() {
+    for (name, prog) in programs(true).into_iter() {
         let buf: Vec<u8> = Vec::new();
         let mut buf = Cursor::new(buf);
         let progr_data = program_writer(&prog, None).unwrap();

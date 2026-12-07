@@ -10,16 +10,21 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use hashbrown::HashMap;
 use std::io::Cursor;
 
-use qiskit_qpy::{Bytes, QISKIT_VERSION, QpyError, native_dump_qpy};
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
+use qiskit_qpy::{
+    AnnotationHandler, Bytes, NativeDeserializers, NativeSerializers, QISKIT_VERSION, QPYWriteData,
+    QpyCaller, QpyError, native_dump_qpy, pack_parameter_expression, pack_symbol,
+};
 
 use super::data_tree::pack_tree;
 use super::format::*;
 use crate::QuantumProgram;
 use crate::ops::{
-    BroadcastTo, Cast, Constant, DotGeneral, Entropy, EulerAnglesZYZ, Mean, Parity, ShotLoop,
-    Split, Std, Uniform, UniformInt, Variance,
+    BindParameters, BroadcastTo, Cast, Constant, DotGeneral, Entropy, EulerAnglesZYZ, Mean, Parity,
+    ShotLoop, Split, Std, Uniform, UniformInt, Variance,
 };
 use crate::program::{InstructionView, Value};
 use crate::tensor::{DType, Dim, PrngKind, Tensor, TensorType, packed_shape};
@@ -36,6 +41,8 @@ pub enum ProgramWriteError {
     ShadowingBuiltinOp(String),
     #[error("Unsupported operation name {0}")]
     InvalidOperation(String),
+    #[error(transparent)]
+    CircuitDataError(#[from] CircuitDataError),
 }
 
 fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
@@ -350,6 +357,53 @@ pub fn program_writer(
                                                         .collect(),
                                                     low,
                                                     high,
+                                                }
+                                            }
+                                            "bind_parameters" => {
+                                                let op: &BindParameters = op.downcast_ref().ok_or(
+                                                    ProgramWriteError::ShadowingBuiltinOp(
+                                                        "bind_parameters".to_string(),
+                                                    ),
+                                                )?;
+                                                let empty_circuit = CircuitData::with_capacity(
+                                                    0,
+                                                    0,
+                                                    0,
+                                                    0.0.into(),
+                                                )?;
+                                                let mut write_data: QPYWriteData =
+                                                    QPYWriteData::new(
+                                                        QpyCaller::Native,
+                                                        &empty_circuit,
+                                                        18,
+                                                        HashMap::new(),
+                                                        AnnotationHandler::Native {
+                                                            namespaces: Vec::new(),
+                                                            serializers: NativeSerializers(
+                                                                HashMap::new(),
+                                                            ),
+                                                            deserializers: NativeDeserializers(
+                                                                HashMap::new(),
+                                                            ),
+                                                        },
+                                                    );
+                                                ProgramOpPack::BindParameter {
+                                                    dtype: op.dtype().into(),
+                                                    expressions: op
+                                                        .expressions()
+                                                        .iter()
+                                                        .map(|expr| {
+                                                            pack_parameter_expression(
+                                                                expr,
+                                                                &mut write_data,
+                                                            )
+                                                        })
+                                                        .collect::<Result<Vec<_>, QpyError>>()?,
+                                                    symbols: op
+                                                        .parameters()
+                                                        .iter()
+                                                        .map(pack_symbol)
+                                                        .collect(),
                                                 }
                                             }
                                             _ => {

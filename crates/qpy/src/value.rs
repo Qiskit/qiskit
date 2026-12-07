@@ -32,7 +32,8 @@ use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::{Symbol, SymbolVector};
 use qiskit_circuit::{Clbit, imports};
 
-use crate::annotations::AnnotationHandler;
+use crate::NATIVE_QPY_RECURSION_DEPTH;
+use crate::annotations::{AnnotationHandler, NativeDeserializers, NativeSerializers};
 use crate::bytes::Bytes;
 use crate::circuit_reader::unpack_circuit;
 use crate::circuit_writer::pack_circuit;
@@ -291,6 +292,27 @@ pub struct QPYReadData {
     pub parameter_vectors: Vec<Arc<SymbolVector>>,
     pub annotation_handler: AnnotationHandler,
     pub remaining_depth: usize,
+}
+
+impl QPYReadData {
+    pub fn new_with_version(version: u8) -> Result<Self, QpyError> {
+        Ok(QPYReadData {
+            caller: QpyCaller::Native,
+            circuit_data: CircuitData::with_capacity(0, 0, 0, 0.0.into())?,
+            version,
+            use_symengine: true,
+            standalone_vars: HashMap::new(),
+            standalone_stretches: HashMap::new(),
+            vectors: HashMap::new(),
+            parameter_vectors: Vec::new(),
+            annotation_handler: AnnotationHandler::Native {
+                namespaces: Vec::new(),
+                serializers: NativeSerializers(HashMap::new()),
+                deserializers: NativeDeserializers(HashMap::new()),
+            },
+            remaining_depth: NATIVE_QPY_RECURSION_DEPTH,
+        })
+    }
 }
 
 // this is how tags for various value types are encoded in a QPY file

@@ -123,6 +123,7 @@
 //! | D | DotGeneral | 4 `uint64_t` representing the lengths of lhs and rhs batches, and lhs and rhs contracts`, followed by arrays of `uint64_t` in that order for the values |
 //! | u | Uniform | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | U | UniformInt | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape followed by 2 `int128_t` representing the low and high range values |
+//! | B | BindParameters | A char following the values in [DTYPE] followed by 2 `uint64_t` that represent the number of expressions and then number of symbols, followed by that number of QPY 18 representation of ParameterExpressions and Parameters respectively |
 //!
 //! #### `SHOT_LOOP`
 //!
@@ -216,6 +217,7 @@ use std::io::Read;
 
 use binrw::{BinRead, BinResult, BinWrite, binrw};
 use qiskit_qpy::Bytes;
+use qiskit_qpy::formats::{ParameterExpressionPack, ParameterSymbolPack};
 
 #[binrw]
 #[brw(big)]
@@ -432,6 +434,18 @@ pub(super) enum ProgramOpPack {
         shape: Vec<u64>,
         low: i128,
         high: i128,
+    },
+    #[brw(magic = b'B')]
+    BindParameter {
+        dtype: DtypePack,
+        #[bw(calc = expressions.len() as u64)]
+        num_expressions: u64,
+        #[bw(calc = symbols.len() as u64)]
+        num_symbols: u64,
+        #[br(count = num_expressions)]
+        expressions: Vec<ParameterExpressionPack>,
+        #[br(count = num_symbols)]
+        symbols: Vec<ParameterSymbolPack>,
     },
 }
 

@@ -19,7 +19,11 @@ use crate::tensor::{
 use crate::{FunctionError, FunctionId, ProgramError, ProgramFunction, QuantumProgram, Value};
 use ndarray::{ArcArrayD, ShapeError};
 use num_complex::{Complex32, Complex64};
-use qiskit_qpy::{QISKIT_VERSION, QpyError, native_load_qpy};
+use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
+use qiskit_qpy::{
+    QISKIT_VERSION, QPYReadData, QpyError, native_load_qpy, unpack_parameter_expression,
+    unpack_symbol,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -42,6 +46,8 @@ pub enum QuantumProgramReadError {
     UnsupportedVersion(u8),
     #[error(transparent)]
     RandomOpError(#[from] RandomOpError),
+    #[error(transparent)]
+    BindParamsError(#[from] BindParametersError),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
@@ -226,6 +232,24 @@ fn build_functions(
                                 shape.into_iter().map(|x| x as usize).collect(),
                                 low,
                                 high,
+                            )?),
+                            ProgramOpPack::BindParameter {
+                                dtype,
+                                expressions,
+                                symbols,
+                            } => Box::new(BindParameters::new(
+                                expressions
+                                    .into_iter()
+                                    .map(|expression_pack| {
+                                        let mut data = QPYReadData::new_with_version(18)?;
+                                        unpack_parameter_expression(&expression_pack, &mut data)
+                                    })
+                                    .collect::<Result<Vec<ParameterExpression>, QpyError>>()?,
+                                symbols
+                                    .into_iter()
+                                    .map(|symbol_pack| unpack_symbol(&symbol_pack))
+                                    .collect(),
+                                dtype.into(),
                             )?),
                         };
                         out.add_boxed_op(op, &operands)?;
