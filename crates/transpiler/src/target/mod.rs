@@ -941,18 +941,17 @@ impl Target {
                     .zip(bounds)
                     .any(|(param, bound)| bound.is_some() && matches!(param, Param::Float(_)))
                 {
-                    return Err(TargetError::InvalidKey(
-                        "Angle bound set on a fixed value".to_string(),
-                    ));
+                    return Err(TargetError::BoundInFixedValue);
                 }
                 params.len()
             }
             TargetOperation::Variadic(_) => 0,
         };
         if num_bounds != num_params {
-            return Err(TargetError::InvalidKey(format!(
-                "The number of bounds {num_bounds} doesn't match the gate's {num_params}"
-            )));
+            return Err(TargetError::BoundsMismatch {
+                num_bounds,
+                num_params,
+            });
         }
         Ok(())
     }

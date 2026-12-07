@@ -48,7 +48,7 @@ pub enum TargetError {
     /// not operated on by any instruction.
     #[error["{0} not in Target."]]
     QargsWithoutInstruction(String),
-    ///The specified bounds for the instruction are not valid.
+    /// The specified bounds for the instruction are not valid.
     #[error["Lower bound {low} is not less than higher bound {high}."]]
     InvalidBounds { low: f64, high: f64 },
     /// An attempt to set the number of qubits or qubit properties
@@ -58,6 +58,15 @@ pub enum TargetError {
     /// The specified instruction does not have defined bounds
     #[error["The specified gate {name} does not have angle bounds defined or is not in the Target"]]
     GateNoBounds { name: String },
+    /// Whenever a bound is set on a fixed value
+    #[error["Angle bound set on a fixed value"]]
+    BoundInFixedValue,
+    /// Mismatch in number of bounds
+    #[error["The number of bounds {num_bounds} doesn't match the gate's {num_params}"]]
+    BoundsMismatch {
+        num_bounds: usize,
+        num_params: usize,
+    },
 }
 
 impl From<TargetError> for ::pyo3::PyErr {
@@ -71,7 +80,11 @@ impl From<TargetError> for ::pyo3::PyErr {
             err @ (TargetError::QargsMismatch { .. }
             | TargetError::ParamsMismatch { .. }
             | TargetError::InvalidBounds { .. }
-            | TargetError::GateNoBounds { .. }) => crate::TranspilerError::new_err(err.to_string()),
+            | TargetError::GateNoBounds { .. }
+            | TargetError::BoundInFixedValue
+            | TargetError::BoundsMismatch { .. }) => {
+                crate::TranspilerError::new_err(err.to_string())
+            }
         }
     }
 }
