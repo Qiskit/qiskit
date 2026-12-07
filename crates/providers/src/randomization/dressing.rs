@@ -10,10 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! The dressing a collect folds in.
-//!
-//! What lies between a collect and the twirl point it faces. Nothing records it, so the planner
-//! [`absorb_dressings`] derives it and gathers it in.
+//! Absorb the dressing into collect operations.
 
 use hashbrown::HashMap;
 
@@ -31,10 +28,25 @@ use super::navigation::{
     ContentKind, WireContent, collect_at, collectors, next_on_wire, on_every_box, wires_of,
 };
 
-/// How far a dressing extends along the run ahead of a collect.
+/// Why a dressing could not be absorbed.
+#[derive(Debug, Error)]
+pub enum AbsorbDressingError {
+    #[error(transparent)]
+    Collect(#[from] CollectError),
+    #[error(transparent)]
+    Emit(#[from] EmitError),
+    #[error(transparent)]
+    Dag(#[from] DAGError),
+    #[error(transparent)]
+    DuplicateWire(#[from] DuplicateWireError),
+}
+
+pub type Result<T> = std::result::Result<T, AbsorbDressingError>;
+
+/// How far a dressing extends from a collect.
 ///
-/// Up to the twirl point and no further. A run ending anywhere else is none of this collect's. An
-/// emit marks that point, since no collect folds one in.
+/// This function is mainly called on [`WireContent`] that contains a direction field
+/// that determines which direction the walk happens.
 fn dressing_extent(ahead: impl IntoIterator<Item = ContentKind>) -> usize {
     let mut extent = 0;
     for kind in ahead {
@@ -47,10 +59,7 @@ fn dressing_extent(ahead: impl IntoIterator<Item = ContentKind>) -> usize {
     0
 }
 
-/// What a collect reaches both ways, with the wires of its own it reached each node on.
-///
-/// An emit can be wider than one wire, so only the wires say whether a reached node is wholly
-/// this collect's.
+/// What a collect absorbs.
 fn reached_by(dag: &DAGCircuit, collect: NodeIndex) -> HashMap<NodeIndex, Vec<Qubit>> {
     let wires = wires_of(dag, collect);
     let mut reached = reach(dag, collect, wires, Direction::Backward);
@@ -60,7 +69,7 @@ fn reached_by(dag: &DAGCircuit, collect: NodeIndex) -> HashMap<NodeIndex, Vec<Qu
     reached
 }
 
-/// What a collect folds in along its own wires travelling `direction`.
+/// What a collect absorbs in `direction`.
 fn reach(
     dag: &DAGCircuit,
     from: NodeIndex,
@@ -82,34 +91,14 @@ fn reach(
     taken
 }
 
-/// Why a dressing could not be absorbed.
-#[derive(Debug, Error)]
-pub enum AbsorbDressingError {
-    #[error(transparent)]
-    Collect(#[from] CollectError),
-    #[error(transparent)]
-    Emit(#[from] EmitError),
-    #[error(transparent)]
-    Dag(#[from] DAGError),
-    #[error(transparent)]
-    DuplicateWire(#[from] DuplicateWireError),
-}
-
-pub type Result<T> = std::result::Result<T, AbsorbDressingError>;
-
-/// Absorb every collect's dressing into it, in place.
-///
-/// Nothing changes but who holds the dressing. A gate folded in stops standing on the wire and is
-/// gathered into the collect that will synthesize it.
+/// Absorb every collect's dressing into it in place.
 pub fn absorb_dressings(dag: &mut DAGCircuit) -> Result<()> {
     on_every_box(dag, &mut absorb_in_scope)
 }
 
-/// Absorb every dressing in one scope.
+/// Absorb dressings into collects in one scope.
 ///
-/// One walk of the scope gathers every collect's dressing in composition order, then the circuit is
-/// rewritten. The two cannot interleave, since gathering a gate reads it out of the circuit the
-/// rewrite goes on to change.
+/// The walk gathers every collect's dressing in composition order, then rewrites the circuit.
 fn absorb_in_scope(dag: &mut DAGCircuit) -> Result<()> {
     let mut gathering: Vec<(NodeIndex, Collect)> = Vec::new();
     let mut folder: HashMap<NodeIndex, (usize, Vec<Qubit>)> = HashMap::new();
