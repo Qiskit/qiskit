@@ -1747,7 +1747,7 @@ static int test_circuit_add_var(void) {
     QkVar *a = qk_var_new("a", ty);
     QkVar *b = qk_var_new("b", ty);
 
-    size_t a_idx, b_idx;
+    uint32_t a_idx, b_idx;
     QkExitCode a_ec = qk_circuit_add_var(qc, a, QkVarScope_Input, &a_idx);
     QkExitCode b_ec = qk_circuit_add_var(qc, b, QkVarScope_Declare, &b_idx);
 
@@ -1772,7 +1772,7 @@ static int test_circuit_add_stretch(void) {
     QkStretch *s = qk_stretch_new("s");
     QkStretch *t = qk_stretch_new("t");
 
-    size_t s_idx, t_idx;
+    uint32_t s_idx, t_idx;
     QkExitCode s_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Capture, &s_idx);
     QkExitCode t_ec = qk_circuit_add_stretch(qc, t, QkStretchScope_Declare, &t_idx);
 

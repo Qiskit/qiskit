@@ -3892,13 +3892,13 @@ impl TryFrom<CStretchScope> for StretchScope {
 ///
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
 /// ``var`` is not a valid, non-null pointer to a `QkVar`, ``scope`` is not a valid
-/// `QkVarScope`, or ``out_var_idx`` is neither ``NULL`` nor a valid pointer to a ``size_t``.
+/// `QkVarScope`, or ``out_var_idx`` is neither ``NULL`` nor a valid pointer to a ``uint32_t``.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_add_var(
     circuit: *mut CircuitData,
     var: *const expr::Var,
     scope: CVarScope,
-    out_var_idx: *mut usize,
+    out_var_idx: *mut u32,
 ) -> ExitCode {
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
@@ -3911,7 +3911,7 @@ pub unsafe extern "C" fn qk_circuit_add_var(
         Ok(var_idx) => {
             if !out_var_idx.is_null() {
                 // SAFETY: Per documentation, a non-null `out_var_idx` is valid for writes.
-                unsafe { out_var_idx.write(var_idx.index()) };
+                unsafe { out_var_idx.write(u32::from(var_idx)) };
             }
             ExitCode::Success
         }
@@ -3951,13 +3951,13 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 /// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
 /// ``stretch`` is not a valid, non-null pointer to a `QkStretch`, ``scope`` is not a
 /// valid `QkStretchScope`, or ``out_stretch_idx`` is neither ``NULL`` nor a valid pointer to a
-/// ``size_t``.
+/// ``uint32_t``.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_circuit_add_stretch(
     circuit: *mut CircuitData,
     stretch: *const expr::Stretch,
     scope: CStretchScope,
-    out_stretch_idx: *mut usize,
+    out_stretch_idx: *mut u32,
 ) -> ExitCode {
     // SAFETY: Per documentation, the pointers are valid.
     let circuit = unsafe { &mut *circuit };
@@ -3970,7 +3970,7 @@ pub unsafe extern "C" fn qk_circuit_add_stretch(
         Ok(stretch_idx) => {
             if !out_stretch_idx.is_null() {
                 // SAFETY: Per documentation, a non-null `out_stretch_idx` is valid for writes.
-                unsafe { out_stretch_idx.write(stretch_idx.index()) };
+                unsafe { out_stretch_idx.write(u32::from(stretch_idx)) };
             }
             ExitCode::Success
         }
