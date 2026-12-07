@@ -14,6 +14,7 @@
 
 pub mod annotations;
 pub mod distributions;
+pub mod dressing;
 pub mod emissions;
 pub mod lower_annotations;
 pub mod navigation;
