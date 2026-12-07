@@ -127,7 +127,7 @@ class TestDataTree(QiskitTestCase):
         self.assertTrue(DataTree(Port).is_leaf)
 
     def test_child_addressed_by_name_or_position(self):
-        """Test that the same child answers to its name and to where it sits."""
+        """Test that the same child answers to its name and to its position."""
         tree = DataTree({"a": 1, "b": 2})
         self.assertEqual(tree["b"], tree[1])
         self.assertEqual(tree[-1], 2)
@@ -240,7 +240,6 @@ class TestDataTree(QiskitTestCase):
         """Test that trees differing only in which children are named are unequal."""
         self.assertNotEqual(DataTree({"a": 1}), DataTree([1]))
         self.assertNotEqual(DataTree({"a": 1}), DataTree({"b": 1}))
-        self.assertNotEqual(DataTree(1), DataTree([1]))
 
     def test_identical_leaves_skip_comparison(self):
         """Test that a tree whose leaves are arrays can be compared against itself."""

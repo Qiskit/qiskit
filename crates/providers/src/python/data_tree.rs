@@ -50,7 +50,7 @@ pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 /// >>> tree[-1]
 /// 0.1
 ///
-/// Length, iteration and `in` cover the children of a branch, of which a leaf has none: its value
+/// Length, iteration and `in` include the children of a branch, of which a leaf has none: its value
 /// is read through `leaf`, with `is_leaf` to ask first. A branch names all of its children or none
 /// of them, and `is_mapping` says which. One that names them has a mapping form, described by
 /// `keys()`, `values()` and `items()`, so `dict(tree)` and `**tree` work. Those three raise on a

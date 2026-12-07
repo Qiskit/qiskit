@@ -340,7 +340,7 @@ impl<T> DataTree<T> {
     ///
     /// Following the positions with [`get`](Self::get) reaches the node `get_by_str_key` returns,
     /// and this returns `None` exactly when it does. An empty path gives no positions.
-    // Only the Python bindings read a node by its positions, to share a tree rather than copy it.
+    // Only the Python bindings read a node by its positions to share a tree rather than copy it.
     #[cfg_attr(not(feature = "py"), allow(dead_code))]
     pub(crate) fn positions_by_str_key(&self, path: &str) -> Option<Vec<usize>> {
         if path.is_empty() {
