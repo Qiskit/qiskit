@@ -158,8 +158,8 @@ pub fn analyze_commutations(
 #[pyo3(name = "analyze_commutations", signature = (py_dag, commutation_checker, approximation_degree=1.))]
 pub fn py_analyze_commutations(
     py: Python,
-    py_dag: &mut PyDAGCircuit,
-    commutation_checker: &mut PyCommutationChecker,
+    py_dag: &PyDAGCircuit,
+    commutation_checker: &PyCommutationChecker,
     approximation_degree: f64,
 ) -> PyResult<Py<PyDict>> {
     // This returns two HashMaps:
