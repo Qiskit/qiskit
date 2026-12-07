@@ -35,6 +35,7 @@ type_stubs = [
     "qiskit-quantum-info/type_stubs",
     "qiskit-synthesis/type_stubs",
     "qiskit-transpiler/type_stubs",
+    "qiskit-util/type_stubs",
 ]
 
 [build-dependencies]
