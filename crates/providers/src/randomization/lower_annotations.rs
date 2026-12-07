@@ -609,10 +609,11 @@ pub(crate) mod tests {
     use qiskit_circuit::bit::QuantumRegister;
     use qiskit_circuit::operations::StandardGate;
 
-    use crate::program::ProgramFunction;
+    use crate::program::{FunctionError, ProgramFunction};
     use crate::randomization::distributions::{DistributionKind, Noise};
     use crate::randomization::navigation::as_emit;
     use crate::randomization::virtual_type::VirtualType;
+    use crate::tensor::{Dim, PrngKind};
 
     /// A distribution whose factorization the caller hands it.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -637,7 +638,11 @@ pub(crate) mod tests {
             &self.factorization
         }
 
-        fn program_function(&self) -> ProgramFunction {
+        fn program_function(
+            &self,
+            _kind: PrngKind,
+            _leading: &[Dim],
+        ) -> std::result::Result<ProgramFunction, FunctionError> {
             unimplemented!("a given factorization is for reading rather than sampling")
         }
     }
