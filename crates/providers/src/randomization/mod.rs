@@ -16,6 +16,7 @@ pub mod annotations;
 pub mod distributions;
 pub mod dressing;
 pub mod emissions;
+pub mod fuse_collectors;
 pub mod lower_annotations;
 pub mod navigation;
 pub mod partition;
