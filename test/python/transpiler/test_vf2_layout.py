@@ -13,6 +13,7 @@
 """Test the VF2Layout pass"""
 
 import io
+import itertools
 import pickle
 import unittest
 from math import pi
@@ -696,6 +697,40 @@ class TestVF2LayoutOther(LayoutTestCase):
 
         qc = PassManager([VF2Layout(target=target), ApplyLayout()]).run(qc)
         self.assertEqual(qc.layout.initial_index_layout(), [1, 2, 0])
+
+    def test_error_fallback_suppresses_empty_1q(self):
+        """In the case of a target containing qubits with no single-qubit operations, we shouldn't
+        use that qubit in VF2 unless we _have_ to (at which point something else will probably
+        fail)."""
+        target = Target()
+        # All-to-all on qubits [0, 1, 2] and a spur to qubit 3, so qubit 3 has lowest degree.
+        links = dict.fromkeys(itertools.combinations(range(3), 2))
+        links[2, 3] = None
+        target.add_instruction(lib.CXGate(), links)
+        # Qubit 3 has no single-qubit operations.
+        target.add_instruction(lib.RZGate(Parameter("a")), {(q,): None for q in range(3)})
+        target.add_instruction(lib.SXGate(), {(q,): None for q in range(3)})
+        target.add_instruction(lib.Measure(), {(q,): None for q in range(3)})
+        pass_ = VF2Layout(target=target)
+
+        def get_layout(qc):
+            property_set = {}
+            pass_(qc, property_set=property_set)
+            layout = property_set["layout"]
+            return [layout[q] for q in qc.qubits]
+
+        layouts = []
+        for order in itertools.permutations(range(3)):
+            qc = QuantumCircuit(3)
+            for qubit in order:
+                qc.x(qubit)
+            layouts.append(get_layout(qc))
+
+        # The important thing is that we never use qubit 3.
+        self.assertLessEqual(
+            {tuple(layout) for layout in layouts},
+            set(itertools.permutations(range(3))),
+        )
 
 
 class TestMultipleTrials(QiskitTestCase):

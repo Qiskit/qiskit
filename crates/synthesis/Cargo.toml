@@ -60,3 +60,4 @@ tempfile.workspace = true
 
 [features]
 cache_pygates = ["qiskit-circuit/cache_pygates"]
+type_stubs = ["pyo3/experimental-inspect"]

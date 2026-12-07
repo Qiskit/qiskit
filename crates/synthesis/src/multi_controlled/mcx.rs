@@ -2028,18 +2028,28 @@ pub fn synth_mc_rot_noaux(
     let k_1 = (num_ctrl_qubits as f64 / 2.0).ceil() as usize;
     let k_2 = (num_ctrl_qubits as f64 / 2.0).floor() as usize;
 
-    let mcx1 = synth_mcx_n_dirty_i15(k_1, false, false)?;
-    let num_qubits_mcx1 = if k_1 < 4 { k_1 + 1 } else { 2 * k_1 - 1 };
-    let mcx1_num_ancillas = num_qubits_mcx1 - k_1 - 1;
+    let mcx1 = synth_mcx_n_dirty_m15(k_1)?;
+    let mcx1_num_ancillas = if k_1 < 3 {
+        0
+    } else if k_1 == 3 {
+        1
+    } else {
+        ((k_1 - 2) as f64 / 2.0).ceil() as usize
+    };
     let mcx1_qubits: Vec<Qubit> = (0..k_1)
         .chain([num_ctrl_qubits])
         .chain(k_1..k_1 + mcx1_num_ancillas)
         .map(|q| Qubit(q as u32))
         .collect();
 
-    let mcx2 = synth_mcx_n_dirty_i15(k_2, false, false)?;
-    let num_qubits_mcx2 = if k_2 < 4 { k_2 + 1 } else { 2 * k_2 - 1 };
-    let mcx2_num_ancillas = num_qubits_mcx2 - k_2 - 1;
+    let mcx2 = synth_mcx_n_dirty_m15(k_2)?;
+    let mcx2_num_ancillas = if k_2 < 3 {
+        0
+    } else if k_2 == 3 {
+        1
+    } else {
+        ((k_2 - 2) as f64 / 2.0).ceil() as usize
+    };
     let mcx2_qubits: Vec<Qubit> = (k_1..num_ctrl_qubits)
         .chain([num_ctrl_qubits])
         .chain(k_1 - mcx2_num_ancillas..k_1)
@@ -2149,6 +2159,74 @@ pub fn synth_mcrz_noaux(
         circuit.crz(phase, 0, 1)?;
     } else {
         circuit = synth_mc_rot_noaux(num_ctrl_qubits, StandardGate::RZ, phase)?;
+    }
+    Ok(circuit)
+}
+
+/// Synthesize a multi-controlled phase gate with :math:`n` controls based on the
+/// synthesis of multi-controlled rz gate, using :math:`O(n^2)` CX gates.
+///
+/// # Arguments
+///
+/// - num_ctrl_qubits: the number of control qubits.
+/// - phase: the phase angle for the multi-controlled phase gate.
+///
+/// # Returns
+///
+/// A quantum circuit implementing the multi-controlled phase gate with O(n^2) CX gates.
+///
+pub fn synth_mcp_noaux_v24(
+    num_ctrl_qubits: usize,
+    phase: Param,
+) -> Result<CircuitData, CircuitDataError> {
+    let mut circuit =
+        CircuitData::with_capacity((num_ctrl_qubits + 1) as u32, 0, 0, Param::Float(0.0))?;
+
+    if num_ctrl_qubits == 0 {
+        circuit.p(phase, 0)?;
+    } else if num_ctrl_qubits == 1 {
+        circuit.cp(phase, 0, 1)?;
+    } else {
+        for k in 0..num_ctrl_qubits {
+            let new_controls = num_ctrl_qubits - k;
+            let phase_factor = 1.0 / 2f64.powi(k as i32);
+            let mcrz = synth_mcrz_noaux(new_controls, multiply_param(&phase, phase_factor))?;
+            let mcrz_qubits: Vec<Qubit> = (0..(new_controls + 1) as u32).map(Qubit).collect();
+            circuit.compose(&mcrz, &mcrz_qubits, &[])?;
+        }
+        let phase_factor = 1.0 / 2.0_f64.powi(num_ctrl_qubits as i32);
+        circuit.p(multiply_param(&phase, phase_factor), 0)?;
+    }
+    Ok(circuit)
+}
+
+/// Choose the best synthesis code for multi-controlled phase gate
+/// according to the number of control qubits.
+///
+/// # Arguments
+///
+/// - num_ctrl_qubits: the number of control qubits.
+/// - phase: the phase angle for the multi-controlled phase gate.
+///
+/// # Returns
+///
+/// A quantum circuit implementing the multi-controlled phase gate with O(n^2) CX gates.
+///
+pub fn synth_mcp_noaux_default(
+    num_ctrl_qubits: usize,
+    phase: Param,
+) -> Result<CircuitData, CircuitDataError> {
+    let mut circuit =
+        CircuitData::with_capacity((num_ctrl_qubits + 1) as u32, 0, 0, Param::Float(0.0))?;
+
+    if num_ctrl_qubits == 0 {
+        circuit.p(phase, 0)?;
+    } else if num_ctrl_qubits == 1 {
+        circuit.cp(phase, 0, 1)?;
+    } else if num_ctrl_qubits <= 4 {
+        circuit = synth_mcp_noaux_v24(num_ctrl_qubits, phase)?;
+    } else {
+        circuit = synth_mcp_noaux_sp22(num_ctrl_qubits, phase)?;
     }
     Ok(circuit)
 }
