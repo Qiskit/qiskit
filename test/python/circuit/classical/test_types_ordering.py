@@ -113,8 +113,71 @@ class TestTypesOrdering(QiskitTestCase):
         with self.assertRaisesRegex(TypeError, "no ordering"):
             types.greater(types.Float(), types.Duration())
 
+    def test_greater_preserves_identity(self):
+        small, large = types.Uint(8), types.Uint(16)
+        self.assertIs(types.greater(small, large), large)
+        self.assertIs(types.greater(large, small), large)
+
+        equal = types.Uint(16)
+        self.assertIs(types.greater(large, equal), equal)
+
+    def test_ord_enum_metaclass(self):
+        # len
+        self.assertTrue(len(types.Ordering) == 4)
+        # iterator, correct number of members in iterator
+        self.assertTrue(all(isinstance(x, types.Ordering) for x in types.Ordering))
+        self.assertTrue(len(list(types.Ordering)) == 4)
+
+        for i in range(1, 5):
+            # repr
+            self.assertEqual(repr(types.Ordering(i)), f"Ordering.{types.Ordering(i).name}")
+            # str
+            self.assertEqual(str(types.Ordering(i)), f"Ordering.{types.Ordering(i).name}")
+            # format
+            self.assertEqual(f"{types.Ordering(i)}", f"Ordering.{types.Ordering(i).name}")
+            self.assertEqual(
+                f"{types.Ordering(i):^30}", f"Ordering.{types.Ordering(i).name}".center(30)
+            )
+            # contains
+            self.assertTrue(types.Ordering(i) in types.Ordering)
+        # getitem
+        self.assertTrue(types.Ordering["LESS"] is types.Ordering.LESS)
+        self.assertTrue(types.Ordering["EQUAL"] is types.Ordering.EQUAL)
+        self.assertTrue(types.Ordering["GREATER"] is types.Ordering.GREATER)
+        self.assertTrue(types.Ordering["NONE"] is types.Ordering.NONE)
+        # reversed
+        self.assertTrue(list(reversed(types.Ordering)) == list(reversed(list(types.Ordering))))
+
 
 class TestTypesCastKind(QiskitTestCase):
+    def test_ck_enum_metaclass(self):
+        # len
+        self.assertTrue(len(types.CastKind) == 5)
+        # iterator, correct number of members in iterator
+        self.assertTrue(all(isinstance(x, types.CastKind) for x in types.CastKind))
+        self.assertTrue(len(list(types.CastKind)) == 5)
+
+        for i in range(1, 6):
+            # repr
+            self.assertEqual(repr(types.CastKind(i)), f"<CastKind.{types.CastKind(i).name}: {i}>")
+            # str
+            self.assertEqual(str(types.CastKind(i)), f"CastKind.{types.CastKind(i).name}")
+            # format
+            self.assertEqual(f"{types.CastKind(i)}", f"CastKind.{types.CastKind(i).name}")
+            self.assertEqual(
+                f"{types.CastKind(i):^30}", f"CastKind.{types.CastKind(i).name}".center(30)
+            )
+            # contains
+            self.assertTrue(types.CastKind(i) in types.CastKind)
+        # getitem
+        self.assertTrue(types.CastKind["EQUAL"] is types.CastKind.EQUAL)
+        self.assertTrue(types.CastKind["IMPLICIT"] is types.CastKind.IMPLICIT)
+        self.assertTrue(types.CastKind["LOSSLESS"] is types.CastKind.LOSSLESS)
+        self.assertTrue(types.CastKind["DANGEROUS"] is types.CastKind.DANGEROUS)
+        self.assertTrue(types.CastKind["NONE"] is types.CastKind.NONE)
+        # reversed
+        self.assertTrue(list(reversed(types.CastKind)) == list(reversed(list(types.CastKind))))
+
     def test_basic_examples(self):
         """This is used extensively throughout the expression construction functions, but since it
         is public API, it should have some direct unit tests as well."""
