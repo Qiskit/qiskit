@@ -414,6 +414,11 @@ trait Element: LinalgScalar {
     }
 }
 
+/// Matrices with at most this many rows, columns and contracted entries are multiplied with
+/// [`products_loop`], without making an array for each product. Measured on an Apple M1 Max: faster
+/// than `ndarray`'s product up to 8, slower at 16.
+const SMALL: usize = 8;
+
 /// Return the products of two stacks of matrices: for each batch entry `t` of the result, matrix
 /// `s` of `lhs` times the transpose of matrix `r` of `rhs`, with `s` and `r` given by the maps. The
 /// matrices of `lhs` are `(M, K)`, those of `rhs` are `(N, K)`, and the result is `(B, M, N)`.
@@ -440,6 +445,9 @@ fn products<T: Element>(
 }
 
 /// Write into `out` the products that [`products`] returns, with the kernel for the matrix sizes.
+// Forced inline: without it, the 2x2 integer products are about 1 ns slower each (measured: 3.0 ns
+// instead of 1.9 ns for `I64` on an Apple M1 Max).
+#[inline(always)]
 fn fill<T: Element>(
     lhs: ArrayView3<'_, T>,
     li: impl Fn(usize) -> usize,
@@ -450,6 +458,8 @@ fn fill<T: Element>(
     let (m, k, n) = (lhs.dim().1, lhs.dim().2, rhs.dim().1);
     if (m, k, n) == (2, 2, 2) {
         products_2x2(lhs, li, rhs, ri, out);
+    } else if m <= SMALL && n <= SMALL && k <= SMALL {
+        products_loop(lhs, li, rhs, ri, out);
     } else {
         T::products_large(lhs, li, rhs, ri, out);
     }
@@ -461,6 +471,7 @@ fn fill<T: Element>(
 /// that is multiplied. The operands are read through the views, so they need not be contiguous. The
 /// caller checks that every product is 2x2. Entry `t` of `out` is matrix `li(t)` of `lhs` times
 /// matrix `ri(t)` of `rhs`.
+#[inline(always)]
 fn products_2x2<T: Element>(
     lhs: ArrayView3<'_, T>,
     li: impl Fn(usize) -> usize,
@@ -1526,5 +1537,52 @@ mod test {
             .unwrap();
         let expected = naive_products(&a, &b, (2, 2, 2), &pairs);
         assert_eq!(result, vec![Tensor::I64(array(&[2, 3, 2, 2], &expected))]);
+    }
+
+    /// Small matrices, up to 8x8, are multiplied with a plain loop, and larger ones with the matrix
+    /// product of `ndarray`. Both give the products written out by hand, also for matrices that are
+    /// not square, and for complex numbers.
+    #[test]
+    fn test_small_and_larger_matrices() {
+        let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
+        let count = 4;
+        for (m, k, n) in [(3, 3, 3), (8, 8, 8), (9, 9, 9), (3, 5, 2), (1, 4, 6)] {
+            let a: Vec<f64> = (0..count * m * k)
+                .map(|i| ((i * 7 + 3) % 11) as f64 - 5.0)
+                .collect();
+            let b: Vec<f64> = (0..count * k * n)
+                .map(|i| ((i * 5 + 1) % 13) as f64 - 6.0)
+                .collect();
+            let pairs: Vec<(usize, usize)> = (0..count).map(|t| (t, t)).collect();
+            let result = pairwise
+                .eval(&[f64s(&[count, m, k], &a), f64s(&[count, k, n], &b)])
+                .unwrap();
+            let expected = naive_products(&a, &b, (m, k, n), &pairs);
+            assert_eq!(
+                result,
+                vec![f64s(&[count, m, n], &expected)],
+                "{m}x{k} times {k}x{n}"
+            );
+        }
+
+        let values = |len: usize, seed: usize| -> Vec<Complex64> {
+            (0..len)
+                .map(|i| {
+                    let re = ((i * 7 + seed * 5) % 11) as f64 - 5.0;
+                    let im = ((i * 5 + seed * 3) % 7) as f64 - 3.0;
+                    Complex64::new(re, im)
+                })
+                .collect()
+        };
+        let (a, b) = (values(count * 9, 1), values(count * 9, 2));
+        let pairs: Vec<(usize, usize)> = (0..count).map(|t| (t, t)).collect();
+        let result = pairwise
+            .eval(&[
+                Tensor::C128(array(&[count, 3, 3], &a)),
+                Tensor::C128(array(&[count, 3, 3], &b)),
+            ])
+            .unwrap();
+        let expected = naive_products(&a, &b, (3, 3, 3), &pairs);
+        assert_eq!(result, vec![Tensor::C128(array(&[count, 3, 3], &expected))]);
     }
 }
