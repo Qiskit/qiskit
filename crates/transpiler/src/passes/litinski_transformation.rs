@@ -14,8 +14,9 @@ use pyo3::prelude::*;
 
 use hashbrown::{DefaultHashBuilder, HashMap};
 use std::hash::BuildHasher;
+use thiserror::Error;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType, PyDAGCircuit};
 use qiskit_circuit::imports::PAULI_EVOLUTION_GATE;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::interner::Interned;
@@ -243,10 +244,37 @@ impl LitinskiTransformationOptions {
     }
 }
 
+/// Errors that can be produced during LitinskiTransformation.
+#[derive(Debug, Error)]
+pub enum LitinskiTransformError {
+    #[error(
+        "Unable to run Litinski transformation as the circuit contains instructions not supported by the pass: {0:?}"
+    )]
+    UnsupportedInstructions(Vec<String>),
+    #[error(transparent)]
+    Dag(#[from] DAGError),
+    // TODO: Use PauliEvolutionGate from Rust.
+    #[error(transparent)]
+    PauliEvolution(PyErr),
+}
+
+impl From<LitinskiTransformError> for PyErr {
+    fn from(value: LitinskiTransformError) -> Self {
+        match value {
+            err @ LitinskiTransformError::UnsupportedInstructions(..) => {
+                TranspilerError::new_err(err.to_string())
+            }
+            LitinskiTransformError::Dag(err) => err.into(),
+            // Temporary measure until `PauliEvolution` is used from Rust.
+            LitinskiTransformError::PauliEvolution(err) => err,
+        }
+    }
+}
+
 pub fn run_litinski_transformation(
     dag: &DAGCircuit,
     opts: &LitinskiTransformationOptions,
-) -> PyResult<Option<DAGCircuit>> {
+) -> Result<Option<DAGCircuit>, LitinskiTransformError> {
     let op_counts = dag.get_op_counts();
 
     // Skip the pass if there are no rotation or measurement gates, including PPRs and PPMs.
@@ -264,13 +292,11 @@ pub fn run_litinski_transformation(
     {
         let unsupported: Vec<_> = op_counts
             .keys()
-            .filter(|k| !SUPPORTED_INSTRUCTION_NAMES.contains(&k.as_str()))
+            .filter(|&k| !SUPPORTED_INSTRUCTION_NAMES.contains(&k.as_str()))
+            .cloned()
             .collect();
 
-        return Err(TranspilerError::new_err(format!(
-            "Unable to run Litinski transformation as the circuit contains instructions not supported by the pass: {:?}",
-            unsupported
-        )));
+        return Err(LitinskiTransformError::UnsupportedInstructions(unsupported));
     }
     // note that this count may not be accurate since non-clifford gates with pi/2 angles
     // are treated as cliffords by this pass
@@ -613,7 +639,9 @@ pub fn run_litinski_transformation(
                     // Legacy path: implement the rotation as a PauliEvolutionGate,
                     // using exp(-i angle/2 P) = PauliEvolutionGate(P, time=angle/2).
                     let time = multiply_param(&ppr.angle, 0.5);
-                    let py_gate = pauli_evolution_gate(&ppr.z, &ppr.x, &time)?;
+                    // TODO: Use circuit_library's PauliEvolution.
+                    let py_gate = pauli_evolution_gate(&ppr.z, &ppr.x, &time)
+                        .map_err(LitinskiTransformError::PauliEvolution)?;
                     (py_gate.into(), qubits, &[], Some(time))
                 }
             }
