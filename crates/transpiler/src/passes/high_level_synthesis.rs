@@ -36,7 +36,7 @@ use qiskit_synthesis::pauli_products::synthesize_ppr;
 use smallvec::SmallVec;
 
 use crate::TranspilerError;
-use crate::equivalence::EquivalenceLibrary;
+use crate::equivalence::PyEquivalenceLibrary;
 use crate::target::PyTarget;
 use crate::target::Qargs;
 use qiskit_circuit::PhysicalQubit;
@@ -314,7 +314,7 @@ pub struct HighLevelSynthesisData {
     // The equivalence library used (instructions in this library will not
     // be unrolled by this pass).
     #[pyo3(get)]
-    equivalence_library: Option<Py<EquivalenceLibrary>>,
+    equivalence_library: Option<Py<PyEquivalenceLibrary>>,
 
     // Supported instructions in case that target is not specified.
     #[pyo3(get)]
@@ -353,8 +353,8 @@ impl HighLevelSynthesisData {
         hls_plugin_manager: Py<PyAny>,
         hls_op_names: HashSet<String>,
         coupling_map: Py<PyAny>,
+        equivalence_library: Option<Py<PyEquivalenceLibrary>>,
         target: Option<Py<PyTarget>>,
-        equivalence_library: Option<Py<EquivalenceLibrary>>,
         device_insts: HashSet<String>,
         use_physical_indices: bool,
         min_qubits: usize,
@@ -509,7 +509,7 @@ fn definitely_skip_op(
     }
 
     if let Some(equiv_lib) = &borrowed_data.equivalence_library
-        && equiv_lib.borrow(py).has_entry(op)
+        && equiv_lib.borrow(py).inner().has_entry(op)
     {
         return true;
     }
@@ -884,7 +884,7 @@ fn synthesize_operation(
     // Check if present in the equivalent library.
     if output_circuit_and_qubits.is_none()
         && let Some(equiv_lib) = &borrowed_data.equivalence_library
-        && equiv_lib.borrow(py).has_entry(op)
+        && equiv_lib.borrow(py).inner().has_entry(op)
     {
         return Ok(None);
     }
