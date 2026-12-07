@@ -38,7 +38,7 @@ use qiskit_circuit::{Clbit, Qubit};
 use qiskit_providers::ops::{
     Add, BitwiseAnd, BitwiseNot, BitwiseOr, BitwiseXor, BroadcastTo, Cast, Constant, Divide,
     DotDims, DotGeneral, Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power, Remainder,
-    ShotLoop, Split, Std, Subtract, Variance,
+    ShotLoop, Split, Std, Subtract, Uniform, UniformInt, Variance,
 };
 use qiskit_providers::serialization::{format, program_writer, read_program_pack};
 use qiskit_providers::tensor::{
@@ -98,6 +98,8 @@ fn op_functions() -> Vec<(&'static str, ProgramFunction)> {
         ("split", split()),
         ("shot_loop", shot_loop()),
         ("dot_general", dot_general()),
+        ("uniform", uniform()),
+        ("uniform_int", uniform_int()),
     ]
 }
 
@@ -465,6 +467,36 @@ fn dot_general() -> ProgramFunction {
     let values = f.add_op(op, &[lhs, rhs]);
     for value in values.unwrap() {
         f.add_result(value).unwrap();
+    }
+    f
+}
+
+fn uniform() -> ProgramFunction {
+    let mut f = ProgramFunction::new();
+    let input = f.add_parameter(TensorType {
+        dtype: DType::Key(PrngKind::Philox4x32),
+        shape: dim_shape([2]),
+    });
+    for shape in [vec![], vec![2, 2]] {
+        let op = Uniform::new(DType::U64, shape).unwrap();
+        for value in f.add_op(op, &[input]).unwrap() {
+            f.add_result(value).unwrap();
+        }
+    }
+    f
+}
+
+fn uniform_int() -> ProgramFunction {
+    let mut f = ProgramFunction::new();
+    let input = f.add_parameter(TensorType {
+        dtype: DType::Key(PrngKind::Philox4x32),
+        shape: dim_shape([2]),
+    });
+    for shape in [vec![1], vec![2, 2]] {
+        let op = UniformInt::new(DType::I32, shape, -128, 128).unwrap();
+        for value in f.add_op(op, &[input]).unwrap() {
+            f.add_result(value).unwrap();
+        }
     }
     f
 }

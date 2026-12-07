@@ -19,7 +19,7 @@ use super::format::*;
 use crate::QuantumProgram;
 use crate::ops::{
     BroadcastTo, Cast, Constant, DotGeneral, Entropy, EulerAnglesZYZ, Mean, Parity, ShotLoop,
-    Split, Std, Variance,
+    Split, Std, Uniform, UniformInt, Variance,
 };
 use crate::program::{InstructionView, Value};
 use crate::tensor::{DType, Dim, PrngKind, Tensor, TensorType, packed_shape};
@@ -318,6 +318,39 @@ pub fn program_writer(
                                                         .map(|x| *x as u64)
                                                         .collect(),
                                                 })
+                                            }
+                                            "uniform" => {
+                                                let op: &Uniform = op.downcast_ref().ok_or(
+                                                    ProgramWriteError::ShadowingBuiltinOp(
+                                                        "uniform".to_string(),
+                                                    ),
+                                                )?;
+                                                ProgramOpPack::Uniform {
+                                                    dtype: op.dtype().into(),
+                                                    shape: op
+                                                        .shape()
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                }
+                                            }
+                                            "uniform_int" => {
+                                                let op: &UniformInt = op.downcast_ref().ok_or(
+                                                    ProgramWriteError::ShadowingBuiltinOp(
+                                                        "uniform_int".to_string(),
+                                                    ),
+                                                )?;
+                                                let (low, high) = op.range();
+                                                ProgramOpPack::UniformInt {
+                                                    dtype: op.dtype().into(),
+                                                    shape: op
+                                                        .shape()
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                    low,
+                                                    high,
+                                                }
                                             }
                                             _ => {
                                                 return Err(ProgramWriteError::InvalidOperation(

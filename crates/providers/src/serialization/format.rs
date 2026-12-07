@@ -121,6 +121,8 @@
 //! | e | Entropy | `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | P | Split |  `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | D | DotGeneral | 4 `uint64_t` representing the lengths of lhs and rhs batches, and lhs and rhs contracts`, followed by arrays of `uint64_t` in that order for the values |
+//! | u | Uniform | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
+//! | U | UniformInt | A char following the values in [DTYPE] followed by a `uint64_t` and then that many `uint64_t` which represent the shape followed by 2 `int128_t` representing the low and high range values |
 //!
 //! #### `SHOT_LOOP`
 //!
@@ -413,6 +415,24 @@ pub(super) enum ProgramOpPack {
     },
     #[brw(magic = b'D')]
     DotGeneral(DotDimsPack),
+    #[brw(magic = b'u')]
+    Uniform {
+        dtype: DtypePack,
+        #[bw(calc = shape.len() as u64)]
+        shape_size: u64,
+        #[br(count = shape_size)]
+        shape: Vec<u64>,
+    },
+    #[brw(magic = b'U')]
+    UniformInt {
+        dtype: DtypePack,
+        #[bw(calc = shape.len() as u64)]
+        shape_size: u64,
+        #[br(count = shape_size)]
+        shape: Vec<u64>,
+        low: i128,
+        high: i128,
+    },
 }
 
 #[binrw]

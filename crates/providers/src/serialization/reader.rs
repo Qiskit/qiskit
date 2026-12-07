@@ -40,6 +40,8 @@ pub enum QuantumProgramReadError {
     TensorShapeMismatch(usize, usize),
     #[error("Unsupported version of serialization format {0}")]
     UnsupportedVersion(u8),
+    #[error(transparent)]
+    RandomOpError(#[from] RandomOpError),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
@@ -210,6 +212,21 @@ fn build_functions(
                                     .map(|x| x as usize)
                                     .collect(),
                             })),
+                            ProgramOpPack::Uniform { dtype, shape } => Box::new(Uniform::new(
+                                dtype.into(),
+                                shape.into_iter().map(|x| x as usize).collect(),
+                            )?),
+                            ProgramOpPack::UniformInt {
+                                dtype,
+                                shape,
+                                low,
+                                high,
+                            } => Box::new(UniformInt::new(
+                                dtype.into(),
+                                shape.into_iter().map(|x| x as usize).collect(),
+                                low,
+                                high,
+                            )?),
                         };
                         out.add_boxed_op(op, &operands)?;
                     }
