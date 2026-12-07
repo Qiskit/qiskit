@@ -57,9 +57,16 @@ jobs:
       - name: Compare ABI
         run: |
           set +e
+
           abidiff main.so curr.so
           code=$?
-          if (( code & 12 )); then
-            echo "::warning::abidiff reported ABI changes (exit code ${code})"
+
+          if (( code & 4 )); then
+            echo "::warning::abidiff reported ABI changes"
           fi
+
+          if (( code & 8 )); then
+            echo "::warning::abidiff reported incompatible ABI changes"
+          fi
+
           exit 0
