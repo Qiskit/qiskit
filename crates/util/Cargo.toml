@@ -14,6 +14,7 @@ py = ["dep:pyo3"]
 # Renamed from the implicit `mimalloc` implied by `dependencies.mimalloc.optional = true` to make it
 # clearer that it turns on a _global_ feature.
 global_mimalloc = ["dep:mimalloc"]
+type_stubs = ["py", "pyo3/experimental-inspect"]
 
 [lints]
 workspace = true

@@ -53,13 +53,46 @@ use bounds::AngleBound;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
-#[derive(FromPyObject, Debug, Clone, IntoPyObjectRef)]
+#[derive(Debug, Clone, IntoPyObjectRef)]
 pub enum TargetOperation {
     Normal(NormalOperation),
     Variadic(Py<PyAny>),
 }
 
+// This is implemented manually just for the type hint, it's equivalent to #[derive].
+impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
+    type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation"),
+        pyo3::type_hint_subscript!(
+            <pyo3::types::PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+            pyo3::type_hint_identifier!("qiskit.circuit", "Operation")
+        )
+    );
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        Ok(match ob.extract::<NormalOperation>() {
+            Ok(op) => TargetOperation::Normal(op),
+            Err(_) => TargetOperation::Variadic(ob.to_owned().unbind()),
+        })
+    }
+}
+
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
+
 impl TargetOperation {
+    /// Get the name of the operation, if any.
+    #[inline]
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Normal(normal) => Some(normal.operation.name()),
+            Self::Variadic(_) => None,
+        }
+    }
+
     /// Gets the number of qubits of a [TargetOperation], will panic if the operation is [TargetOperation::Variadic].
     pub fn num_qubits(&self) -> u32 {
         match &self {
@@ -134,6 +167,10 @@ impl<'py> IntoPyObject<'py> for NormalOperation {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <&NormalOperation as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(mut self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let op = self.op_object.take();
         let params = self.params.take();
@@ -146,6 +183,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation");
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self
@@ -160,6 +201,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for NormalOperation {
     type Error = <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let operation: OperationFromPython<CircuitData> = ob.extract()?;
@@ -342,7 +387,7 @@ impl Target {
     ///         if representing a variadic.
     ///     properties: A mapping of qargs and ``InstructionProperties``.
     ///     name: A name assigned to the provided gate.
-    ///     bound_list: The bounds on the parameters for a given gate. This is specified by a list
+    ///     angle_bounds: The bounds on the parameters for a given gate. This is specified by a list
     ///         of tuples (low, high) which represent the low and high bound (inclusively) on what
     ///         float values are allowed for the parameter in that position. If a parameter
     ///         doesn't have an angle bound you can use ``None`` to represent that. For example if
@@ -353,14 +398,22 @@ impl Target {
     ///     AttributeError: If gate is already in map
     ///     TranspilerError: If an operation class is passed in for ``instruction`` and no name
     ///         is specified or ``properties`` is set.
-    #[pyo3(name="add_instruction", signature = (instruction, name, properties=None, *, angle_bounds=None))]
+    #[pyo3(name="add_instruction", signature = (instruction, properties=None, name=None, angle_bounds=None))]
     fn py_add_instruction(
         &mut self,
         instruction: TargetOperation,
-        name: String,
         properties: Option<IndexMap<Qargs, Option<InstructionProperties>>>,
+        name: Option<String>,
         angle_bounds: Option<SmallVec<[Option<[f64; 2]>; 3]>>,
     ) -> PyResult<()> {
+        let Some(name) = name.or_else(|| instruction.name().map(|s| s.to_owned())) else {
+            return Err(TranspilerError::new_err(
+                "A name must be specified when defining a supported global operation by class.",
+            ));
+        };
+        // It's actually _required_ to pass `name` to this inner (private) Rust method, but for
+        // slightly awkward code-organisation reasons, this Rust object defines the base-class
+        // interface, so its function signature needs to match what Python-space wants.
         if self.gate_map.contains_key(&name) {
             return Err(PyAttributeError::new_err(format!(
                 "Instruction {name} is already in the target"
@@ -1772,12 +1825,10 @@ pub fn estimate_fidelity(circuit: &CircuitData, target: &Target) -> Option<f64> 
         .product()
 }
 
-pub fn target(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<InstructionProperties>()?;
-    m.add_class::<Target>()?;
-    m.add_class::<QubitProperties>()?;
-    m.add_wrapped(wrap_pyfunction!(py_estimate_fidelity))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod target {
+    #[pymodule_export]
+    use super::{InstructionProperties, QubitProperties, Target, py_estimate_fidelity};
 }
 
 #[cfg(test)]
