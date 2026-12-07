@@ -60,7 +60,7 @@ jobs:
 
       - name: Compare ABI
         run: |
-          abidiff base.so current.so 2> >(tee abidiff.out >&2)
+          abidiff main.so curr.so 2> >(tee abidiff.out >&2)
           exit 0
 
       - name: Comment ABI diff
