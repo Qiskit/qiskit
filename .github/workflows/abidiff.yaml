@@ -15,8 +15,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          fetch-tags: true
 
       - name: Cache toolchain
         uses: actions/cache@v6
@@ -39,8 +37,8 @@ jobs:
 
       - name: Build main
         run: |
-          tag=$(git -c versionsort.suffix=rc tag -l --sort=-v:refname | head -1)
-          git checkout "${tag}"
+          git fetch --depth=1 origin main
+          git checkout origin/main
           make cheader clib-dev
           mv dist/c/lib/libqiskit.so main.so
 
@@ -60,4 +58,8 @@ jobs:
         run: |
           set +e
           abidiff main.so curr.so
+          code=$?
+          if (( code & 12 )); then
+            echo "::warning::abidiff reported ABI changes (exit code ${code})"
+          fi
           exit 0
