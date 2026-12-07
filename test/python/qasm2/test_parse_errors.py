@@ -62,10 +62,8 @@ def bad_token_parametrisation():
     statements, then puts various invalid tokens after them to verify that the parser correctly
     throws an error on them."""
 
-    token_set = frozenset(T)
-
     def without(*tokens):
-        return token_set - set(tokens)
+        return [t for t in T if t not in tokens]
 
     # ddt isn't a particularly great parametriser - it'll only correctly unpack tuples and lists in
     # the way we really want, but if we want to control the test id, we also have to set `__name__`

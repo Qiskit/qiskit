@@ -257,7 +257,7 @@ impl MeasurementTable {
             let mut lens = vec![0u16; Self::NUM_DATA_PAULIS].into_boxed_slice();
             let mut state = MeasurementTableBuilder::new(automorphisms);
             Self {
-                table: SinglePauli::IN_ORDER.map(|pivot| state.make_table(pivot, &mut lens)),
+                table: SinglePauli::INDEX_ORDER.map(|pivot| state.make_table(pivot, &mut lens)),
                 lens,
             }
         } else {
@@ -265,7 +265,7 @@ impl MeasurementTable {
                 array::from_fn(|_| vec![0u16; Self::NUM_DATA_PAULIS].into_boxed_slice());
             let table: [Box<[Successor]>; 4] = lens
                 .par_iter_mut()
-                .zip(SinglePauli::IN_ORDER)
+                .zip(SinglePauli::INDEX_ORDER)
                 .map(|(lens, pivot)| {
                     MeasurementTableBuilder::new(automorphisms).make_table(pivot, lens)
                 })

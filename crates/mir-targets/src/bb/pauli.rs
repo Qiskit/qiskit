@@ -23,7 +23,8 @@ pub enum SinglePauli {
     Z = 2,
 }
 impl SinglePauli {
-    pub const IN_ORDER: [Self; 4] = [Self::I, Self::X, Self::Y, Self::Z];
+    /// The Paulis in index order: `I, X, Z, Y`.
+    pub const INDEX_ORDER: [Self; 4] = [Self::I, Self::X, Self::Z, Self::Y];
 
     pub fn from_u8(v: u8) -> Self {
         match v & 0x3 {

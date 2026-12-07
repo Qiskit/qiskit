@@ -70,6 +70,10 @@ macro_rules! qubit_newtype {
         impl<'a, 'py> ::pyo3::FromPyObject<'a, 'py> for $id {
             type Error = <u32 as FromPyObject<'a, 'py>>::Error;
 
+            #[cfg(feature = "type_stubs")]
+            const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                <u32 as FromPyObject<'a, 'py>>::INPUT_TYPE;
+
             fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
                 ob.extract().map(Self)
             }
