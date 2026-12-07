@@ -16,6 +16,7 @@
 from qiskit.circuit import Measure
 from qiskit.circuit.library.standard_gates import SwapGate
 from qiskit.transpiler.basepasses import TransformationPass
+from qiskit.transpiler.layout import Layout
 from qiskit.transpiler.passes.utils import control_flow
 from qiskit.dagcircuit import DAGOpNode, DAGOutNode
 
@@ -56,7 +57,34 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
                 dag.apply_operation_back(
                     Measure(), (wire_of[node.qargs[0]],), node.cargs, check=False
                 )
+        self._record_permutation(dag, wire_of)
         return dag
+
+    def _record_permutation(self, dag, wire_of):
+        """Record the qubit permutation of the removed swaps in the property set.
+
+        Removing the swaps permutes the final state of the circuit: the contents that the
+        original circuit left on qubit ``q`` now sit on ``wire_of[q]``. This is the same kind of
+        permutation as the one produced by :class:`.ElidePermutations` (before a layout is set)
+        or by routing (after a layout is set), and it is tracked in the same way.
+        """
+        qubit_index = {qubit: index for index, qubit in enumerate(dag.qubits)}
+        if all(qubit == wire_of[qubit] for qubit in dag.qubits):
+            return
+        if self.property_set["layout"] is None:
+            # ``virtual_permutation_layout`` uses the opposite convention to ``final_layout``.
+            permutation = Layout({wire_of[qubit]: qubit_index[qubit] for qubit in dag.qubits})
+            self.property_set["original_layout"] = Layout(qubit_index)
+            if self.property_set["original_qubit_indices"] is None:
+                self.property_set["original_qubit_indices"] = qubit_index
+            if current := self.property_set["virtual_permutation_layout"]:
+                permutation = permutation.compose(current, dag.qubits)
+            self.property_set["virtual_permutation_layout"] = permutation
+        else:
+            permutation = Layout({qubit: qubit_index[wire_of[qubit]] for qubit in dag.qubits})
+            if current := self.property_set["final_layout"]:
+                permutation = current.compose(permutation, dag.qubits)
+            self.property_set["final_layout"] = permutation
 
     @staticmethod
     def _collect_tail(dag):
@@ -65,9 +93,7 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
         tail = set()
         reverse_order = []
         worklist = [
-            pred
-            for out_node in dag.output_map.values()
-            for pred in dag.predecessors(out_node)
+            pred for out_node in dag.output_map.values() for pred in dag.predecessors(out_node)
         ]
         while worklist:
             node = worklist.pop()
@@ -75,15 +101,10 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
                 continue
             if not (
                 isinstance(node.op, Measure)
-                or (
-                    isinstance(node.op, SwapGate)
-                    and getattr(node.op, "_condition", None) is None
-                )
+                or (isinstance(node.op, SwapGate) and getattr(node.op, "_condition", None) is None)
             ):
                 continue
-            if all(
-                isinstance(succ, DAGOutNode) or succ in tail for succ in dag.successors(node)
-            ):
+            if all(isinstance(succ, DAGOutNode) or succ in tail for succ in dag.successors(node)):
                 tail.add(node)
                 reverse_order.append(node)
                 worklist.extend(dag.predecessors(node))
