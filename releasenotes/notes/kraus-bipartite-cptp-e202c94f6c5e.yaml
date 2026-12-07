@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.Kraus.is_cptp` incorrectly returning ``False`` for channels
+    given in the general (bipartite) Kraus form ``Kraus((kraus_left, kraus_right))``,
+    where ``E(rho) = sum(L_i rho R_i^dag)``. A right-Kraus set being present does not
+    preclude the channel from being completely-positive trace-preserving, so these now
+    fall back to the representation-independent check. See
+    `#17731 <https://github.com/Qiskit/qiskit/issues/17731>`__.

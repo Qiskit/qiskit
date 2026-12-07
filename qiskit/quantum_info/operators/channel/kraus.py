@@ -176,16 +176,22 @@ class Kraus(QuantumChannel):
 
     def is_cptp(self, atol=None, rtol=None):
         """Return True if completely-positive trace-preserving."""
-        if self._data[1] is not None:
-            return False
-        if atol is None:
-            atol = self.atol
-        if rtol is None:
-            rtol = self.rtol
-        accum = 0j
-        for op in self._data[0]:
-            accum += np.dot(np.transpose(np.conj(op)), op)
-        return is_identity_matrix(accum, rtol=rtol, atol=atol)
+        kraus_l, kraus_r = self._data
+        if kraus_r is None:
+            # Standard Kraus form: the channel is CP iff sum(K_i^dag K_i) is
+            # positive, and TP iff that sum equals the identity.
+            if atol is None:
+                atol = self.atol
+            if rtol is None:
+                rtol = self.rtol
+            accum = 0j
+            for op in kraus_l:
+                accum += np.dot(np.transpose(np.conj(op)), op)
+            return is_identity_matrix(accum, rtol=rtol, atol=atol)
+        # General (bipartite) Kraus form, E(rho) = sum(L_i rho R_i^dag): a
+        # right-Kraus set being present does not preclude the channel from
+        # being CPTP, so fall back to the representation-independent check.
+        return super().is_cptp(atol=atol, rtol=rtol)
 
     def _evolve(self, state, qargs=None):
         return SuperOp(self)._evolve(state, qargs)

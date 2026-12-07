@@ -20,6 +20,7 @@ from numpy.testing import assert_allclose
 from qiskit import QiskitError
 from qiskit.quantum_info.states import DensityMatrix
 from qiskit.quantum_info import Kraus, Operator
+from qiskit.quantum_info.operators.channel import Choi, SuperOp
 from .channel_test_case import ChannelTestCase
 
 
@@ -116,6 +117,18 @@ class TestKraus(ChannelTestCase):
         # Non-CPTP should return false
         self.assertFalse(Kraus(([self.UI], [self.UX])).is_cptp())
         self.assertFalse(Kraus([self.UI, self.UX]).is_cptp())
+
+    def test_is_cptp_bipartite_kraus(self):
+        """A bipartite Kraus set can still describe a CPTP channel."""
+        rng = np.random.default_rng(1234)
+        u = np.linalg.qr(rng.normal(size=(2, 2)) + 1j * rng.normal(size=(2, 2)))[0]
+        v = np.linalg.qr(rng.normal(size=(2, 2)) + 1j * rng.normal(size=(2, 2)))[0]
+        # E(rho) = U rho U^dag + V rho 0^dag = U rho U^dag, a unitary channel
+        channel = Kraus(([u, v], [u, 0 * u]))
+        self.assertTrue(channel.is_cptp())
+        self.assertTrue(Choi(channel).is_cptp())
+        # Sanity check: it agrees with the plain unitary channel
+        self.assertTrue(SuperOp(channel).is_cptp())
 
     def test_conjugate(self):
         """Test conjugate method."""
