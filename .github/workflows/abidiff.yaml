@@ -60,7 +60,13 @@ jobs:
 
       - name: Compare ABI
         run: |
+          set +e
           abidiff main.so curr.so 2> >(tee abidiff.out >&2)
+          {
+            echo '```'
+            cat abidiff.out
+            echo '```'
+          } > abidiff.md
           exit 0
 
       - name: Comment ABI diff
@@ -68,4 +74,4 @@ jobs:
         uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: abidiff
-          path: abidiff.out
+          path: abidiff.md
