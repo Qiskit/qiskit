@@ -817,6 +817,7 @@ fn structures_program() -> QuantumProgram {
     QuantumProgram::new(vec![f], DataTree::Leaf(()), outputs).unwrap()
 }
 
+#[cfg(not(miri))]
 #[test]
 fn test_programs_are_equal() {
     // sanity check on assert_same_program
@@ -825,6 +826,7 @@ fn test_programs_are_equal() {
     }
 }
 
+#[cfg(not(miri))]
 #[test]
 fn test_roundtrip_serialization() {
     for (name, prog) in programs(true).into_iter() {
