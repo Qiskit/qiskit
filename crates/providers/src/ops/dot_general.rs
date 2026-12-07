@@ -150,7 +150,7 @@ impl DotDims {
             .expect("the group sizes multiply to the element count");
         let (lhs, rhs) = (lhs.view(), rhs.view());
 
-        T::products(lhs, rhs)
+        products(lhs, rhs)
             .into_shape_with_order(IxDyn(out_shape))
             .expect("the result has B * M * N elements")
             .into_shared()
@@ -332,63 +332,112 @@ fn numeric(dtype: DType) -> bool {
     )
 }
 
-/// An element type that the op computes in, with the products of stacks of matrices that it uses.
+/// An element type that the op computes in, with the arithmetic and the product of large matrices
+/// that it uses.
 trait Element: LinalgScalar {
-    /// Return `lhs[t]` times the transpose of `rhs[t]` for each `t`, where
-    /// `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
-    fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self>;
+    /// `self + other`. Integers wrap around on overflow, as in the elementwise integer ops.
+    fn plus(self, other: Self) -> Self;
+
+    /// `self * other`. Integers wrap around on overflow, as in the elementwise integer ops.
+    fn times(self, other: Self) -> Self;
+
+    /// Write into `out` the products of matrices that are larger than the ones the other kernels
+    /// handle. By default this is the plain loop of [`products_loop`].
+    fn products_large(
+        lhs: ArrayView3<'_, Self>,
+        rhs: ArrayView3<'_, Self>,
+        out: &mut Array3<Self>,
+    ) {
+        products_loop(lhs, rhs, out);
+    }
+}
+
+/// Return the products of two stacks of matrices: `lhs[t]` times the transpose of `rhs[t]` for
+/// each `t`, where `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
+fn products<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>) -> Array3<T> {
+    let (b, m, k) = lhs.dim();
+    let n = rhs.dim().1;
+    let mut out = Array3::<T>::zeros((b, m, n));
+    if (m, k, n) == (2, 2, 2) {
+        products_2x2(lhs, rhs, &mut out);
+    } else {
+        T::products_large(lhs, rhs, &mut out);
+    }
+    out
 }
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
-/// Each matrix of `rhs` is transposed so that `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`.
-/// The operands are read through the views, so they need not be contiguous.
-fn products_2x2<T: LinalgScalar>(
-    lhs: ArrayView3<'_, T>,
-    rhs: ArrayView3<'_, T>,
-    out: &mut Array3<T>,
-) {
-    for t in 0..lhs.dim().0 {
+/// The matrices of `rhs` are transposed: `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`
+/// that is multiplied. The operands are read through the views, so they need not be contiguous. The
+/// caller checks that every product is 2x2.
+fn products_2x2<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>, out: &mut Array3<T>) {
+    for t in 0..out.dim().0 {
+        let (s, r) = (t, t);
         let (a00, a01, a10, a11) = (
-            lhs[[t, 0, 0]],
-            lhs[[t, 0, 1]],
-            lhs[[t, 1, 0]],
-            lhs[[t, 1, 1]],
+            lhs[[s, 0, 0]],
+            lhs[[s, 0, 1]],
+            lhs[[s, 1, 0]],
+            lhs[[s, 1, 1]],
         );
         let (b00, b01, b10, b11) = (
-            rhs[[t, 0, 0]],
-            rhs[[t, 0, 1]],
-            rhs[[t, 1, 0]],
-            rhs[[t, 1, 1]],
+            rhs[[r, 0, 0]],
+            rhs[[r, 0, 1]],
+            rhs[[r, 1, 0]],
+            rhs[[r, 1, 1]],
         );
-        out[[t, 0, 0]] = a00 * b00 + a01 * b01;
-        out[[t, 0, 1]] = a00 * b10 + a01 * b11;
-        out[[t, 1, 0]] = a10 * b00 + a11 * b01;
-        out[[t, 1, 1]] = a10 * b10 + a11 * b11;
+        out[[t, 0, 0]] = a00.times(b00).plus(a01.times(b01));
+        out[[t, 0, 1]] = a00.times(b10).plus(a01.times(b11));
+        out[[t, 1, 0]] = a10.times(b00).plus(a11.times(b01));
+        out[[t, 1, 1]] = a10.times(b10).plus(a11.times(b11));
+    }
+}
+
+/// Write the products of two stacks of matrices into `out` with a plain loop, entry by entry,
+/// without making an array for each product. A product over `K = 0` entries stays 0, as `out`
+/// starts with zeros.
+fn products_loop<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>, out: &mut Array3<T>) {
+    let (b, m, n) = out.dim();
+    let k = lhs.dim().2;
+    if k == 0 {
+        return;
+    }
+    for t in 0..b {
+        let (s, r) = (t, t);
+        for i in 0..m {
+            for j in 0..n {
+                let term = |l: usize| lhs[[s, i, l]].times(rhs[[r, j, l]]);
+                out[[t, i, j]] = (1..k).fold(term(0), |sum, l| sum.plus(term(l)));
+            }
+        }
     }
 }
 
 /// Macro for implementing dot.
 ///
-/// Floating point and complex numbers use the matrix product of `ndarray`, while stacks of 2x2
-/// matrices use a loop over buffers.
+/// Floating point and complex numbers use `ndarray`'s matrix product for large matrices.
 macro_rules! impl_element_with_dot {
     ($($t:ty),*) => {
         $(
             impl Element for $t {
-                fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self> {
-                    let (b, m, k) = lhs.dim();
-                    let n = rhs.dim().1;
-                    let mut out = Array3::<Self>::zeros((b, m, n));
-                    if (m, k, n) == (2, 2, 2) {
-                        products_2x2(lhs, rhs, &mut out);
-                        return out;
+                fn plus(self, other: Self) -> Self {
+                    self + other
+                }
+
+                fn times(self, other: Self) -> Self {
+                    self * other
+                }
+
+                fn products_large(
+                    lhs: ArrayView3<'_, Self>,
+                    rhs: ArrayView3<'_, Self>,
+                    out: &mut Array3<Self>,
+                ) {
+                    for t in 0..out.dim().0 {
+                        let lhs = lhs.index_axis(Axis(0), t);
+                        let rhs = rhs.index_axis(Axis(0), t);
+                        out.index_axis_mut(Axis(0), t).assign(&lhs.dot(&rhs.t()));
                     }
-                    for t in 0..b {
-                        let product = lhs.index_axis(Axis(0), t).dot(&rhs.index_axis(Axis(0), t).t());
-                        out.index_axis_mut(Axis(0), t).assign(&product);
-                    }
-                    out
                 }
             }
         )*
@@ -398,31 +447,17 @@ impl_element_with_dot!(f32, f64, Complex32, Complex64);
 
 /// Integers add up the products with wrapping arithmetic, so that a result that does not fit wraps around,
 /// as in the elementwise integer ops. The matrix product of `ndarray` would panic on overflow in a debug
-/// build.
-///
-/// Each product is written straight into the result array. As there is no
-/// 2x2 kernel for integers, a stack of 2x2 integer matrices is slower than one of floating point
-/// numbers.
+/// build, so integers use the plain loop for every size.
 macro_rules! impl_element_wrapping {
     ($($t:ty),*) => {
         $(
             impl Element for $t {
-                fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self> {
-                    let (b, m, k) = lhs.dim();
-                    let n = rhs.dim().1;
-                    let mut out = Array3::<Self>::zeros((b, m, n));
-                    for t in 0..b {
-                        for i in 0..m {
-                            for j in 0..n {
-                                let mut sum: $t = 0;
-                                for l in 0..k {
-                                    sum = sum.wrapping_add(lhs[[t, i, l]].wrapping_mul(rhs[[t, j, l]]));
-                                }
-                                out[[t, i, j]] = sum;
-                            }
-                        }
-                    }
-                    out
+                fn plus(self, other: Self) -> Self {
+                    self.wrapping_add(other)
+                }
+
+                fn times(self, other: Self) -> Self {
+                    self.wrapping_mul(other)
                 }
             }
         )*
@@ -1285,5 +1320,40 @@ mod test {
             }
         }
         assert_eq!(result, vec![f64s(&[count, 2, 2], &expected)]);
+    }
+    /// The 2x2 kernel for integers wraps around on overflow, as the general integer loop does.
+    #[test]
+    fn test_stacks_of_2x2_integer_matrices_wrap() {
+        let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
+        for count in [0, 1, 5] {
+            let a: Vec<i8> = (0..count * 4)
+                .map(|i| ((i * 37 + 11) % 251) as i8)
+                .collect();
+            let b: Vec<i8> = (0..count * 4).map(|i| ((i * 53 + 7) % 241) as i8).collect();
+            let mut expected = Vec::new();
+            for t in 0..count {
+                for i in 0..2 {
+                    for j in 0..2 {
+                        let mut sum = 0i8;
+                        for l in 0..2 {
+                            let term = a[t * 4 + i * 2 + l].wrapping_mul(b[t * 4 + l * 2 + j]);
+                            sum = sum.wrapping_add(term);
+                        }
+                        expected.push(sum);
+                    }
+                }
+            }
+            let result = pairwise
+                .eval(&[
+                    Tensor::I8(array(&[count, 2, 2], &a)),
+                    Tensor::I8(array(&[count, 2, 2], &b)),
+                ])
+                .unwrap();
+            assert_eq!(
+                result,
+                vec![Tensor::I8(array(&[count, 2, 2], &expected))],
+                "{count} matrices"
+            );
+        }
     }
 }
