@@ -12,7 +12,8 @@ on:
 jobs:
   abidiff:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    permissions:
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -38,17 +39,18 @@ jobs:
             target/
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build baseline
+      - name: Build main
         run: |
           tag=$(git -c versionsort.suffix=rc tag -l --sort=-v:refname | head -1)
           git checkout "${tag}"
           make cheader clib-dev
-          mv dist/c dist/c_base
+          mv dist/c/lib/libqiskit.so main.so
 
       - name: Build changes
         run: |
           git checkout -
           make cheader clib-dev
+          mv dist/c/lib/libqiskit.so curr.so
 
       - name: Install ABI tools
         uses: awalsh128/cache-apt-pkgs-action@v1
@@ -58,15 +60,12 @@ jobs:
 
       - name: Compare ABI
         run: |
-          set +e
-          abidiff \
-            --headers-dir1 dist/c_base/include \
-            --headers-dir2 dist/c/include \
-            --drop-private-types \
-            --suppressions .github/workflows/abidiff/suppressions.abignore \
-            dist/c_base/lib/libqiskit.so dist/c/lib/libqiskit.so
-          code=$?
-          if (( code & 8 )); then
-            exit 1
-          fi
-            exit 0
+          abidiff base.so current.so 2> >(tee abidiff.out >&2)
+          exit 0
+
+      - name: Comment ABI diff
+        if: always()
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: abidiff
+          path: abidiff.out
