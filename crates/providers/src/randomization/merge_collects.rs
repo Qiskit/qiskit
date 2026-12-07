@@ -10,7 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Fusing collects that meet along a wire.
+//! Merging adjacent collect operations.
 
 use hashbrown::HashMap;
 
@@ -32,19 +32,19 @@ use super::navigation::{as_collect, collect_at, collectors, next_on_wire, on_eve
 use super::partition::Partition;
 use super::synths::{Synth, SynthName};
 
-/// Why collects could not be fused.
+/// Why collects could not be merged.
 #[derive(Debug, Error)]
-pub enum FuseError {
+pub enum MergeCollectsError {
     #[error(transparent)]
     Collect(#[from] CollectError),
     #[error(transparent)]
     Dag(#[from] DAGError),
 }
 
-pub type Result<T> = std::result::Result<T, FuseError>;
+pub type Result<T> = std::result::Result<T, MergeCollectsError>;
 
 /// Fuse every pair of collects that meet along a wire in place.
-pub fn fuse_collectors(dag: &mut DAGCircuit) -> Result<()> {
+pub fn merge_collects(dag: &mut DAGCircuit) -> Result<()> {
     on_every_box(dag, &mut fuse_in_scope)
 }
 
@@ -324,8 +324,8 @@ pub(crate) mod tests {
     use qiskit_circuit::operations::{Operation, StandardGate};
 
     use crate::randomization::DistributionKind;
+    use crate::randomization::absorb_dressings::absorb_dressings;
     use crate::randomization::annotations::{Dressing, Twirl};
-    use crate::randomization::dressing::absorb_dressings;
     use crate::randomization::lower_annotations::lower_annotations;
     use crate::randomization::lower_annotations::tests::{annotated_box, circuit, entangler, gate};
     use crate::randomization::partition::Partition;
@@ -491,7 +491,7 @@ pub(crate) mod tests {
         });
         assert_eq!(collectors(&dag).count(), 2);
 
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         assert_eq!(
             only_collect(&dag),
@@ -511,7 +511,7 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -528,7 +528,7 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -544,7 +544,7 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(collect_spans(&dag), before);
     }
 
@@ -565,7 +565,7 @@ pub(crate) mod tests {
         assert_eq!(before.len(), 4, "a collect on each side of each box");
         let total: usize = before.iter().map(Vec::len).sum();
 
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         let after = steps(&dag);
         assert_eq!(after.len(), 3, "a layer per twirl half, shared: {after:?}");
@@ -591,7 +591,7 @@ pub(crate) mod tests {
         .expect("two twirled boxes with an entangler between them lower");
 
         let before = steps(&dag).len();
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(
             steps(&dag).len(),
             before,
@@ -614,9 +614,9 @@ pub(crate) mod tests {
     fn test_fusing_is_idempotent() {
         let mut dag =
             lower_annotations(&circuit(1, |b| plain_box(b, &[0]))).expect("a twirled box lowers");
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         let once = steps(&dag);
-        fuse_collectors(&mut dag).expect("a second pass runs");
+        merge_collects(&mut dag).expect("a second pass runs");
         assert_eq!(steps(&dag), once, "a second pass changes nothing");
     }
 
@@ -642,7 +642,7 @@ pub(crate) mod tests {
             "three boxes, two sides, one full-width collect each"
         );
 
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         assert_eq!(collectors(&dag).count(), 4, "four layers, not six");
     }
@@ -656,7 +656,7 @@ pub(crate) mod tests {
                 }
             });
             assert_eq!(collectors(&dag).count(), 2, "two collects to try");
-            fuse_collectors(&mut dag).expect("the collects fuse");
+            merge_collects(&mut dag).expect("the collects fuse");
             collectors(&dag).count()
         };
 
@@ -687,7 +687,7 @@ pub(crate) mod tests {
             vec![vec![1], vec![1], vec![1, 2], vec![1, 2]]
         );
 
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         assert_eq!(
             collect_spans(&dag),
@@ -709,7 +709,7 @@ pub(crate) mod tests {
             vec![vec![1, 2], vec![1, 2], vec![2, 3], vec![2, 3]]
         );
 
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         assert_eq!(
             collect_spans(&dag),
@@ -727,7 +727,7 @@ pub(crate) mod tests {
         .expect("two boxes on separate wires lower");
 
         let before = collect_spans(&dag);
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -745,7 +745,7 @@ pub(crate) mod tests {
         .expect("two overlapping boxes with an entangler between them lower");
 
         let before = collect_spans(&dag);
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -795,7 +795,7 @@ pub(crate) mod tests {
             put_gathering_collect(b, &[0, 1], &[(0, StandardGate::H), (1, StandardGate::S)]);
             put_gathering_collect(b, &[0, 1], &[(1, StandardGate::T)]);
         });
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         let survivors: Vec<NodeIndex> = collectors(&dag).collect();
         assert_eq!(survivors.len(), 1);
@@ -816,7 +816,7 @@ pub(crate) mod tests {
             put_gathering_collect(b, &[0, 1], &[(0, StandardGate::H)]);
             put_gathering_collect(b, &[1, 2], &[(0, StandardGate::T)]);
         });
-        fuse_collectors(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects fuse");
 
         let survivors: Vec<NodeIndex> = collectors(&dag).collect();
         assert_eq!(survivors.len(), 1);
