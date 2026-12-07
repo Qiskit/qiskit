@@ -64,6 +64,7 @@ def _coerce_lossless(expr: Expr, type: types.Type) -> Expr | None:
         return Cast(expr, type, implicit=False)
     return None
 
+
 def lift_legacy_condition(
     condition: tuple[qiskit.circuit.Clbit | qiskit.circuit.ClassicalRegister, int], /
 ) -> Expr:
