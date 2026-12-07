@@ -12,7 +12,7 @@
 
 //! General tensor contraction, following StableHLO `dot_general`.
 
-use ndarray::{ArcArrayD, Array3, ArrayView3, Axis, IxDyn, LinalgScalar};
+use ndarray::{ArcArrayD, Array3, ArrayView3, ArrayViewD, Axis, IxDyn, LinalgScalar};
 use num_complex::{Complex32, Complex64};
 
 use super::error::{MathOpError, check_axis};
@@ -129,31 +129,87 @@ impl DotDims {
             batch_sizes,
         );
 
-        // Reordering and stretching give views.
-        let lhs = lhs.view().permuted_axes(l.order);
-        let lhs = lhs
+        // Reordering and stretching give views. Merging the groups of axes keeps them views when
+        // the strides allow it.
+        let lhs_view = lhs.view().permuted_axes(l.order.clone());
+        let rhs_view = rhs.view().permuted_axes(r.order.clone());
+        let lhs_stretched = lhs_view
             .broadcast(IxDyn(&l.stretched))
             .expect("the batch axes were checked to broadcast");
-        let rhs = rhs.view().permuted_axes(r.order);
-        let rhs = rhs
+        let rhs_stretched = rhs_view
             .broadcast(IxDyn(&r.stretched))
             .expect("the batch axes were checked to broadcast");
-
-        // Merging the groups of axes gives a view when the strides allow it, and copies only when
-        // they do not. So the operands are passed on as they are, and a transposed right operand is
-        // not copied.
-        let lhs = lhs
-            .to_shape((b, l.rows, l.columns))
-            .expect("the group sizes multiply to the element count");
-        let rhs = rhs
-            .to_shape((b, r.rows, r.columns))
-            .expect("the group sizes multiply to the element count");
-        let (lhs, rhs) = (lhs.view(), rhs.view());
-
-        products(lhs, rhs)
-            .into_shape_with_order(IxDyn(out_shape))
+        let nb = batch_sizes.len();
+        let out = if batch_axes_merge(&lhs_stretched, nb) && batch_axes_merge(&rhs_stretched, nb) {
+            let lhs_stack = lhs_stretched
+                .to_shape((b, l.rows, l.columns))
+                .expect("the group sizes multiply to the element count");
+            let rhs_stack = rhs_stretched
+                .to_shape((b, r.rows, r.columns))
+                .expect("the group sizes multiply to the element count");
+            products(lhs_stack.view(), None, rhs_stack.view(), None, b)
+        } else {
+            // The stretched axes cannot be merged as views, for example two batch axes that each
+            // operand stretches, and merging them would copy each operand at the size of the
+            // result. Instead each operand is read as its own stack, without stretching, and each
+            // batch entry of the result is mapped to the matrices that it uses.
+            let lmap = batch_map(&lhs_view.shape()[..nb], batch_sizes);
+            let rmap = batch_map(&rhs_view.shape()[..nb], batch_sizes);
+            let lhs_own = lhs_view
+                .to_shape((lhs_view.shape()[..nb].iter().product(), l.rows, l.columns))
+                .expect("the group sizes multiply to the element count");
+            let rhs_own = rhs_view
+                .to_shape((rhs_view.shape()[..nb].iter().product(), r.rows, r.columns))
+                .expect("the group sizes multiply to the element count");
+            products(lhs_own.view(), Some(&lmap), rhs_own.view(), Some(&rmap), b)
+        };
+        out.into_shape_with_order(IxDyn(out_shape))
             .expect("the result has B * M * N elements")
             .into_shared()
+    }
+}
+
+/// Whether the first `nb` axes of `view` (the batch axes) can be merged into one without a copy.
+fn batch_axes_merge<T>(view: &ArrayViewD<'_, T>, nb: usize) -> bool {
+    let axes: Vec<(usize, isize)> = (0..nb)
+        .map(|i| (view.shape()[i], view.strides()[i]))
+        .filter(|&(size, _)| size != 1)
+        .collect();
+    // A size fits in `isize`: it is the size of an axis of an array that exists.
+    axes.windows(2).all(|w| w[0].1 == w[1].1 * w[1].0 as isize)
+}
+
+/// For each batch entry of the result, the index of the matrix of an operand whose own batch sizes
+/// are `own`, in row-major order. On a batch axis of size 1 that the result stretches, the index is
+/// always 0.
+fn batch_map(own: &[usize], batch_sizes: &[usize]) -> Vec<usize> {
+    // The step of the matrix index along each batch axis: 0 on an axis that the result stretches,
+    // otherwise the row-major stride of the operand's own batch axes.
+    let mut steps = vec![0; own.len()];
+    let mut stride = 1;
+    for axis in (0..own.len()).rev() {
+        if own[axis] != 1 {
+            steps[axis] = stride;
+        }
+        stride *= own[axis];
+    }
+    // One index for each batch entry of the result.
+    let mut map = Vec::with_capacity(batch_sizes.iter().product());
+    push_indices(&mut map, batch_sizes, &steps, 0);
+    map
+}
+
+/// Push onto `map`, in row-major order, `start + v[0] * steps[0] + v[1] * steps[1] + ...` for every
+/// index `v` with `v[i] < sizes[i]`.
+fn push_indices(map: &mut Vec<usize>, sizes: &[usize], steps: &[usize], start: usize) {
+    match sizes {
+        [] => map.push(start),
+        [size] => map.extend((0..*size).map(|v| start + v * steps[0])),
+        [size, rest @ ..] => {
+            for v in 0..*size {
+                push_indices(map, rest, &steps[1..], start + v * steps[0]);
+            }
+        }
     }
 }
 
@@ -332,6 +388,10 @@ fn numeric(dtype: DType) -> bool {
     )
 }
 
+/// The index maps of [`products`]: for each batch entry of the result, the matrix of each operand
+/// that it uses. `None` means the matrix of the same index.
+type Maps<'a> = Option<&'a [usize]>;
+
 /// An element type that the op computes in, with the arithmetic and the product of large matrices
 /// that it uses.
 trait Element: LinalgScalar {
@@ -345,35 +405,71 @@ trait Element: LinalgScalar {
     /// handle. By default this is the plain loop of [`products_loop`].
     fn products_large(
         lhs: ArrayView3<'_, Self>,
+        li: impl Fn(usize) -> usize,
         rhs: ArrayView3<'_, Self>,
+        ri: impl Fn(usize) -> usize,
         out: &mut Array3<Self>,
     ) {
-        products_loop(lhs, rhs, out);
+        products_loop(lhs, li, rhs, ri, out);
     }
 }
 
-/// Return the products of two stacks of matrices: `lhs[t]` times the transpose of `rhs[t]` for
-/// each `t`, where `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
-fn products<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>) -> Array3<T> {
-    let (b, m, k) = lhs.dim();
-    let n = rhs.dim().1;
-    let mut out = Array3::<T>::zeros((b, m, n));
-    if (m, k, n) == (2, 2, 2) {
-        products_2x2(lhs, rhs, &mut out);
-    } else {
-        T::products_large(lhs, rhs, &mut out);
+/// Return the products of two stacks of matrices: for each batch entry `t` of the result, matrix
+/// `s` of `lhs` times the transpose of matrix `r` of `rhs`, with `s` and `r` given by the maps. The
+/// matrices of `lhs` are `(M, K)`, those of `rhs` are `(N, K)`, and the result is `(B, M, N)`.
+fn products<T: Element>(
+    lhs: ArrayView3<'_, T>,
+    lmap: Maps,
+    rhs: ArrayView3<'_, T>,
+    rmap: Maps,
+    b: usize,
+) -> Array3<T> {
+    let mut out = Array3::<T>::zeros((b, lhs.dim().1, rhs.dim().1));
+    // Each case is compiled on its own, so the case without maps reads the index directly.
+    match (lmap, rmap) {
+        (None, None) => fill(lhs, |t| t, rhs, |t| t, &mut out),
+        (l, r) => fill(
+            lhs,
+            |t| l.map_or(t, |m| m[t]),
+            rhs,
+            |t| r.map_or(t, |m| m[t]),
+            &mut out,
+        ),
     }
     out
+}
+
+/// Write into `out` the products that [`products`] returns, with the kernel for the matrix sizes.
+fn fill<T: Element>(
+    lhs: ArrayView3<'_, T>,
+    li: impl Fn(usize) -> usize,
+    rhs: ArrayView3<'_, T>,
+    ri: impl Fn(usize) -> usize,
+    out: &mut Array3<T>,
+) {
+    let (m, k, n) = (lhs.dim().1, lhs.dim().2, rhs.dim().1);
+    if (m, k, n) == (2, 2, 2) {
+        products_2x2(lhs, li, rhs, ri, out);
+    } else {
+        T::products_large(lhs, li, rhs, ri, out);
+    }
 }
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
 /// The matrices of `rhs` are transposed: `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`
 /// that is multiplied. The operands are read through the views, so they need not be contiguous. The
-/// caller checks that every product is 2x2.
-fn products_2x2<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>, out: &mut Array3<T>) {
+/// caller checks that every product is 2x2. Entry `t` of `out` is matrix `li(t)` of `lhs` times
+/// matrix `ri(t)` of `rhs`.
+fn products_2x2<T: Element>(
+    lhs: ArrayView3<'_, T>,
+    li: impl Fn(usize) -> usize,
+    rhs: ArrayView3<'_, T>,
+    ri: impl Fn(usize) -> usize,
+    out: &mut Array3<T>,
+) {
     for t in 0..out.dim().0 {
-        let (s, r) = (t, t);
+        let (s, r) = (li(t), ri(t));
         let (a00, a01, a10, a11) = (
             lhs[[s, 0, 0]],
             lhs[[s, 0, 1]],
@@ -396,14 +492,20 @@ fn products_2x2<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>, out:
 /// Write the products of two stacks of matrices into `out` with a plain loop, entry by entry,
 /// without making an array for each product. A product over `K = 0` entries stays 0, as `out`
 /// starts with zeros.
-fn products_loop<T: Element>(lhs: ArrayView3<'_, T>, rhs: ArrayView3<'_, T>, out: &mut Array3<T>) {
+fn products_loop<T: Element>(
+    lhs: ArrayView3<'_, T>,
+    li: impl Fn(usize) -> usize,
+    rhs: ArrayView3<'_, T>,
+    ri: impl Fn(usize) -> usize,
+    out: &mut Array3<T>,
+) {
     let (b, m, n) = out.dim();
     let k = lhs.dim().2;
     if k == 0 {
         return;
     }
     for t in 0..b {
-        let (s, r) = (t, t);
+        let (s, r) = (li(t), ri(t));
         for i in 0..m {
             for j in 0..n {
                 let term = |l: usize| lhs[[s, i, l]].times(rhs[[r, j, l]]);
@@ -430,12 +532,14 @@ macro_rules! impl_element_with_dot {
 
                 fn products_large(
                     lhs: ArrayView3<'_, Self>,
+                    li: impl Fn(usize) -> usize,
                     rhs: ArrayView3<'_, Self>,
+                    ri: impl Fn(usize) -> usize,
                     out: &mut Array3<Self>,
                 ) {
                     for t in 0..out.dim().0 {
-                        let lhs = lhs.index_axis(Axis(0), t);
-                        let rhs = rhs.index_axis(Axis(0), t);
+                        let lhs = lhs.index_axis(Axis(0), li(t));
+                        let rhs = rhs.index_axis(Axis(0), ri(t));
                         out.index_axis_mut(Axis(0), t).assign(&lhs.dot(&rhs.t()));
                     }
                 }
@@ -1355,5 +1459,72 @@ mod test {
                 "{count} matrices"
             );
         }
+    }
+    /// The products `a[s]` times `b[t]` for the pairs `(s, t)`, written out by hand, where `a`
+    /// holds `m x k` matrices and `b` holds `k x n` matrices, in row-major order. `k` must not be
+    /// 0.
+    fn naive_products<T>(
+        a: &[T],
+        b: &[T],
+        (m, k, n): (usize, usize, usize),
+        pairs: &[(usize, usize)],
+    ) -> Vec<T>
+    where
+        T: Copy + std::ops::Add<Output = T> + std::ops::Mul<Output = T>,
+    {
+        let mut out = Vec::new();
+        for &(s, t) in pairs {
+            for i in 0..m {
+                for j in 0..n {
+                    let entry = |l: usize| a[s * m * k + i * k + l] * b[t * k * n + l * n + j];
+                    out.push((1..k).fold(entry(0), |sum, l| sum + entry(l)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Two batch axes that are each stretched, `(L, 1)` with `(1, R)`, pair every left matrix with
+    /// every right one. Each operand is then read as its own stack, not stretched to the size of
+    /// the result. This test covers that path, for the 2x2 kernel and for larger matrices, an empty
+    /// batch, and integers.
+    #[test]
+    fn test_two_stretched_batch_axes() {
+        let op = DotGeneral(dims(&[3], &[2], &[0, 1], &[0, 1]));
+        for (left, right, size) in [(2, 3, 2), (2, 3, 3), (4, 2, 12), (0, 3, 2), (2, 3, 0)] {
+            let a: Vec<f64> = (0..left * size * size)
+                .map(|i| ((i * 7 + 3) % 11) as f64 - 5.0)
+                .collect();
+            let b: Vec<f64> = (0..right * size * size)
+                .map(|i| ((i * 5 + 1) % 13) as f64 - 6.0)
+                .collect();
+            let pairs: Vec<(usize, usize)> = (0..left)
+                .flat_map(|s| (0..right).map(move |t| (s, t)))
+                .collect();
+            let expected = naive_products(&a, &b, (size, size, size), &pairs);
+            let result = op
+                .eval(&[
+                    f64s(&[left, 1, size, size], &a),
+                    f64s(&[1, right, size, size], &b),
+                ])
+                .unwrap();
+            assert_eq!(
+                result,
+                vec![f64s(&[left, right, size, size], &expected)],
+                "{left} and {right} matrices of size {size}"
+            );
+        }
+
+        let a: Vec<i64> = (0..2 * 4).map(|i| (i * 7 % 11) as i64 - 5).collect();
+        let b: Vec<i64> = (0..3 * 4).map(|i| (i * 5 % 13) as i64 - 6).collect();
+        let pairs: Vec<(usize, usize)> = (0..2).flat_map(|s| (0..3).map(move |t| (s, t))).collect();
+        let result = op
+            .eval(&[
+                Tensor::I64(array(&[2, 1, 2, 2], &a)),
+                Tensor::I64(array(&[1, 3, 2, 2], &b)),
+            ])
+            .unwrap();
+        let expected = naive_products(&a, &b, (2, 2, 2), &pairs);
+        assert_eq!(result, vec![Tensor::I64(array(&[2, 3, 2, 2], &expected))]);
     }
 }
