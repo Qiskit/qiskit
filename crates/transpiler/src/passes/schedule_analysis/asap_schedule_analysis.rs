@@ -10,8 +10,9 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use crate::TranspilerError;
-use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations, TimeOps};
+use crate::passes::schedule_analysis::{
+    NodeDurations, PyNodeDurations, ScheduleAnalysisError, TimeOps,
+};
 use hashbrown::HashMap;
 use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit, Wire};
@@ -20,28 +21,13 @@ use qiskit_circuit::{Clbit, Qubit};
 use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::prelude::NodeIndex;
 
-/// Possible errors during the `ASAPScheduleAnalysis` pass.
-#[derive(Debug, thiserror::Error)]
-pub enum AsapScheduleAnalysisError {
-    #[error("ASAP schedule runs on physical circuits only")]
-    NonPhysicalCircuit,
-    #[error("No duration found for node at index {0}")]
-    MissingDuration(usize),
-}
-
-impl From<AsapScheduleAnalysisError> for PyErr {
-    fn from(value: AsapScheduleAnalysisError) -> Self {
-        TranspilerError::new_err(value.to_string())
-    }
-}
-
 pub fn run_asap_schedule_analysis<T: TimeOps>(
     dag: &DAGCircuit,
     clbit_write_latency: T,
     node_durations: &IndexMap<NodeIndex, T>,
-) -> Result<IndexMap<NodeIndex, T>, AsapScheduleAnalysisError> {
+) -> Result<IndexMap<NodeIndex, T>, ScheduleAnalysisError> {
     if dag.qregs().len() != 1 || !dag.qregs_data().contains_key("q") {
-        return Err(AsapScheduleAnalysisError::NonPhysicalCircuit);
+        return Err(ScheduleAnalysisError::NonPhysicalCircuit("ASAP"));
     }
 
     let mut node_start_time: IndexMap<NodeIndex, T> = IndexMap::default();
@@ -75,7 +61,7 @@ pub fn run_asap_schedule_analysis<T: TimeOps>(
 
         let &op_duration = node_durations
             .get(&node_index)
-            .ok_or_else(|| AsapScheduleAnalysisError::MissingDuration(node_index.index()))?;
+            .ok_or_else(|| ScheduleAnalysisError::MissingDuration(node_index.index()))?;
         let op_view = op.op.view();
         let is_gate_or_delay = matches!(
             op_view,
