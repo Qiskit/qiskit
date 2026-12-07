@@ -111,7 +111,7 @@ struct CancellationSetKey {
 fn py_cancel_commutations(
     py: Python<'_>,
     dag: &mut PyDAGCircuit,
-    commutation_checker: &mut PyCommutationChecker,
+    commutation_checker: &PyCommutationChecker,
     basis_gates: Option<Vec<String>>,
     approximation_degree: f64,
 ) -> PyResult<()> {
@@ -120,7 +120,7 @@ fn py_cancel_commutations(
     py.detach(|| {
         cancel_commutations(
             dag,
-            commutation_checker.inner_mut(),
+            commutation_checker.inner(),
             basis_gates,
             approximation_degree,
         )
@@ -130,7 +130,7 @@ fn py_cancel_commutations(
 
 pub fn cancel_commutations(
     dag: &mut DAGCircuit,
-    commutation_checker: &mut CommutationChecker,
+    commutation_checker: &CommutationChecker,
     basis_gates: Option<Vec<String>>,
     approximation_degree: f64,
 ) -> Result<(), CommutationCancelError> {

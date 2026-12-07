@@ -360,7 +360,7 @@ fn commute(
     inst2: &PackedInstruction,
     approximation_degree: f64,
     matrix_max_num_qubits: u32,
-    commutation_checker: &mut CommutationChecker,
+    commutation_checker: &CommutationChecker,
 ) -> PyResult<bool> {
     let qargs1 = dag.get_qargs(inst1.qubits);
     let qargs2 = dag.get_qargs(inst2.qubits);
@@ -587,7 +587,7 @@ fn disjoint_instructions(
 #[pyo3(signature = (py_dag, commutation_checker, approximation_degree=1., matrix_max_num_qubits=0))]
 pub fn run_commutative_optimization(
     py_dag: &PyDAGCircuit,
-    commutation_checker: &mut PyCommutationChecker,
+    commutation_checker: &PyCommutationChecker,
     approximation_degree: f64,
     matrix_max_num_qubits: u32,
 ) -> PyResult<Option<PyDAGCircuit>> {
@@ -697,7 +697,7 @@ pub fn run_commutative_optimization(
                 instr2,
                 approximation_degree,
                 matrix_max_num_qubits,
-                commutation_checker.inner_mut(),
+                commutation_checker.inner(),
             )? {
                 break;
             }
