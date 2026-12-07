@@ -18,8 +18,8 @@ use super::data_tree::pack_tree;
 use super::format::*;
 use crate::QuantumProgram;
 use crate::ops::{
-    BroadcastTo, Cast, Constant, Entropy, EulerAnglesZYZ, Mean, Parity, ShotLoop, Split, Std,
-    Variance,
+    BroadcastTo, Cast, Constant, DotGeneral, Entropy, EulerAnglesZYZ, Mean, Parity, ShotLoop,
+    Split, Std, Variance,
 };
 use crate::program::{InstructionView, Value};
 use crate::tensor::{DType, Dim, PrngKind, Tensor, TensorType, packed_shape};
@@ -286,7 +286,39 @@ pub fn program_writer(
                                                         .collect(),
                                                 }
                                             }
-
+                                            "dot_general" => {
+                                                let op: &DotGeneral = op.downcast_ref().ok_or(
+                                                    ProgramWriteError::ShadowingBuiltinOp(
+                                                        "dot_general".to_string(),
+                                                    ),
+                                                )?;
+                                                ProgramOpPack::DotGeneral(DotDimsPack {
+                                                    lhs_batch: op
+                                                        .0
+                                                        .lhs_batch
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                    rhs_batch: op
+                                                        .0
+                                                        .rhs_batch
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                    lhs_contract: op
+                                                        .0
+                                                        .lhs_contract
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                    rhs_contract: op
+                                                        .0
+                                                        .rhs_contract
+                                                        .iter()
+                                                        .map(|x| *x as u64)
+                                                        .collect(),
+                                                })
+                                            }
                                             _ => {
                                                 return Err(ProgramWriteError::InvalidOperation(
                                                     op.name().to_string(),

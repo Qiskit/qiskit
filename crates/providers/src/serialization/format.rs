@@ -120,6 +120,7 @@
 //! | E | Euler Angles ZYZ | `double` representing atol |
 //! | e | Entropy | `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | P | Split |  `uint64_t` and then that many `uint64_t` which represent the shape |
+//! | D | DotGeneral | 4 `uint64_t` representing the lengths of lhs and rhs batches, and lhs and rhs contracts`, followed by arrays of `uint64_t` in that order for the values |
 //!
 //! #### `SHOT_LOOP`
 //!
@@ -410,6 +411,30 @@ pub(super) enum ProgramOpPack {
         #[br(count = shape_size)]
         shape: Vec<u64>,
     },
+    #[brw(magic = b'D')]
+    DotGeneral(DotDimsPack),
+}
+
+#[binrw]
+#[brw(big)]
+#[derive(Debug)]
+pub(super) struct DotDimsPack {
+    #[bw(calc = lhs_batch.len() as u64)]
+    lhs_batch_size: u64,
+    #[bw(calc = rhs_batch.len() as u64)]
+    rhs_batch_size: u64,
+    #[bw(calc = lhs_contract.len() as u64)]
+    lhs_contract_size: u64,
+    #[bw(calc = rhs_contract.len() as u64)]
+    rhs_contract_size: u64,
+    #[br(count = lhs_batch_size)]
+    pub(super) lhs_batch: Vec<u64>,
+    #[br(count = rhs_batch_size)]
+    pub(super) rhs_batch: Vec<u64>,
+    #[br(count = lhs_contract_size)]
+    pub(super) lhs_contract: Vec<u64>,
+    #[br(count = rhs_contract_size)]
+    pub(super) rhs_contract: Vec<u64>,
 }
 
 #[binrw]

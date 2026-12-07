@@ -37,8 +37,8 @@ use qiskit_circuit::parameter::symbol_expr::Symbol;
 use qiskit_circuit::{Clbit, Qubit};
 use qiskit_providers::ops::{
     Add, BitwiseAnd, BitwiseNot, BitwiseOr, BitwiseXor, BroadcastTo, Cast, Constant, Divide,
-    Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power, Remainder, ShotLoop, Split, Std,
-    Subtract, Variance,
+    DotDims, DotGeneral, Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power, Remainder,
+    ShotLoop, Split, Std, Subtract, Variance,
 };
 use qiskit_providers::serialization::{format, program_writer, read_program_pack};
 use qiskit_providers::tensor::{
@@ -97,6 +97,7 @@ fn op_functions() -> Vec<(&'static str, ProgramFunction)> {
         ("entropy", entropy()),
         ("split", split()),
         ("shot_loop", shot_loop()),
+        ("dot_general", dot_general()),
     ]
 }
 
@@ -439,6 +440,29 @@ fn shot_loop() -> ProgramFunction {
     let circuits = vec![circuit_with_parameters(), circuit_without_parameters()];
     let op = ShotLoop::new(circuits, 16).unwrap();
     let values = f.add_op(op, &[with_parameters, without_parameters]);
+    for value in values.unwrap() {
+        f.add_result(value).unwrap();
+    }
+    f
+}
+
+fn dot_general() -> ProgramFunction {
+    let mut f = ProgramFunction::new();
+    let lhs = f.add_parameter(TensorType {
+        dtype: DType::F64,
+        shape: vec![Dim::Fixed(3), Dim::Fixed(3)],
+    });
+    let rhs = f.add_parameter(TensorType {
+        dtype: DType::F64,
+        shape: vec![Dim::Fixed(3), Dim::Fixed(3)],
+    });
+    let op = DotGeneral(DotDims {
+        lhs_batch: vec![1],
+        rhs_batch: vec![1],
+        lhs_contract: vec![0],
+        rhs_contract: vec![0],
+    });
+    let values = f.add_op(op, &[lhs, rhs]);
     for value in values.unwrap() {
         f.add_result(value).unwrap();
     }

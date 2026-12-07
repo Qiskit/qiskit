@@ -196,6 +196,20 @@ fn build_functions(
                             ProgramOpPack::Split { shape } => Box::new(Split::new(
                                 shape.into_iter().map(|x| x as usize).collect(),
                             )),
+                            ProgramOpPack::DotGeneral(dims) => Box::new(DotGeneral(DotDims {
+                                lhs_batch: dims.lhs_batch.into_iter().map(|x| x as usize).collect(),
+                                rhs_batch: dims.rhs_batch.into_iter().map(|x| x as usize).collect(),
+                                lhs_contract: dims
+                                    .lhs_contract
+                                    .into_iter()
+                                    .map(|x| x as usize)
+                                    .collect(),
+                                rhs_contract: dims
+                                    .rhs_contract
+                                    .into_iter()
+                                    .map(|x| x as usize)
+                                    .collect(),
+                            })),
                         };
                         out.add_boxed_op(op, &operands)?;
                     }
