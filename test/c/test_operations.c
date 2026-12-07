@@ -431,11 +431,10 @@ static int test_custom_op_transpile(void) {
     }
 
     QkCircuit *circuit = qk_circuit_new(10, 0);
+    append_foo(circuit, foo_vtable, 1);
+    append_foo(circuit, foo_vtable, 2);
     append_foo(circuit, foo_vtable, 3);
     append_foo(circuit, foo_vtable, 5);
-    // TODO There currently is a bug in `transpile` which does not correctly unroll custom
-    // gates with 2 qubits or less.
-    // append_foo(circuit, foo_vtable, 2);
 
     QkTarget *target = qk_target_new(10);
     qk_target_add_instruction(target, qk_target_entry_new(QkGate_H));
@@ -449,6 +448,7 @@ static int test_custom_op_transpile(void) {
     if (error != NULL) {
         fprintf(stderr, "Transpilation failed with\n%s\n", error);
         qk_str_free(error);
+        res = RuntimeError;
         goto cleanup;
     }
     QkOpCounts counts = qk_circuit_count_ops(result.circuit);
@@ -462,8 +462,8 @@ static int test_custom_op_transpile(void) {
         res = EqualityError;
         goto cleanup_counts;
     }
-    if (counts.data[0].count != 8) {
-        fprintf(stderr, "Expected 8 H gates, got %zu.\n", counts.data[0].count);
+    if (counts.data[0].count != 11) {
+        fprintf(stderr, "Expected 11 H gates, got %zu.\n", counts.data[0].count);
         res = EqualityError;
     }
 

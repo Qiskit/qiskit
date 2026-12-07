@@ -218,8 +218,7 @@ class TestTranspile(QiskitTestCase):
         self.assertIsInstance(result, QuantumCircuit)
         self.assertEqual(Operator.from_circuit(result), Operator(circuit))
 
-    @ddt.data(0, 1, 2, 3)
-    def test_transpile_custom_1q_gate(self, level):
+    def test_transpile_custom_1q_gate(self):
         """Test transpiling a circuit with a custom 1-qubit gate with definition."""
         qc_def = QuantumCircuit(1)
         qc_def.h(0)
@@ -230,16 +229,19 @@ class TestTranspile(QiskitTestCase):
         circuit.append(custom_gate, [0])
         circuit.cx(0, 1)
 
-        basis = ["u", "cx"]
-        coupling_map = CouplingMap([(0, 1), (1, 0)])
+        basis = ["h", "cx"]
+        coupling_map = CouplingMap([(0, 1)])
         target = ffi.build_homogenous_target(coupling_map, basis, seed=24)
         self.addCleanup(capi.qk_target_free, target)
-        result = ffi.transpile_from_c(circuit, target, level, 1.0, 123)
-        self.assertIsInstance(result, QuantumCircuit)
-        self.assertEqual(Operator.from_circuit(result), Operator(circuit))
+        result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
+        result._layout = None
 
-    @ddt.data(0, 1, 2, 3)
-    def test_transpile_custom_2q_gate(self, level):
+        expected = QuantumCircuit(2)
+        expected.h(0)
+        expected.cx(0, 1)
+        self.assertEqual(result, expected)
+
+    def test_transpile_custom_2q_gate(self):
         """Test transpiling a circuit with a custom 2-qubit gate with definition."""
         qc_def = QuantumCircuit(2)
         qc_def.cx(0, 1)
@@ -249,13 +251,16 @@ class TestTranspile(QiskitTestCase):
         circuit = QuantumCircuit(2)
         circuit.append(custom_gate, [0, 1])
 
-        basis = ["u", "cx"]
-        coupling_map = CouplingMap([(0, 1), (1, 0)])
+        basis = ["h", "cx"]
+        coupling_map = CouplingMap([(0, 1)])
         target = ffi.build_homogenous_target(coupling_map, basis, seed=24)
         self.addCleanup(capi.qk_target_free, target)
-        result = ffi.transpile_from_c(circuit, target, level, 1.0, 123)
-        self.assertIsInstance(result, QuantumCircuit)
-        self.assertEqual(Operator.from_circuit(result), Operator(circuit))
+        result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
+        result._layout = None
+
+        expected = QuantumCircuit(2)
+        expected.cx(0, 1)
+        self.assertEqual(result, expected)
 
 
 @ddt.ddt
