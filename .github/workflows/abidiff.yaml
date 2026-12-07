@@ -12,8 +12,6 @@ on:
 jobs:
   abidiff:
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -61,17 +59,5 @@ jobs:
       - name: Compare ABI
         run: |
           set +e
-          abidiff main.so curr.so 2> >(tee abidiff.out >&2)
-          {
-            echo '```'
-            cat abidiff.out
-            echo '```'
-          } > abidiff.md
+          abidiff main.so curr.so
           exit 0
-
-      - name: Comment ABI diff
-        if: always()
-        uses: marocchino/sticky-pull-request-comment@v2
-        with:
-          header: abidiff
-          path: abidiff.md
