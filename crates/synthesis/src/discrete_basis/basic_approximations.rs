@@ -94,7 +94,7 @@ struct SerializableGateSequence {
 /// A serializable version of the [HashMap] used to store and retrieve [BasicApproximations].
 #[binrw]
 #[brw(big)]
-#[allow(dead_code)] // To enable testing without the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 struct SerializableHashMap {
     #[br(temp)]
     #[bw(calc = data.len() as u64)]
@@ -104,7 +104,7 @@ struct SerializableHashMap {
     data: Vec<(u64, SerializableGateSequence)>,
 }
 
-#[allow(dead_code)] // To enable testing without the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 impl SerializableHashMap {
     fn into_hashmap(self) -> HashMap<usize, SerializableGateSequence> {
         self.data
@@ -534,7 +534,7 @@ impl BasicApproximations {
     }
 
     /// Load the basic approximations from a file. See [Self::save] for saving the object.
-    #[allow(dead_code)] // To enable testing without the py feature
+    #[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
     pub fn load(filename: &str) -> ::std::io::Result<Self> {
         let mut file = ::std::fs::File::open(filename)?;
         let serializable_approx = SerializableHashMap::read(&mut file)

@@ -996,7 +996,7 @@ fn rt4s() -> Result<CircuitData, CircuitDataError> {
 /// 1. D. Maslov, Phys. Rev. A 93, 022311 (2016), "Advantages of using
 ///    relative-phase Toffoli gates with an application to multiple control Toffoli optimization",
 ///    [arXiv:1508.03273](https://arxiv.org/abs/1508.03273).
-#[allow(dead_code)] // To enable testing without the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 pub fn synth_mcx_n_clean_m15(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         synth_mcx_explicit(num_controls)
@@ -1091,7 +1091,7 @@ pub fn synth_mcx_n_clean_m15(num_controls: usize) -> Result<CircuitData, Circuit
 /// 1. D. Maslov, *Advantages of using relative-phase Toffoli gates with an application to
 ///    multiple control Toffoli optimization*, Phys. Rev. A 93, 022311 (2016),
 ///    [arXiv:1508.03273](https://arxiv.org/abs/1508.03273).
-#[allow(dead_code)] // To enable testing without the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 pub fn synth_mcx_n_dirty_m15(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
     if num_controls <= 2 {
         return synth_mcx_explicit(num_controls);
@@ -1245,7 +1245,7 @@ pub fn synth_mcx_n_dirty_m15(num_controls: usize) -> Result<CircuitData, Circuit
 /// The construction appears in Fig. 18 in the supplementary material [2].
 ///
 /// Best suitable when n is large.
-#[allow(dead_code)] // To enable testing without needing the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without needing the py feature
 fn increment_n_dirty_large(n: u32) -> Result<CircuitData, CircuitDataError> {
     // U_x^3-gate from Fig. 22 in [2].
     fn ux(circuit: &mut CircuitData, q1: u32, q2: u32, q3: u32) -> Result<(), CircuitDataError> {
@@ -1334,7 +1334,7 @@ fn increment_n_dirty_large(n: u32) -> Result<CircuitData, CircuitDataError> {
 /// The construction appears in Fig. 10 in the main paper [1].
 ///
 /// Best suitable for when n is small.
-#[allow(dead_code)] // To enable testing without needing the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without needing the py feature
 fn increment_n_dirty_small(n: u32) -> Result<CircuitData, CircuitDataError> {
     let mut circuit = CircuitData::with_capacity(2 * n, 0, 0, Param::Float(0.0))?;
 

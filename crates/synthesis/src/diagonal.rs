@@ -28,7 +28,7 @@ use qiskit_circuit::operations::Param;
 /// consumed/overwritten as scratch space during the recursion.
 ///
 /// [1]: https://arxiv.org/pdf/quant-ph/0406176.pdf
-#[allow(dead_code)] // To enable testing without the py feature
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 pub(crate) fn diagonal_gate_circuit(diag_phases: &[f64]) -> Result<CircuitData, CircuitDataError> {
     let num_qubits = diag_phases.len().trailing_zeros() as usize;
     let mut diag_phases = diag_phases.to_vec();
