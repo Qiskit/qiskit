@@ -628,7 +628,7 @@ mod qasm2 {
 
     pub static FUNCTIONS: ExportedFunctions = ExportedFunctions::leaves(5, || {
         vec![
-            export_fn!(qk_openqasm2_load),
+            export_fn!(qk_openqasm2_load_buffer),
             export_fn!(qk_openqasm2_options_new),
             export_fn!(qk_openqasm2_options_free),
             export_fn!(qk_openqasm2_options_set_strict),

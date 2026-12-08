@@ -156,14 +156,14 @@ pub unsafe extern "C" fn qk_openqasm2_options_append_include_path(
 /// @return ``QkExitCode_Success`` on success, ``QkExitCode_NullPointerError`` if ``program`` or
 ///     ``circuit`` is null, ``QkExitCode_AlignmentError`` if ``circuit`` is misaligned,
 ///     ``QkExitCode_CInputError`` if the program is not valid UTF-8, or
-///     ``QkExitCode_OpenQasm2Error`` if the program could not be parsed.
+///     ``QkExitCode_ParseError`` if the program could not be parsed.
 ///
 /// # Example
 /// ```c
 ///     QkOpenQasm2Options *options = qk_openqasm2_options_new();
 ///     QkCircuit *qc = NULL;
 ///     char *error = NULL;
-///     QkExitCode code = qk_openqasm2_load(
+///     QkExitCode code = qk_openqasm2_load_buffer(
 ///         "OPENQASM 2.0; include \"qelib1.inc\"; qreg q[2]; h q[0]; cx q[0], q[1];",
 ///         options, &qc, &error);
 ///     qk_openqasm2_options_free(options);
@@ -182,7 +182,7 @@ pub unsafe extern "C" fn qk_openqasm2_options_append_include_path(
 /// value ``error`` already points to is overwritten without being released.  ``circuit`` must
 /// point to a writable ``QkCircuit *`` slot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn qk_openqasm2_load(
+pub unsafe extern "C" fn qk_openqasm2_load_buffer(
     program: *const c_char,
     options: *const OpenQasm2Options,
     circuit: *mut *mut CircuitData,
@@ -227,6 +227,6 @@ pub unsafe extern "C" fn qk_openqasm2_load(
             unsafe { circuit.write(built.into_leaked()) };
             ExitCode::Success
         }
-        Err(err) => unsafe { return_error(error, ExitCode::OpenQasm2Error, &err.message) },
+        Err(err) => unsafe { return_error(error, ExitCode::ParseError, &err.message) },
     }
 }
