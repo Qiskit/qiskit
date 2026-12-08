@@ -53,11 +53,35 @@ use bounds::AngleBound;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
-#[derive(FromPyObject, Debug, Clone, IntoPyObjectRef)]
+#[derive(Debug, Clone, IntoPyObjectRef)]
 pub enum TargetOperation {
     Normal(NormalOperation),
     Variadic(Py<PyAny>),
 }
+
+// This is implemented manually just for the type hint, it's equivalent to #[derive].
+impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
+    type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation"),
+        pyo3::type_hint_subscript!(
+            <pyo3::types::PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+            pyo3::type_hint_identifier!("qiskit.circuit", "Operation")
+        )
+    );
+
+    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
+        Ok(match ob.extract::<NormalOperation>() {
+            Ok(op) => TargetOperation::Normal(op),
+            Err(_) => TargetOperation::Variadic(ob.to_owned().unbind()),
+        })
+    }
+}
+
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 
 impl TargetOperation {
     /// Get the name of the operation, if any.
@@ -143,6 +167,10 @@ impl<'py> IntoPyObject<'py> for NormalOperation {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <&NormalOperation as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(mut self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         let op = self.op_object.take();
         let params = self.params.take();
@@ -155,6 +183,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation");
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self
@@ -169,6 +201,10 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for NormalOperation {
     type Error = <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let operation: OperationFromPython<CircuitData> = ob.extract()?;
