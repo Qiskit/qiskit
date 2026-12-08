@@ -60,7 +60,7 @@ pub enum QuantumProgramReadError {
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
-    if prog.serialization_version > 1 && prog.serialization_version != 0 {
+    if prog.serialization_version != 1 {
         return Err(QuantumProgramReadError::UnsupportedVersion(
             prog.serialization_version,
         ));
