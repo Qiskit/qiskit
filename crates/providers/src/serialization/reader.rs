@@ -14,7 +14,8 @@ use super::data_tree::{UnpackTreeError, unpack_tree};
 use super::format::*;
 use crate::ops::*;
 use crate::tensor::{
-    BitTensor, DType, Dim, KeyTensor, PauliTensor, PrngKind, Tensor, TensorError, TensorType,
+    BitTensor, DType, Dim, KeyTensor, NewBitTensorError, PauliTensor, PrngKind, Tensor,
+    TensorError, TensorType,
 };
 use crate::{FunctionError, FunctionId, ProgramError, ProgramFunction, QuantumProgram, Value};
 use ndarray::{ArcArrayD, ShapeError};
@@ -54,6 +55,8 @@ pub enum QuantumProgramReadError {
     MissingOperand(usize),
     #[error(transparent)]
     ShotLoopError(#[from] ShotLoopError),
+    #[error(transparent)]
+    BitTensorError(#[from] NewBitTensorError),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
@@ -181,7 +184,7 @@ fn build_functions(
                                         Tensor::U8(ArcArrayD::from_shape_vec(tensor_shape, vec)?)
                                     }
                                     TensorData::Bit(vec) => {
-                                        Tensor::Bit(BitTensor::new(vec, tensor_shape))
+                                        Tensor::Bit(BitTensor::try_new(vec, tensor_shape)?)
                                     }
                                     TensorData::Philo4x32(vec) => Tensor::Key(KeyTensor::new(
                                         PrngKind::Philox4x32,
