@@ -9,9 +9,9 @@
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
+
 #[cfg(feature = "py")]
 use crate::QiskitError;
-#[cfg(feature = "py")]
 #[cfg(feature = "py")]
 use pyo3::types::PyAnyMethods;
 #[cfg(feature = "py")]
