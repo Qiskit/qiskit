@@ -104,7 +104,7 @@ impl DotDims {
     /// contract, its batch axes are stretched to the batch sizes of the result, and each group of axes
     /// is merged into one. That gives `(B, M, K)` for the left operand and `(B, N, K)` for the right
     /// one. Each matrix of the result is `lhs[t]` times the transpose of `rhs[t]`, computed by
-    /// [`Element::products`].
+    /// [`products`].
     ///
     /// `out_shape` must be what [`DotDims::output_shape`] gives for the two operands, so its first axes
     /// are the batch axes.
@@ -149,10 +149,9 @@ impl DotDims {
                 .expect("the group sizes multiply to the element count");
             products(lhs_stack.view(), None, rhs_stack.view(), None, b)
         } else {
-            // The stretched axes cannot be merged as views, for example two batch axes that each
-            // operand stretches, and merging them would copy each operand at the size of the
-            // result. Instead each operand is read as its own stack, without stretching, and each
-            // batch entry of the result is mapped to the matrices that it uses.
+            // The stretched batch axes cannot be merged without a copy, as in `(L, 1)` with
+            // `(1, R)`. Read each operand as its own stack and map each batch entry of the result
+            // to its matrices.
             let lmap = batch_map(&lhs_view.shape()[..nb], batch_sizes);
             let rmap = batch_map(&rhs_view.shape()[..nb], batch_sizes);
             let lhs_own = lhs_view
@@ -179,12 +178,10 @@ fn batch_axes_merge<T>(view: &ArrayViewD<'_, T>, nb: usize) -> bool {
     axes.windows(2).all(|w| w[0].1 == w[1].1 * w[1].0 as isize)
 }
 
-/// For each batch entry of the result, the index of the matrix of an operand whose own batch sizes
-/// are `own`, in row-major order. On a batch axis of size 1 that the result stretches, the index is
-/// always 0.
+/// For each batch entry of the result, the index of the matrix that an operand with batch sizes
+/// `own` uses. A stretched axis of size 1 always gives index 0.
 fn batch_map(own: &[usize], batch_sizes: &[usize]) -> Vec<usize> {
-    // The step of the matrix index along each batch axis: 0 on an axis that the result stretches,
-    // otherwise the row-major stride of the operand's own batch axes.
+    // The step of the index along each batch axis: 0 if stretched, else the row-major stride.
     let mut steps = vec![0; own.len()];
     let mut stride = 1;
     for axis in (0..own.len()).rev() {
@@ -193,14 +190,13 @@ fn batch_map(own: &[usize], batch_sizes: &[usize]) -> Vec<usize> {
         }
         stride *= own[axis];
     }
-    // One index for each batch entry of the result.
     let mut map = Vec::with_capacity(batch_sizes.iter().product());
     push_indices(&mut map, batch_sizes, &steps, 0);
     map
 }
 
-/// Push onto `map`, in row-major order, `start + v[0] * steps[0] + v[1] * steps[1] + ...` for every
-/// index `v` with `v[i] < sizes[i]`.
+/// Push `start + v[0] * steps[0] + v[1] * steps[1] + ...` for every `v` with `v[i] < sizes[i]`, in
+/// row-major order.
 fn push_indices(map: &mut Vec<usize>, sizes: &[usize], steps: &[usize], start: usize) {
     match sizes {
         [] => map.push(start),
@@ -388,21 +384,19 @@ fn numeric(dtype: DType) -> bool {
     )
 }
 
-/// The index maps of [`products`]: for each batch entry of the result, the matrix of each operand
-/// that it uses. `None` means the matrix of the same index.
+/// The matrix of an operand that each batch entry of the result uses. `None` means the same index.
 type Maps<'a> = Option<&'a [usize]>;
 
-/// An element type that the op computes in, with the arithmetic and the product of large matrices
-/// that it uses.
+/// An element type that the op computes in.
 trait Element: LinalgScalar {
-    /// `self + other`. Integers wrap around on overflow, as in the elementwise integer ops.
+    /// `self + other`, wrapping around on overflow for integers.
     fn plus(self, other: Self) -> Self;
 
-    /// `self * other`. Integers wrap around on overflow, as in the elementwise integer ops.
+    /// `self * other`, wrapping around on overflow for integers.
     fn times(self, other: Self) -> Self;
 
-    /// Write into `out` the products of matrices that are larger than the ones the other kernels
-    /// handle. By default this is the plain loop of [`products_loop`].
+    /// Write into `out` the products of matrices larger than [`SMALL`]. By default, with
+    /// [`products_loop`].
     fn products_large(
         lhs: ArrayView3<'_, Self>,
         li: impl Fn(usize) -> usize,
@@ -414,9 +408,7 @@ trait Element: LinalgScalar {
     }
 }
 
-/// Matrices with at most this many rows, columns and contracted entries are multiplied with
-/// [`products_loop`], without making an array for each product. Measured on an Apple M1 Max: faster
-/// than `ndarray`'s product up to 8, slower at 16.
+/// Matrices with at most this many rows, columns and contracted entries use [`products_loop`].
 const SMALL: usize = 8;
 
 /// Return the products of two stacks of matrices: for each batch entry `t` of the result, matrix
@@ -430,7 +422,7 @@ fn products<T: Element>(
     b: usize,
 ) -> Array3<T> {
     let mut out = Array3::<T>::zeros((b, lhs.dim().1, rhs.dim().1));
-    // Each case is compiled on its own, so the case without maps reads the index directly.
+    // Two calls, so that the case without maps reads the index directly.
     match (lmap, rmap) {
         (None, None) => fill(lhs, |t| t, rhs, |t| t, &mut out),
         (l, r) => fill(
@@ -445,8 +437,7 @@ fn products<T: Element>(
 }
 
 /// Write into `out` the products that [`products`] returns, with the kernel for the matrix sizes.
-// Forced inline: without it, the 2x2 integer products are about 1 ns slower each (measured: 3.0 ns
-// instead of 1.9 ns for `I64` on an Apple M1 Max).
+// Always inlined, so that each call in `products` gets its own copy of the kernels.
 #[inline(always)]
 fn fill<T: Element>(
     lhs: ArrayView3<'_, T>,
@@ -500,9 +491,8 @@ fn products_2x2<T: Element>(
     }
 }
 
-/// Write the products of two stacks of matrices into `out` with a plain loop, entry by entry,
-/// without making an array for each product. A product over `K = 0` entries stays 0, as `out`
-/// starts with zeros.
+/// Write the products of two stacks of matrices into `out`, entry by entry. With `K = 0` the result
+/// stays 0.
 fn products_loop<T: Element>(
     lhs: ArrayView3<'_, T>,
     li: impl Fn(usize) -> usize,
@@ -1471,9 +1461,8 @@ mod test {
             );
         }
     }
-    /// The products `a[s]` times `b[t]` for the pairs `(s, t)`, written out by hand, where `a`
-    /// holds `m x k` matrices and `b` holds `k x n` matrices, in row-major order. `k` must not be
-    /// 0.
+    /// The products `a[s]` times `b[t]` for the pairs `(s, t)`, written out by hand. `a` holds
+    /// `m x k` and `b` holds `k x n` matrices in row-major order, with `k > 0`.
     fn naive_products<T>(
         a: &[T],
         b: &[T],
@@ -1495,10 +1484,8 @@ mod test {
         out
     }
 
-    /// Two batch axes that are each stretched, `(L, 1)` with `(1, R)`, pair every left matrix with
-    /// every right one. Each operand is then read as its own stack, not stretched to the size of
-    /// the result. This test covers that path, for the 2x2 kernel and for larger matrices, an empty
-    /// batch, and integers.
+    /// Two stretched batch axes, `(L, 1)` with `(1, R)`, pair every left matrix with every right
+    /// one. This covers the index-map path: 2x2 and larger matrices, an empty batch, and integers.
     #[test]
     fn test_two_stretched_batch_axes() {
         let op = DotGeneral(dims(&[3], &[2], &[0, 1], &[0, 1]));
@@ -1539,9 +1526,8 @@ mod test {
         assert_eq!(result, vec![Tensor::I64(array(&[2, 3, 2, 2], &expected))]);
     }
 
-    /// Small matrices, up to 8x8, are multiplied with a plain loop, and larger ones with the matrix
-    /// product of `ndarray`. Both give the products written out by hand, also for matrices that are
-    /// not square, and for complex numbers.
+    /// Matrices up to 8x8 (plain loop) and larger ones (`ndarray`'s product), square and not, real
+    /// and complex.
     #[test]
     fn test_small_and_larger_matrices() {
         let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
