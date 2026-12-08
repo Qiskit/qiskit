@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 use qiskit_circuit::Qubit;
@@ -17,7 +18,7 @@ use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
 use qiskit_circuit::operations;
 use qiskit_circuit::operations::{Param, multiply_param, radd_param};
 use qiskit_circuit::packed_instruction::PackedOperation;
-use qiskit_synthesis::pauli_evolution::sparse_term_evolution;
+use qiskit_synthesis::pauli_evolution::{CXStructure, sparse_term_evolution};
 use smallvec::smallvec;
 
 /// Implement a Pauli evolution circuit.
@@ -44,20 +45,20 @@ use smallvec::smallvec;
 ///         X_q0 I_q1 Y_q2 Z_q3 and will use a RZ rotation angle of 2.
 ///     insert_barriers: If ``true``, insert a barrier in between the evolution of individual
 ///         Pauli terms.
-///     do_fountain: If ``true``, implement the CX propagation as "fountain" shape, where each
-///         CX uses the top qubit as target. If ``false``, uses a "chain" shape, where CX in between
-///         neighboring qubits are used.
+///     cx_structure: Specifies how to implement CX propagation. Can be ``"chain"``,
+///         ``"fountain"`` or ``"cascade"``.
 ///
 /// Returns:
 ///     Circuit data for to implement the evolution.
 #[pyfunction]
-#[pyo3(name = "pauli_evolution", signature = (num_qubits, sparse_paulis, insert_barriers=false, do_fountain=false))]
+#[pyo3(name = "pauli_evolution", signature = (num_qubits, sparse_paulis, insert_barriers=false, cx_structure="chain"))]
 pub fn py_pauli_evolution(
     num_qubits: i64,
     sparse_paulis: &Bound<PyList>,
     insert_barriers: bool,
-    do_fountain: bool,
+    cx_structure: &str,
 ) -> PyResult<PyCircuitData> {
+    let cx_structure: CXStructure = cx_structure.parse().map_err(PyValueError::new_err)?;
     let num_paulis = sparse_paulis.len();
     let mut paulis: Vec<String> = Vec::with_capacity(num_paulis);
     let mut indices: Vec<Vec<u32>> = Vec::with_capacity(num_paulis);
@@ -92,7 +93,7 @@ pub fn py_pauli_evolution(
 
     let evos = paulis.iter().enumerate().zip(indices).zip(times).flat_map(
         |(((i, pauli), qubits), time)| {
-            let as_packed = sparse_term_evolution(pauli, qubits, time, false, do_fountain).map(Ok);
+            let as_packed = sparse_term_evolution(pauli, qubits, time, false, cx_structure).map(Ok);
             // this creates an iterator containing a barrier only if required, otherwise it is empty
             let maybe_barrier = (insert_barriers && i < (num_paulis - 1))
                 .then_some(Ok(barrier.clone()))

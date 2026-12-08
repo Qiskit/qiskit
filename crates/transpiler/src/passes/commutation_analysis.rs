@@ -10,16 +10,15 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use pyo3::prelude::PyModule;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use pyo3::{Bound, PyResult, Python, pyfunction, wrap_pyfunction};
+use pyo3::{PyResult, Python, pyfunction};
 
 use qiskit_util::IndexMap;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
-use crate::commutation_checker::{CommutationChecker, CommutationError};
+use crate::commutation_checker::{CommutationChecker, CommutationError, PyCommutationChecker};
 use qiskit_circuit::Qubit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit, Wire};
 
@@ -159,8 +158,8 @@ pub fn analyze_commutations(
 #[pyo3(name = "analyze_commutations", signature = (py_dag, commutation_checker, approximation_degree=1.))]
 pub fn py_analyze_commutations(
     py: Python,
-    py_dag: &mut PyDAGCircuit,
-    commutation_checker: &mut CommutationChecker,
+    py_dag: &PyDAGCircuit,
+    commutation_checker: &PyCommutationChecker,
     approximation_degree: f64,
 ) -> PyResult<Py<PyDict>> {
     // This returns two HashMaps:
@@ -170,7 +169,7 @@ pub fn py_analyze_commutations(
     // Release the GIL, otherwise rayon workers deadlock when they need it for Python-defined gates.
     let dag = py_dag.try_read()?;
     let (commutation_set, node_indices) =
-        py.detach(|| analyze_commutations(dag, commutation_checker, approximation_degree))?;
+        py.detach(|| analyze_commutations(dag, commutation_checker.inner(), approximation_degree))?;
 
     let out_dict = PyDict::new(py);
     // First set the {wire: [commuting_nodes_1, ...]} bit
@@ -220,7 +219,12 @@ pub fn py_analyze_commutations(
     Ok(out_dict.unbind())
 }
 
-pub fn commutation_analysis_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_analyze_commutations))?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "commutation_analysis"
+)]
+pub mod commutation_analysis_mod {
+    #[pymodule_export]
+    use super::py_analyze_commutations;
 }
