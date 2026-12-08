@@ -357,8 +357,10 @@ fn products_2x2<T: LinalgScalar>(lhs: &[T], rhs: &[T], out: &mut [T]) {
     }
 }
 
-/// Floating point and complex numbers use the matrix product of `ndarray`, and for a stack of 2x2
-/// matrices a loop over the buffers, which does not make an array for each product.
+/// Macro for implementing dot.
+/// 
+/// Floating point and complex numbers use the matrix product of `ndarray`, while stacks of 2x2
+/// matrices use a loop over buffers.
 macro_rules! impl_element_with_dot {
     ($($t:ty),*) => {
         $(
