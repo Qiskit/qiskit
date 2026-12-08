@@ -20,11 +20,14 @@ mod gate_sequence;
 mod weyl_decomposition;
 
 pub use basis_decomposer::{
-    TwoQubitBasisDecomposer, TwoQubitBasisError, two_qubit_decompose_up_to_diagonal,
+    TwoQubitBasisDecomposer, TwoQubitBasisError, TwoQubitUpToDiagonalError,
+    two_qubit_decompose_up_to_diagonal,
 };
-pub use controlled_u_decomposer::{RXXEquivalent, TwoQubitControlledUDecomposer};
+pub use controlled_u_decomposer::{
+    ControlledUDecomposerError, RXXEquivalent, TwoQubitControlledUDecomposer,
+};
 pub use gate_sequence::TwoQubitGateSequence;
-pub use weyl_decomposition::{Specialization, TwoQubitWeylDecomposition};
+pub use weyl_decomposition::{Specialization, TwoQubitWeylDecomposition, WeylDecompositionError};
 
 #[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
