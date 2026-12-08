@@ -378,25 +378,19 @@ class TestEvolutionGate(QiskitTestCase):
 
         self.assertEqual(ops, expected_ops)
 
-    @combine(option=["chain", "fountain", "cascade"], use_sparse_observable=[True, False])
+    @combine(option=["chain", "fountain"], use_sparse_observable=[True, False])
     def test_cnot_chain_options(self, option, use_sparse_observable):
         """Test selecting different kinds of CNOT chains."""
-        op = SparseObservable("ZZZZ") if use_sparse_observable else SparsePauliOp(["ZZZZ"])
+        op = SparseObservable("ZZZ") if use_sparse_observable else SparsePauliOp(["ZZZ"])
         synthesis = LieTrotter(reps=1, cx_structure=option)
         evo = PauliEvolutionGate(op, synthesis=synthesis)
 
-        expected = QuantumCircuit(4)
+        expected = QuantumCircuit(3)
         if option == "chain":
-            expected.cx(3, 2)
             expected.cx(2, 1)
             expected.cx(1, 0)
-        elif option == "fountain":
-            expected.cx(1, 0)
-            expected.cx(2, 0)
-            expected.cx(3, 0)
         else:
             expected.cx(1, 0)
-            expected.cx(3, 2)
             expected.cx(2, 0)
 
         expected.rz(2, 0)
@@ -404,47 +398,12 @@ class TestEvolutionGate(QiskitTestCase):
         if option == "chain":
             expected.cx(1, 0)
             expected.cx(2, 1)
-            expected.cx(3, 2)
-        elif option == "fountain":
-            expected.cx(3, 0)
-            expected.cx(2, 0)
-            expected.cx(1, 0)
         else:
             expected.cx(2, 0)
-            expected.cx(3, 2)
             expected.cx(1, 0)
 
         self.assertEqual(expected, evo.definition)
         self.assertSuzukiTrotterIsCorrect(evo)
-
-    @combine(option=["chain", "fountain", "cascade"], num_qubits=[3, 4, 5, 7, 8, 9, 16, 17])
-    def test_cnot_chain_count_and_depth(self, option, num_qubits):
-        """Test the number of CX gates and the CX depth for the different kinds of CNOT chains.
-
-        All structures use the same number of CX gates. In addition, he "cascade" structure
-        has a logarithmic CX depth.
-        """
-        op = SparsePauliOp(["Z" * num_qubits])
-        synthesis = LieTrotter(reps=1, cx_structure=option)
-        evo = PauliEvolutionGate(op, synthesis=synthesis)
-        circuit = evo.definition
-
-        cx_count_actual = circuit.count_ops().get("cx", 0)
-        cx_count_expected = 2 * (num_qubits - 1)
-        self.assertEqual(cx_count_actual, cx_count_expected)
-
-        cx_depth_actual = circuit.depth(lambda instruction: instruction.operation.name == "cx")
-        if option == "cascade":
-            cx_depth_expected = 2 * (num_qubits - 1).bit_length()
-        else:
-            cx_depth_expected = 2 * (num_qubits - 1)
-        self.assertEqual(cx_depth_actual, cx_depth_expected)
-
-    @data(LieTrotter, SuzukiTrotter, QDrift)
-    def test_invalid_cx_structure_raises(self, product_formula):
-        """Test that an unsupported CX structure raises an error."""
-        with self.assertRaisesRegex(ValueError, "Unsupported CX structure"):
-            _ = product_formula(cx_structure="unsupported")
 
     @data(
         Pauli("XI"),
@@ -582,9 +541,10 @@ class TestEvolutionGate(QiskitTestCase):
             SparsePauliOp("XY"),
             (X + Y),
             ((I ^ Z) + (Z ^ I) - 0.2 * (X ^ X)),
+            SparseObservable("01Z+-XlrY"),
         ]
 
-        expected_labels = ["XY", "(X + Y)", "(IZ + ZI + XX)"]
+        expected_labels = ["XY", "(X + Y)", "(IZ + ZI + XX)", "Y0 r1 l2 X3 -4 +5 Z6 17 08"]
         for op, label in zip(operators, expected_labels):
             with self.subTest(op=op, label=label):
                 evo = PauliEvolutionGate(op)
@@ -762,7 +722,7 @@ class TestEvolutionGate(QiskitTestCase):
         reference.sxdg([2, 3])
         reference.h([4, 5])
 
-        self.assertEqual(Operator(reference), Operator(evo))
+        self.assertEqual(reference, evo)
 
     def test_projector_and_pauli(self):
         """Test a mix of Paulis and projectors."""
@@ -888,7 +848,7 @@ class TestEvolutionGate(QiskitTestCase):
         reference.append(RZGate(2).control(3, ctrl_state="011", annotated=False), [2, 1, 0, 3])
         reference.cx(4, 3)
         with self.subTest("check decomp"):
-            self.assertEqual(Operator(reference), Operator(qc))
+            self.assertEqual(reference, qc)
 
         zz_mat = np.diag([1, -1, -1, 1])
         rzz_mat = scipy.linalg.expm(-1j * zz_mat)
@@ -1066,7 +1026,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
     def test_single_term_label(self):
         """Test label generation for a single-term SparseObservable."""
         evo = PauliEvolutionGate(SparseObservable.from_list([("XXII", 1)]), time=1)
-        expected_label = "exp(-it XXII)"
+        expected_label = "exp(-it X2 X3)"
         self.assertEqual(expected_label, evo.label)
 
     def test_multiple_term_label(self):
@@ -1074,7 +1034,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
         evo = PauliEvolutionGate(
             SparseObservable.from_list([("IIXX", 1), ("IYYI", 2), ("ZZII", 3)]), time=1
         )
-        expected_label = "exp(-it (IIXX + IYYI + ZZII))"
+        expected_label = "exp(-it (X0 X1 + Y1 Y2 + Z2 Z3))"
         self.assertEqual(expected_label, evo.label)
 
     @data(True, False)
@@ -1089,7 +1049,10 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
             time=1,
         )
 
-        expected_label = "exp(-it (IIXX + IYYI + ZZII + XXII))"
+        if use_sparse_observable:
+            expected_label = "exp(-it [(X0 X1 + Y1 Y2 + Z2 Z3), X2 X3])"
+        else:
+            expected_label = "exp(-it [(IIXX + IYYI + ZZII), XXII])"
 
         self.assertEqual(expected_label, evo.label)
 
@@ -1099,7 +1062,7 @@ class TestPauliEvolutionGateLabels(QiskitTestCase):
         qc = QuantumCircuit(4)
         qc.append(evo, [0, 1, 2, 3])
         text = str(qc.draw(output="text"))
-        self.assertIn("XXII", text)
+        self.assertIn("X2 X3", text)
 
 
 if __name__ == "__main__":

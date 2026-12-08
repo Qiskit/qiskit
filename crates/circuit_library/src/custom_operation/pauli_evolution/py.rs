@@ -15,7 +15,7 @@ use std::error;
 use numpy::{Complex64, PyArray2};
 use pyo3::{
     Bound, PyErr, PyResult, Python,
-    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
+    exceptions::{PyRuntimeError, PyValueError},
     pyclass, pymethods,
 };
 use qiskit_circuit::operations::Param;
@@ -35,34 +35,42 @@ pub struct PyPauliEvolution {
 
 #[pymethods]
 impl PyPauliEvolution {
-    #[pyo3(signature = (operator, time, /, label = None))]
+    #[pyo3(signature = (operators, time, /, label = None))]
     #[new]
     pub fn new(
-        operator: &Bound<'_, PySparseObservable>,
+        operators: Vec<Bound<'_, PySparseObservable>>,
         time: Param,
         label: Option<String>,
     ) -> PyResult<Self> {
-        let operator = operator.borrow().as_inner()?.clone();
+        let mut builder = PauliEvolution::builder().time(time);
+
+        for operator in operators.iter() {
+            let operator = operator.borrow().as_inner()?.clone();
+            builder = builder.operator(operator);
+        }
 
         if let Some(label) = label {
-            let inner = PauliEvolution::with_label(operator, time, label)?;
-            Ok(Self { inner })
-        } else {
-            let inner = PauliEvolution::new(operator, time)?;
-            Ok(Self { inner })
+            builder = builder.label(label);
         }
+
+        let inner = builder.build()?;
+        Ok(PyPauliEvolution { inner })
     }
 
     #[getter]
-    pub fn operator(&self) -> PySparseObservable {
-        let operator = self.inner.operator().clone();
-        PySparseObservable::from(operator)
+    pub fn operator(&self) -> Vec<PySparseObservable> {
+        self.inner
+            .operators()
+            .iter()
+            .cloned()
+            .map(PySparseObservable::from)
+            .collect()
     }
 
     #[setter]
     pub fn set_operator(&mut self, operator: &Bound<'_, PySparseObservable>) -> PyResult<()> {
         let operator = operator.borrow().as_inner()?.clone();
-        self.inner.set_operator(operator)?;
+        self.inner.set_operators([operator])?;
         Ok(())
     }
 
@@ -78,7 +86,7 @@ impl PyPauliEvolution {
     }
 
     #[getter]
-    pub fn label(&self) -> &str {
+    pub fn label(&self) -> Option<&str> {
         self.inner.label()
     }
 
@@ -105,14 +113,14 @@ impl From<PauliEvolutionError> for PyErr {
     fn from(error: PauliEvolutionError) -> Self {
         let message = compose_error(&error);
         match error {
-            PauliEvolutionError::TimeInvalid => PyTypeError::new_err(message),
             PauliEvolutionError::Matrix(_) => PyRuntimeError::new_err(message),
-            // By definition, this should be `RuntimeError`, but we use `ValueError` because that's
-            // what the old Python implementation did.
-            PauliEvolutionError::TimeNotEvaluated => PyValueError::new_err(message),
-            // By definition, this should be `TypeError`, but we use `ValueError` because that's
-            // what the old Python implementation did.
-            PauliEvolutionError::HasComplex => PyValueError::new_err(message),
+            PauliEvolutionError::OperatorEmpty
+            | PauliEvolutionError::OperatorComplex
+            | PauliEvolutionError::OperatorMismatch
+            | PauliEvolutionError::TimeRequired
+            | PauliEvolutionError::TimeInvalid
+            // By definition, this should be `RuntimeError`, but Python used `ValueError` instead.
+            | PauliEvolutionError::TimeNotEvaluated => PyValueError::new_err(message),
         }
     }
 }

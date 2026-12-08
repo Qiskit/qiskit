@@ -16,16 +16,22 @@ use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{operations::Param, parameter::parameter_expression::ParameterExpression};
-use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable, SparseTermView};
+use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
 use thiserror::Error;
 
 pub type Result<T> = result::Result<T, PauliEvolutionError>;
 
 #[derive(Debug, Error)]
 pub enum PauliEvolutionError {
+    #[error("operator list is empty")]
+    OperatorEmpty,
+    #[error("operator has mismatched qubit count")]
+    OperatorMismatch,
     #[error("operator has complex coefficients")]
-    HasComplex,
-    #[error("time not float or expression")]
+    OperatorComplex,
+    #[error("time not set")]
+    TimeRequired,
+    #[error("time not float or parameter expression")]
     TimeInvalid,
     #[error("time not evaluated")]
     TimeNotEvaluated,
@@ -39,47 +45,24 @@ pub enum PauliEvolutionError {
 /// **U(t) = e<sup>-itH</sup>**.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PauliEvolution {
-    operator: SparseObservable,
+    operators: Vec<SparseObservable>,
     time: ComparableParam,
-    label: String,
+    label: Option<String>,
 }
 
 impl PauliEvolution {
-    /// Construct a new [`PauliEvolution`] with the default label.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `operator` has complex coefficients or `time` isn't a float or
-    /// expression.
+    #[cfg(test)]
     pub fn new(operator: SparseObservable, time: Param) -> Result<Self> {
-        let label = format_default_label(&operator);
-        Self::with_label(operator, time, label)
+        Self::builder().operator(operator).time(time).build()
     }
 
-    /// Construct a new [`PauliEvolution`] with the given `label`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `operator` has complex coefficients or `time` isn't a float or
-    /// expression.
-    pub fn with_label(
-        operator: SparseObservable,
-        time: Param,
-        label: impl Into<String>,
-    ) -> Result<Self> {
-        validate_operator(&operator)?;
-        validate_time(&time)?;
-
-        Ok(Self {
-            operator,
-            time: ComparableParam(time),
-            label: label.into(),
-        })
+    pub fn builder() -> PauliEvolutionBuilder {
+        PauliEvolutionBuilder::default()
     }
 
     /// Returns a reference to the `operator`.
-    pub fn operator(&self) -> &SparseObservable {
-        &self.operator
+    pub fn operators(&self) -> &[SparseObservable] {
+        &self.operators
     }
 
     /// Set the `operator`.
@@ -87,9 +70,13 @@ impl PauliEvolution {
     /// # Errors
     ///
     /// Returns an error if `operator` has complex coefficients.
-    pub fn set_operator(&mut self, operator: SparseObservable) -> Result<()> {
-        validate_operator(&operator)?;
-        self.operator = operator;
+    pub fn set_operators(
+        &mut self,
+        operators: impl IntoIterator<Item = SparseObservable>,
+    ) -> Result<()> {
+        let operators: Vec<_> = operators.into_iter().collect();
+        validate_operators(&operators)?;
+        self.operators = operators;
         Ok(())
     }
 
@@ -109,14 +96,12 @@ impl PauliEvolution {
         Ok(())
     }
 
-    /// Returns a reference to the `label`.
-    pub fn label(&self) -> &str {
-        &self.label
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
     }
 
-    /// Set the `label`.
     pub fn set_label(&mut self, label: impl Into<String>) {
-        self.label = label.into();
+        self.label = Some(label.into())
     }
 
     /// Inverse the evolution by negating `time` parameter.
@@ -161,8 +146,17 @@ impl PauliEvolution {
     /// can't be expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
         if let Param::Float(time) = self.time() {
+            let sum = self
+                .operators()
+                .first()
+                .expect("should have an operator")
+                .clone();
+
             let matrix = self
-                .operator()
+                .operators()
+                .iter()
+                .skip(1)
+                .fold(sum, |sum, o| sum + o)
                 .to_matrix()
                 .map_err(PauliEvolutionError::from)?;
 
@@ -176,26 +170,10 @@ impl PauliEvolution {
     /// Decomposes `PauliEvolution` into its owned components.
     pub fn into_parts(self) -> PauliEvolutionParts {
         PauliEvolutionParts {
-            operator: self.operator,
+            operators: self.operators,
             time: self.time.0,
             label: self.label,
         }
-    }
-}
-
-fn validate_operator(operator: &SparseObservable) -> Result<()> {
-    if operator.coeffs().iter().all(|c| c.im == 0.0) {
-        Ok(())
-    } else {
-        Err(PauliEvolutionError::HasComplex)
-    }
-}
-
-fn validate_time(time: &Param) -> Result<()> {
-    if matches!(time, Param::Float(_) | Param::ParameterExpression(_)) {
-        Ok(())
-    } else {
-        Err(PauliEvolutionError::TimeInvalid)
     }
 }
 
@@ -215,60 +193,84 @@ impl PartialEq for ComparableParam {
     }
 }
 
-fn format_default_label(operator: &SparseObservable) -> String {
-    let mut label = "exp(-it ".to_string();
-
-    if operator.num_terms() == 1 {
-        let term = operator.term(0);
-        push_term(&mut label, &term);
-    } else {
-        let terms = operator.iter();
-        push_term_iter(&mut label, terms);
-    }
-
-    label.push(')');
-    label
+#[derive(Debug, Default, Clone)]
+pub struct PauliEvolutionBuilder {
+    operators: Vec<SparseObservable>,
+    time: Option<Param>,
+    label: Option<String>,
 }
 
-fn push_term_iter<'a>(label: &mut String, terms: impl Iterator<Item = SparseTermView<'a>>) {
-    label.push('(');
+impl PauliEvolutionBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
 
-    for (i, term) in terms.enumerate() {
-        if i != 0 {
-            label.push_str(" + ");
+    pub fn operator(mut self, operator: SparseObservable) -> Self {
+        self.operators.push(operator);
+        self
+    }
+
+    pub fn time(mut self, param: Param) -> Self {
+        self.time = Some(param);
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn build(self) -> Result<PauliEvolution> {
+        validate_operators(&self.operators)?;
+
+        if let Some(time) = self.time {
+            validate_time(&time)?;
+            Ok(PauliEvolution {
+                operators: self.operators,
+                time: ComparableParam(time),
+                label: self.label,
+            })
+        } else {
+            Err(PauliEvolutionError::TimeRequired)
         }
-
-        push_term(label, &term);
     }
-
-    label.push(')');
 }
 
-fn push_term(label: &mut String, term: &SparseTermView<'_>) {
-    let mut prev = term.num_qubits;
-
-    for (bit_term, i) in term.bit_terms.iter().zip(term.indices).rev() {
-        let num_identity = prev - *i - 1;
-        push_identity(label, num_identity);
-
-        label.push_str(bit_term.py_label());
-        prev = *i;
+fn validate_operators(operators: &[SparseObservable]) -> Result<()> {
+    if operators.is_empty() {
+        Err(PauliEvolutionError::OperatorEmpty)
+    } else if has_mismatch(operators) {
+        Err(PauliEvolutionError::OperatorMismatch)
+    } else if has_complex(operators) {
+        Err(PauliEvolutionError::OperatorComplex)
+    } else {
+        Ok(())
     }
-
-    push_identity(label, prev);
 }
 
-fn push_identity(label: &mut String, count: u32) {
-    for _ in 0..count {
-        label.push('I');
+fn has_mismatch(operators: &[SparseObservable]) -> bool {
+    operators.windows(2).any(|w| w[0] != w[1])
+}
+
+fn has_complex(operators: &[SparseObservable]) -> bool {
+    operators
+        .iter()
+        .any(|o| o.coeffs().iter().any(|c| c.im != 0.0))
+}
+
+fn validate_time(time: &Param) -> Result<()> {
+    if matches!(time, Param::Float(_) | Param::ParameterExpression(_)) {
+        Ok(())
+    } else {
+        Err(PauliEvolutionError::TimeInvalid)
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct PauliEvolutionParts {
-    pub operator: SparseObservable,
+    pub operators: Vec<SparseObservable>,
     pub time: Param,
-    pub label: String,
+    pub label: Option<String>,
 }
 
 fn evolve_matrix(matrix: &Array2<Complex64>, time: f64) -> Array2<Complex64> {
@@ -295,34 +297,6 @@ mod tests {
     use qiskit_quantum_info::sparse_observable::BitTerm;
 
     use super::*;
-
-    #[test]
-    fn test_label_xy() {
-        let obs = xy();
-        let evolution = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        assert_eq!(evolution.label(), "exp(-it XY)");
-    }
-
-    #[test]
-    fn test_label_xy_zz() {
-        let obs = xy_zz();
-        let evolution = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        assert_eq!(evolution.label(), "exp(-it (XY + ZZ))");
-    }
-
-    #[test]
-    fn test_label_xyi_izz_yix() {
-        let obs = xyi_izz_yix();
-        let evolution = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        assert_eq!(evolution.label(), "exp(-it (XYI + IZZ + YIX))")
-    }
-
-    #[test]
-    fn test_label_custom() {
-        let obs = xy();
-        let evolution = PauliEvolution::with_label(obs, Param::Float(3.0), "custom").unwrap();
-        assert_eq!(evolution.label(), "custom");
-    }
 
     #[test]
     fn test_inverse_float() {
@@ -461,35 +435,6 @@ mod tests {
             vec![BitTerm::Y, BitTerm::X],
             vec![0, 1],
             vec![0, 2],
-        )
-        .expect("should be coherent")
-    }
-
-    fn xy_zz() -> SparseObservable {
-        SparseObservable::new(
-            2,
-            vec![1.0.into(), 1.0.into()],
-            vec![BitTerm::Y, BitTerm::X, BitTerm::Z, BitTerm::Z],
-            vec![0, 1, 0, 1],
-            vec![0, 2, 4],
-        )
-        .expect("should be coherent")
-    }
-
-    fn xyi_izz_yix() -> SparseObservable {
-        SparseObservable::new(
-            3,
-            vec![1.0.into(), 1.0.into(), 1.0.into()],
-            vec![
-                BitTerm::Y,
-                BitTerm::X,
-                BitTerm::Z,
-                BitTerm::Z,
-                BitTerm::X,
-                BitTerm::Y,
-            ],
-            vec![1, 2, 0, 1, 0, 2],
-            vec![0, 2, 4, 6],
         )
         .expect("should be coherent")
     }
