@@ -22,23 +22,27 @@ pub enum ScheduleAnalysisError {
     MissingDuration(usize),
 }
 
+#[cfg(feature = "py")]
 impl From<ScheduleAnalysisError> for PyErr {
     fn from(value: ScheduleAnalysisError) -> Self {
         TranspilerError::new_err(value.to_string())
     }
 }
 
-use std::ops::{
-    Add, AddAssign, Deref, DerefMut, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign,
-};
+use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign};
+#[cfg(feature = "py")]
+use std::ops::{Deref, DerefMut};
 
+#[cfg(feature = "py")]
 use hashbrown::HashMap;
+#[cfg(feature = "py")]
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyKeyError, PyTypeError},
     prelude::*,
     types::{PyDict, PyIterator, PyList},
 };
+#[cfg(feature = "py")]
 use qiskit_circuit::{
     dag_circuit::DAGCircuit,
     dag_node::{DAGNode, DAGOpNode},
@@ -46,6 +50,7 @@ use qiskit_circuit::{
 use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::graph::NodeIndex;
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 
 pub trait Number:
@@ -104,6 +109,7 @@ impl TimeOps for f64 {
 
 /// Mapping between :class:`.DAGopNode` and its durations either in values
 /// of DT (`int`) or Seconds (`float`).
+#[cfg(feature = "py")]
 #[pyclass(
     mapping,
     name = "NodeDurations",
@@ -116,6 +122,7 @@ pub struct PyNodeDurations {
     nodes_mapping: HashMap<NodeIndex<u32>, Py<DAGOpNode>>,
 }
 
+#[cfg(feature = "py")]
 impl Deref for PyNodeDurations {
     type Target = NodeDurations;
 
@@ -124,12 +131,14 @@ impl Deref for PyNodeDurations {
     }
 }
 
+#[cfg(feature = "py")]
 impl DerefMut for PyNodeDurations {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.inner
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyNodeDurations {
     #[new]
@@ -340,6 +349,7 @@ impl PyNodeDurations {
     }
 }
 
+#[cfg(feature = "py")]
 impl PyNodeDurations {
     pub fn from_durations(py: Python, dag: &DAGCircuit, updated: NodeDurations) -> PyResult<Self> {
         let nodes_mapping = match &updated {
@@ -450,6 +460,7 @@ impl From<IndexMap<NodeIndex<u32>, f64>> for NodeDurations {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "scheduling")]
 pub mod scheduling_mod {
     #[pymodule_export]
