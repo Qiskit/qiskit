@@ -13,11 +13,13 @@
 use hashbrown::HashSet;
 use itertools::Itertools;
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyTypeError;
 use qiskit_circuit::parameter::symbol_expr::Symbol;
 use qiskit_circuit::parameter_table::ParameterUuid;
 use rustworkx_core::petgraph::csr::IndexType;
 use rustworkx_core::petgraph::stable_graph::StableDiGraph;
+#[cfg(feature = "py")]
 use rustworkx_core::petgraph::visit::IntoEdgeReferences;
 
 use smallvec::{SmallVec, smallvec};
@@ -26,10 +28,14 @@ use std::fmt::Display;
 use std::hash::{Hash, Hasher};
 use thiserror::Error;
 
+#[cfg(feature = "py")]
 use exceptions::CircuitError;
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::sync::PyOnceLock;
+#[cfg(feature = "py")]
 use pyo3::types::{PyDict, PyList, PyString};
 use qiskit_util::{IndexMap, IndexSet};
 
@@ -39,8 +45,12 @@ use rustworkx_core::petgraph::{
 };
 
 use qiskit_circuit::NoBlocks;
-use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
+#[cfg(feature = "py")]
 use qiskit_circuit::imports::QUANTUM_CIRCUIT;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::Param;
@@ -50,28 +60,33 @@ use qiskit_util::py::ImportOnceCell;
 
 use crate::standard_equivalence_library::generate_standard_equivalence_library;
 
+#[cfg(feature = "py")]
 mod exceptions {
     use pyo3::import_exception;
     import_exception! {qiskit.circuit.exceptions, CircuitError}
 }
+#[cfg(feature = "py")]
 pub static PYDIGRAPH: ImportOnceCell = ImportOnceCell::new("rustworkx", "PyDiGraph");
 
 // Custom Structs
 
-#[pyclass(
-    frozen,
-    sequence,
-    module = "qiskit._accelerate.equivalence",
-    from_py_object
+#[cfg_attr(
+    feature = "py",
+    pyclass(
+        frozen,
+        sequence,
+        module = "qiskit._accelerate.equivalence",
+        from_py_object,
+        get_all
+    )
 )]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key {
-    #[pyo3(get)]
     pub name: String,
-    #[pyo3(get)]
     pub num_qubits: u32,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl Key {
     #[new]
@@ -134,19 +149,23 @@ impl Display for Key {
     }
 }
 
-#[pyclass(
-    frozen,
-    sequence,
-    module = "qiskit._accelerate.equivalence",
-    from_py_object
+#[cfg_attr(
+    feature = "py",
+    pyclass(
+        frozen,
+        sequence,
+        module = "qiskit._accelerate.equivalence",
+        from_py_object
+    )
 )]
 #[derive(Debug, Clone)]
 pub struct Equivalence {
-    #[pyo3(get)]
+    #[cfg_attr(feature = "py", pyo3(get))]
     pub params: SmallVec<[Param; 3]>,
     pub circuit: CircuitData,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl Equivalence {
     #[new]
@@ -195,20 +214,23 @@ impl Display for Equivalence {
     }
 }
 
-#[pyclass(
-    frozen,
-    sequence,
-    module = "qiskit._accelerate.equivalence",
-    from_py_object
+#[cfg_attr(
+    feature = "py",
+    pyclass(
+        frozen,
+        sequence,
+        module = "qiskit._accelerate.equivalence",
+        from_py_object,
+        get_all
+    )
 )]
 #[derive(Debug, Clone)]
 pub struct NodeData {
-    #[pyo3(get)]
     pub key: Key,
-    #[pyo3(get)]
     pub equivs: Vec<Equivalence>,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl NodeData {
     #[new]
@@ -244,24 +266,25 @@ impl Display for NodeData {
     }
 }
 
-#[pyclass(
-    frozen,
-    sequence,
-    module = "qiskit._accelerate.equivalence",
-    from_py_object
+#[cfg_attr(
+    feature = "py",
+    pyclass(
+        frozen,
+        sequence,
+        module = "qiskit._accelerate.equivalence",
+        from_py_object,
+        get_all,
+    )
 )]
 #[derive(Debug, Clone)]
 pub struct EdgeData {
-    #[pyo3(get)]
     pub index: usize,
-    #[pyo3(get)]
     pub num_gates: usize,
-    #[pyo3(get)]
     pub rule: Equivalence,
-    #[pyo3(get)]
     pub source: Key,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl EdgeData {
     #[new]
@@ -317,6 +340,7 @@ pub struct GateOper {
     params: SmallVec<[Param; 3]>,
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for GateOper {
     type Error = PyErr;
 
@@ -347,8 +371,10 @@ impl<'a, 'py> FromPyObject<'a, 'py> for GateOper {
 ///
 /// [`QuantumCircuit`]: https://quantum.cloud.ibm.com/docs/api/qiskit/qiskit.circuit.QuantumCircuit
 #[derive(Debug, Clone)]
+#[cfg(feature = "py")]
 pub struct CircuitFromPython(pub CircuitData);
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for CircuitFromPython {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -363,6 +389,7 @@ impl<'py> IntoPyObject<'py> for CircuitFromPython {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for CircuitFromPython {
     type Error = PyErr;
 
@@ -400,6 +427,7 @@ pub struct EquivalenceLibrary {
 
 /// A library providing a one-way mapping of gates to their equivalent
 /// implementations as :class:`.QuantumCircuit` instances.
+#[cfg(feature = "py")]
 #[pyclass(
     subclass,
     name = "BaseEquivalenceLibrary",
@@ -412,6 +440,7 @@ pub struct PyEquivalenceLibrary {
     graph_cache: PyOnceLock<Py<PyAny>>,
 }
 
+#[cfg(feature = "py")]
 impl PyEquivalenceLibrary {
     /// Immutable access to the native library.
     pub fn inner(&self) -> &EquivalenceLibrary {
@@ -428,6 +457,7 @@ impl PyEquivalenceLibrary {
     }
 }
 
+#[cfg(feature = "py")]
 impl From<EquivalenceLibrary> for PyEquivalenceLibrary {
     fn from(inner: EquivalenceLibrary) -> Self {
         Self {
@@ -437,6 +467,7 @@ impl From<EquivalenceLibrary> for PyEquivalenceLibrary {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyEquivalenceLibrary {
     /// Create a new equivalence library.
@@ -883,6 +914,7 @@ pub enum EquivalenceError {
     CircuitData(#[from] CircuitDataError),
 }
 
+#[cfg(feature = "py")]
 impl From<EquivalenceError> for PyErr {
     fn from(error: EquivalenceError) -> Self {
         match error {
@@ -895,6 +927,7 @@ impl From<EquivalenceError> for PyErr {
 
 // Conversion helpers
 
+#[cfg(feature = "py")]
 fn to_pygraph<'py, N, E>(
     py: Python<'py>,
     pet_graph: &'py StableDiGraph<N, E>,
@@ -920,12 +953,14 @@ where
     Ok(graph.unbind())
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "get_standard_equivalence_library")]
 fn py_get_standard_equivalence_library() -> PyEquivalenceLibrary {
     generate_standard_equivalence_library().into()
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod equivalence {
     #[pymodule_export]
