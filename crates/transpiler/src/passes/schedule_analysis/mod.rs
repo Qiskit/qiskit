@@ -13,6 +13,21 @@
 pub mod alap_schedule_analysis;
 pub mod asap_schedule_analysis;
 
+/// Possible errors during an ASAP or ALAP schedule analysis pass.
+#[derive(Debug, thiserror::Error)]
+pub enum ScheduleAnalysisError {
+    #[error("{0} schedule runs on physical circuits only")]
+    NonPhysicalCircuit(&'static str),
+    #[error("No duration found for node at index {0}")]
+    MissingDuration(usize),
+}
+
+impl From<ScheduleAnalysisError> for PyErr {
+    fn from(value: ScheduleAnalysisError) -> Self {
+        TranspilerError::new_err(value.to_string())
+    }
+}
+
 use std::ops::{
     Add, AddAssign, Deref, DerefMut, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign,
 };

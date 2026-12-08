@@ -42,14 +42,8 @@
 //!                                                                        └─────────┘
 
 use qiskit_mir::{
-    instruction::MirInstruction,
-    mir::Mir,
-    ops::{
-        MirOp,
-        pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString},
-    },
-    qid::{QidInfo, QidList},
-    symbol_table::{Symbol, SymbolIdList, SymbolType},
+    ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString},
+    prelude::*,
 };
 fn build_bell_mir() -> Mir {
     let mut mir = Mir::new();
