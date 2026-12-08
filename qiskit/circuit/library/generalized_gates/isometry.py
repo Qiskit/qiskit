@@ -127,7 +127,10 @@ class Isometry(Instruction):
         """
         circuit = QuantumCircuit._from_circuit_data(
             isometry_rs.synth_isometry(
-                self.iso_data, self.num_ancillas_zero, self.num_ancillas_dirty, self._epsilon
+                np.asarray(self.iso_data, dtype=complex),
+                self.num_ancillas_zero,
+                self.num_ancillas_dirty,
+                self._epsilon,
             )
         )
         circuit.name = "isometry_to_uncompute"
