@@ -16,6 +16,8 @@ use hashbrown::{HashMap, HashSet};
 use nalgebra::Matrix2;
 use ndarray::prelude::*;
 use num_complex::Complex64;
+use qiskit_synthesis::two_qubit_decompose::ControlledUDecomposerError;
+use qiskit_synthesis::two_qubit_decompose::TwoQubitBasisError;
 use qiskit_util::IndexSet;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::graph::NodeIndex;
@@ -24,23 +26,32 @@ use std::cell::RefCell;
 use std::hash;
 use thread_local::ThreadLocal;
 
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::intern;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 pub(crate) use self::decomposers::Direction2q;
 
 use self::decomposers::{Decomposer2q, DecomposerCache, FlipDirection};
+#[cfg(feature = "py")]
 use crate::QiskitError;
-use crate::target::{PyTarget, Target};
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
+use crate::target::Target;
 use qiskit_circuit::bit::QuantumRegister;
 use qiskit_circuit::circuit_data::CircuitData;
-use qiskit_circuit::dag_circuit::{
-    DAGCircuit, DAGCircuitBuilder, DAGError, NodeType, PyDAGCircuit,
-};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGCircuitBuilder, DAGError, NodeType};
 use qiskit_circuit::instruction::Parameters;
-use qiskit_circuit::operations::{Operation, OperationRef, Param, PythonOperation, StandardGate};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::PythonOperation;
+use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::{BlocksMode, PhysicalQubit, Qubit, VarsMode};
 use qiskit_synthesis::euler_one_qubit_decomposer::{
@@ -66,16 +77,22 @@ pub enum UnitarySynthesisError {
     QSD(#[from] QSDError),
     #[error(transparent)]
     DAGCircuit(#[from] DAGError),
+    #[error(transparent)]
+    TwoQubitBasis(#[from] TwoQubitBasisError),
+    #[error(transparent)]
+    ControlledU(#[from] ControlledUDecomposerError),
+    #[error("no matrix can be found for KAK gate")]
+    KakNoMatrix,
     // TODO: Remove once XXDecomposer is in Rust.
+    #[cfg(feature = "py")]
     #[error(transparent)]
     XXDecomposer(PyErr),
-    // TODO: Replace with Rust native versions of errors for Decomposer2q
-    #[error(transparent)]
-    Decomposer2q(PyErr),
+    #[cfg(feature = "py")]
     #[error(transparent)]
     PyGate(PyErr),
 }
 
+#[cfg(feature = "py")]
 impl From<UnitarySynthesisError> for PyErr {
     fn from(value: UnitarySynthesisError) -> Self {
         match value {
@@ -88,8 +105,14 @@ impl From<UnitarySynthesisError> for PyErr {
             UnitarySynthesisError::DAGCircuit(error) => error.into(),
             UnitarySynthesisError::XXDecomposer(py_err) => py_err,
             UnitarySynthesisError::QSD(qsderror) => qsderror.into(),
-            UnitarySynthesisError::Decomposer2q(py_err) => py_err,
             UnitarySynthesisError::PyGate(py_err) => py_err,
+            UnitarySynthesisError::TwoQubitBasis(two_qubit_basis_error) => {
+                two_qubit_basis_error.into()
+            }
+            UnitarySynthesisError::ControlledU(controlled_udecomposer_error) => {
+                controlled_udecomposer_error.into()
+            }
+            err @ UnitarySynthesisError::KakNoMatrix => PyValueError::new_err(err.to_string()),
         }
     }
 }
@@ -262,6 +285,7 @@ pub struct UnitarySynthesisConfig {
     pub use_pulse_optimizer: UsePulseOptimizer,
     pub decomposition_direction_2q: DecompositionDirection2q,
     /// Whether to allow use of Python-space decomposers.
+    #[cfg(feature = "py")]
     pub run_python_decomposers: bool,
 }
 impl Default for UnitarySynthesisConfig {
@@ -270,6 +294,7 @@ impl Default for UnitarySynthesisConfig {
             approximation: Approximation::Exact,
             use_pulse_optimizer: UsePulseOptimizer::IfBetter,
             decomposition_direction_2q: DecompositionDirection2q::BestValid,
+            #[cfg(feature = "py")]
             run_python_decomposers: false,
         }
     }
@@ -743,6 +768,7 @@ fn apply_matrix_result_onto(
                 };
                 let op = match gate.view() {
                     OperationRef::StandardGate(gate) => PackedOperation::from(gate),
+                    #[cfg(feature = "py")]
                     OperationRef::PyCustom(py_gate) => Python::attach(|py| -> PyResult<_> {
                         let gate = py_gate.py_copy(py)?;
                         gate.ob.setattr(py, intern!(py, "params"), params)?;
@@ -1117,6 +1143,7 @@ fn synthesize_2q_matrix_onto(
         };
         let op = match gate.view() {
             OperationRef::StandardGate(gate) => PackedOperation::from(gate),
+            #[cfg(feature = "py")]
             OperationRef::PyCustom(inst) => Python::attach(|py| -> PyResult<_> {
                 let inst = inst.py_copy(py)?;
                 inst.ob.setattr(py, intern!(py, "params"), params)?;
@@ -1156,6 +1183,7 @@ fn conjugate_with_swaps(mut m: ArrayViewMut2<Complex64>) {
 }
 
 /// Python entry point to [run_unitary_synthesis].
+#[cfg(feature = "py")]
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
 #[pyo3(name = "run_main_loop", signature=(py_dag, qubit_indices, min_qubits, target, basis_gates, synth_gates, coupling_edges, approximation_degree=None, natural_direction=None, pulse_optimize=None))]
@@ -1247,6 +1275,7 @@ pub fn py_unitary_synthesis(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "synthesize_unitary_matrix", signature=(unitary, qubit_indices, target, basis_gates, coupling_edges, approximation_degree=None, natural_direction=None, pulse_optimize=None))]
 pub fn py_synthesize_unitary_matrix(
@@ -1303,6 +1332,7 @@ pub fn py_synthesize_unitary_matrix(
     Ok(out_dag.build().into())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "unitary_synthesis")]
 pub mod unitary_synthesis_mod {
     #[pymodule_export]

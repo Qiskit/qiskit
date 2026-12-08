@@ -28,10 +28,15 @@ use num_complex::Complex64;
 use qiskit_util::{IndexMap, IndexSet};
 use smallvec::{SmallVec, smallvec};
 
+#[cfg(feature = "py")]
 use numpy::convert::ToPyArray;
+#[cfg(feature = "py")]
 use pyo3::exceptions::{PyTypeError, PyValueError};
+#[cfg(feature = "py")]
 use pyo3::intern;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict};
 
 use super::{
@@ -41,18 +46,20 @@ use super::{
 use crate::passes::optimize_clifford_t::CLIFFORD_T_GATE_NAMES;
 use crate::passes::unitary_synthesis::UnitarySynthesisError;
 use crate::target::{NormalOperation, Target, TargetOperation};
-use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
+use qiskit_circuit::circuit_data::CircuitData;
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
 use qiskit_circuit::instruction::Instruction;
-use qiskit_circuit::operations::{
-    Operation, OperationRef, Param, PyInstruction, PyOpKind, StandardGate,
-};
+use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::{PyInstruction, PyOpKind};
 use qiskit_circuit::packed_instruction::PackedOperation;
 use qiskit_circuit::{PhysicalQubit, imports};
 use qiskit_synthesis::discrete_basis::solovay_kitaev::SolovayKitaevSynthesis;
 use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet};
 use qiskit_synthesis::two_qubit_decompose::{
-    RXXEquivalent, TwoQubitBasisDecomposer, TwoQubitControlledUDecomposer, TwoQubitGateSequence,
-    TwoQubitWeylDecomposition,
+    ControlledUDecomposerError, RXXEquivalent, TwoQubitBasisDecomposer, TwoQubitBasisError,
+    TwoQubitControlledUDecomposer, TwoQubitGateSequence, TwoQubitWeylDecomposition,
 };
 
 /// Constructor for a 2q Ising-like decomposer.  This corresponds to
@@ -95,12 +102,13 @@ impl hash::Hash for ContinuousPauliConstructor {
     }
 }
 impl ContinuousPauliConstructor {
-    fn try_build(&self) -> PyResult<TwoQubitControlledUDecomposer> {
+    fn try_build(&self) -> Result<TwoQubitControlledUDecomposer, ControlledUDecomposerError> {
         match self.source {
             RXXEquivalent::Standard(gate) => Ok(TwoQubitControlledUDecomposer::new_inner(
                 RXXEquivalent::Standard(gate),
                 self.euler.as_str(),
             )?),
+            #[cfg(feature = "py")]
             RXXEquivalent::CustomPython(ref gate) => Python::attach(|py| {
                 Ok(TwoQubitControlledUDecomposer::new_inner(
                     RXXEquivalent::CustomPython(gate.clone_ref(py)),
@@ -117,17 +125,21 @@ impl ContinuousPauliConstructor {
 // to Rust; it would be sufficient, as a first step, to make the `XXEmbodiments`
 // static-dictionary logic Rust-native in terms of `StandardGate`, so the constructor can then
 // be extracted matrix-free from a `Target`.
+#[cfg(feature = "py")]
 #[derive(Clone, Debug)]
 struct DiscretePauliConstructor {
     decomposer: Py<PyAny>,
     is_approximate: bool,
 }
+#[cfg(feature = "py")]
 impl PartialEq for DiscretePauliConstructor {
     fn eq(&self, other: &Self) -> bool {
         self.is_approximate == other.is_approximate && self.decomposer.is(&other.decomposer)
     }
 }
+#[cfg(feature = "py")]
 impl Eq for DiscretePauliConstructor {}
+#[cfg(feature = "py")]
 impl hash::Hash for DiscretePauliConstructor {
     fn hash<H: hash::Hasher>(&self, state: &mut H) {
         self.decomposer.as_ptr().hash(state);
@@ -206,11 +218,11 @@ impl StaticKakConstructor {
             && (self.euler == EulerBasis::ZSX || self.euler == EulerBasis::ZSXX)
     }
 
-    fn try_build(&self) -> PyResult<TwoQubitBasisDecomposer> {
+    fn try_build(&self) -> Result<TwoQubitBasisDecomposer, UnitarySynthesisError> {
         let matrix = self
             .source
             .try_cow_array()
-            .ok_or_else(|| PyValueError::new_err("no matrix can be found for KAK gate"))?;
+            .ok_or_else(|| UnitarySynthesisError::KakNoMatrix)?;
         Ok(TwoQubitBasisDecomposer::new_inner(
             self.source.gate.clone(),
             self.source.params.clone(),
@@ -238,6 +250,7 @@ impl StaticKakConstructor {
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Decomposer2qConstructor {
     ContinuousPauli(ContinuousPauliConstructor),
+    #[cfg(feature = "py")]
     DiscretePauli(DiscretePauliConstructor),
     StaticKak(StaticKakConstructor),
 }
@@ -249,11 +262,12 @@ impl Decomposer2qConstructor {
             Self::StaticKak(kak) => kak.may_return_backwards_sequence(),
         }
     }
-    fn try_build(&self) -> PyResult<Decomposer2q> {
+    fn try_build(&self) -> Result<Decomposer2q, UnitarySynthesisError> {
         match self {
             Self::ContinuousPauli(constructor) => {
-                constructor.try_build().map(Decomposer2q::ContinuousPauli)
+                Ok(constructor.try_build().map(Decomposer2q::ContinuousPauli)?)
             }
+            #[cfg(feature = "py")]
             Self::DiscretePauli(constructor) => Python::attach(|py| {
                 let kwargs = [
                     ("approximate", constructor.is_approximate),
@@ -285,6 +299,7 @@ impl Decomposer2qConstructor {
 #[derive(Clone, Debug)]
 pub enum Decomposer2q {
     ContinuousPauli(TwoQubitControlledUDecomposer),
+    #[cfg(feature = "py")]
     DiscretePauli {
         decomposer: Py<PyAny>,
         kwargs: Py<PyDict>,
@@ -295,17 +310,26 @@ pub enum Decomposer2q {
     },
 }
 impl Decomposer2q {
-    pub fn decompose(&self, matrix: ArrayView2<Complex64>) -> PyResult<TwoQubitGateSequence> {
+    pub fn decompose(
+        &self,
+        matrix: ArrayView2<Complex64>,
+    ) -> Result<TwoQubitGateSequence, UnitarySynthesisError> {
         match self {
             Self::ContinuousPauli(decomposer) => Ok(decomposer.call_inner(matrix, None)?),
+            #[cfg(feature = "py")]
             Self::DiscretePauli { decomposer, kwargs } => Python::attach(|py| {
                 let circuit = decomposer
                     .bind(py)
                     .call((matrix.to_pyarray(py),), Some(kwargs.bind(py)))?
                     .getattr(intern!(py, "_data"))?
                     .cast_into::<PyCircuitData>()?;
-                circuit_to_2q_sequence(&circuit.borrow())
-            }),
+                circuit_to_2q_sequence(&circuit.borrow()).ok_or_else(|| {
+                    UnitarySynthesisError::PyGate(PyTypeError::new_err(
+                        "unexpected parameter found",
+                    ))
+                })
+            })
+            .map_err(UnitarySynthesisError::PyGate),
             Self::StaticKak {
                 decomposer,
                 fidelity,
@@ -648,6 +672,7 @@ fn get_2q_decomposers(
                     OperationRef::StandardGate(standard @ super::PARAM_SET!()) => {
                         RXXEquivalent::Standard(standard)
                     }
+                    #[cfg(feature = "py")]
                     OperationRef::PyCustom(PyInstruction {
                         kind: PyOpKind::Gate,
                         ob,
@@ -663,6 +688,7 @@ fn get_2q_decomposers(
                 for euler in euler_bases.get_bases() {
                     let rxx_copy = match rxx_equivalent {
                         RXXEquivalent::Standard(gate) => RXXEquivalent::Standard(gate),
+                        #[cfg(feature = "py")]
                         RXXEquivalent::CustomPython(ref gate) => {
                             RXXEquivalent::CustomPython(Python::attach(|py| gate.clone_ref(py)))
                         }
@@ -722,11 +748,17 @@ fn get_2q_decomposers(
                     }
                 }
             }
-            if !decomposers.is_empty() || !config.run_python_decomposers {
+
+            #[cfg(feature = "py")]
+            let drain = !decomposers.is_empty() || !config.run_python_decomposers;
+            #[cfg(not(feature = "py"))]
+            let drain = !decomposers.is_empty();
+            if drain {
                 return Ok(decomposers.drain(..).collect());
             }
 
             // TODO: port XXDecomposer to Rust, so this catch can be removed.
+            #[cfg(feature = "py")]
             if config.run_python_decomposers {
                 Python::attach(|py| {
                     get_xx_decomposers(py, cache, &euler_bases, &candidates_2q, config)
@@ -740,6 +772,7 @@ fn get_2q_decomposers(
     }
 }
 
+#[cfg(feature = "py")]
 fn get_xx_decomposers(
     py: Python,
     cache: &mut Decomposer2qCacheInner,
@@ -1009,12 +1042,9 @@ fn rxx_equivalent_strength(op: &NormalOperation) -> Option<f64> {
 
 /// Helper for the Python-space `XXDecomposer` to convert its output format into the native one used
 /// by the rest of unitary synthesis.
-fn circuit_to_2q_sequence(circuit: &CircuitData) -> PyResult<TwoQubitGateSequence> {
+fn circuit_to_2q_sequence(circuit: &CircuitData) -> Option<TwoQubitGateSequence> {
     assert!(circuit.num_qubits() <= 2);
-    let global_phase = circuit
-        .global_phase()
-        .try_float()
-        .ok_or_else(|| PyTypeError::new_err("unexpected global phase"))?;
+    let global_phase = circuit.global_phase().try_float()?;
     let gates = circuit
         .data()
         .iter()
@@ -1023,8 +1053,7 @@ fn circuit_to_2q_sequence(circuit: &CircuitData) -> PyResult<TwoQubitGateSequenc
                 .params_view()
                 .iter()
                 .map(|p| p.try_float())
-                .collect::<Option<_>>()
-                .ok_or_else(|| PyTypeError::new_err("unexpected parameter"))?;
+                .collect::<Option<_>>()?;
             let qubits = circuit
                 .get_qargs(inst.qubits)
                 .iter()
@@ -1032,6 +1061,6 @@ fn circuit_to_2q_sequence(circuit: &CircuitData) -> PyResult<TwoQubitGateSequenc
                 .collect();
             Ok((inst.op.clone(), params, qubits))
         })
-        .collect::<PyResult<_>>()?;
-    Ok(TwoQubitGateSequence::from_sequence(gates, global_phase))
+        .collect::<Option<_>>()?;
+    Some(TwoQubitGateSequence::from_sequence(gates, global_phase))
 }
