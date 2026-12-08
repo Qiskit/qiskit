@@ -25,7 +25,9 @@ use qiskit_circuit::operations::{ArrayType, Operation, OperationRef, Param, Unit
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::{BlocksMode, Qubit, VarsMode};
 
-use qiskit_synthesis::two_qubit_decompose::{Specialization, TwoQubitWeylDecomposition};
+use qiskit_synthesis::two_qubit_decompose::{
+    Specialization, TwoQubitWeylDecomposition, WeylDecompositionError,
+};
 
 /// Possible errors to be returned by the `Split2QUnitaries` pass.
 #[derive(Debug, thiserror::Error)]
@@ -34,14 +36,14 @@ pub enum Split2QUnitariesError {
     DAGCircuit(#[from] DAGError),
     // TODO: Replace with Rust-native error
     #[error(transparent)]
-    WeylDecomposition(PyErr),
+    WeylDecomposition(WeylDecompositionError),
 }
 
 impl From<Split2QUnitariesError> for PyErr {
     fn from(value: Split2QUnitariesError) -> Self {
         match value {
             Split2QUnitariesError::DAGCircuit(dag_error) => dag_error.into(),
-            Split2QUnitariesError::WeylDecomposition(py_err) => py_err,
+            Split2QUnitariesError::WeylDecomposition(err) => err.into(),
         }
     }
 }
