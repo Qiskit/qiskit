@@ -38,6 +38,7 @@ mod elide_permutations;
 mod filter_op_nodes;
 mod gate_direction;
 mod gates_in_basis;
+#[cfg(feature = "py")]
 mod high_level_synthesis;
 mod instruction_duration_check;
 mod inverse_cancellation;
@@ -50,6 +51,7 @@ pub mod sabre;
 mod schedule_analysis;
 mod split_2q_unitaries;
 mod substitute_pi4_rotations;
+#[cfg(feature = "py")]
 mod synthesize_rz_rotations;
 mod two_qubit_peephole;
 pub mod unitary_synthesis;
@@ -57,14 +59,24 @@ mod unroll_3q_or_more;
 pub mod vf2;
 mod wrap_angles;
 
-pub use apply_layout::{apply_layout, apply_layout_mod, update_layout};
-pub use barrier_before_final_measurement::{
-    barrier_before_final_measurements_mod, run_barrier_before_final_measurements,
-};
-pub use basis_translator::{basis_translator_mod, run_basis_translator};
-pub use check_map::{check_map_mod, run_check_map};
-pub use commutation_analysis::{analyze_commutations, commutation_analysis_mod};
-pub use commutation_cancellation::{cancel_commutations, commutation_cancellation_mod};
+#[cfg(feature = "py")]
+pub use apply_layout::apply_layout_mod;
+pub use apply_layout::{apply_layout, update_layout};
+#[cfg(feature = "py")]
+pub use barrier_before_final_measurement::barrier_before_final_measurements_mod;
+pub use barrier_before_final_measurement::run_barrier_before_final_measurements;
+#[cfg(feature = "py")]
+pub use basis_translator::basis_translator_mod;
+pub use basis_translator::run_basis_translator;
+#[cfg(feature = "py")]
+pub use check_map::check_map_mod;
+pub use check_map::run_check_map;
+pub use commutation_analysis::analyze_commutations;
+#[cfg(feature = "py")]
+pub use commutation_analysis::commutation_analysis_mod;
+pub use commutation_cancellation::cancel_commutations;
+#[cfg(feature = "py")]
+pub use commutation_cancellation::commutation_cancellation_mod;
 pub use commutative_optimization::{commutative_optimization_mod, run_commutative_optimization};
 pub use consolidate_blocks::{DecomposerType, consolidate_blocks_mod, run_consolidate_blocks};
 pub use constrained_reschedule::{constrained_reschedule_mod, run_constrained_reschedule};
@@ -78,6 +90,7 @@ pub use gate_direction::{
     fix_direction_target, gate_direction_mod,
 };
 pub use gates_in_basis::{gates_in_basis_mod, gates_missing_from_basis, gates_missing_from_target};
+#[cfg(feature = "py")]
 pub use high_level_synthesis::{
     HighLevelSynthesisData, high_level_synthesis_mod, run_high_level_synthesis,
 };
