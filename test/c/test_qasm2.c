@@ -101,8 +101,7 @@ static int test_parse_error(void) {
         qk_openqasm2_load_buffer("qreg q[2]; not_a_gate q[0];", options, &parsed, &error);
     qk_openqasm2_options_free(options);
     if (code != QkExitCode_ParseError) {
-        fprintf(stderr, "%s: expected a parse error, got exit code %u\n", __func__,
-                (unsigned)code);
+        fprintf(stderr, "%s: expected a parse error, got exit code %u\n", __func__, (unsigned)code);
         qk_circuit_free(parsed);
         qk_str_free(error);
         return EqualityError;
