@@ -217,6 +217,17 @@ class TestIsometry(QiskitTestCase):
 
         self.assertTrue({"multiplexer", "MCGupDiag", "diagonal"}.isdisjoint(names))
 
+    @data(np.float64, np.complex64, np.int64)
+    def test_isometry_iso_data_dtype(self, dtype):
+        """Tests that the definition is built when ``iso_data`` is not a complex128 array"""
+        iso = np.eye(4, 4)[:, 0:2]
+        gate = Isometry(iso, 0, 0)
+        gate.iso_data = iso.astype(dtype)
+
+        unitary = Operator(gate).data
+
+        self.assertTrue(np.allclose(unitary[::, 0:2], iso))
+
 
 if __name__ == "__main__":
     unittest.main()
