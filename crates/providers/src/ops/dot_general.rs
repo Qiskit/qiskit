@@ -1141,9 +1141,6 @@ mod test {
         assert!(g.add_op(DotGeneral(pairwise), &[a, b]).is_err());
     }
 
-    /// The products of stacks of 2x2 matrices, which `DotGeneral` computes in one pass over the
-    /// buffers, agree with the products written out by hand, including empty stacks and stretched
-    /// batch axes. Every product here is 2x2, so the 2x2 path is the one that runs.
     #[test]
     fn test_stacks_of_2x2_matrices() {
         let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
