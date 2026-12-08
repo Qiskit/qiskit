@@ -342,9 +342,8 @@ trait Element: LinalgScalar {
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
-/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed:
-/// `rhs[2 * j + l]` is the entry `(l, j)` of the matrix that is multiplied. The caller checks that
-/// every product is 2x2, so each chunk of 4 numbers is one whole matrix.
+/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed
+/// so that `rhs[2 * j + l]` is the entry `(l, j)` of the matrix that is multiplied.
 fn products_2x2<T: LinalgScalar>(lhs: &[T], rhs: &[T], out: &mut [T]) {
     for ((a, b), o) in lhs
         .chunks_exact(4)
