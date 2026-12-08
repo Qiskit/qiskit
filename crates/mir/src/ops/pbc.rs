@@ -23,21 +23,33 @@ use std::{f64, fmt};
 /// properties, and maybe some conversion functions to/from string). That said,
 /// I have not yet looked at the existing implementation pwdin Qiskit to know
 /// whether the same could be done with them.
-#[derive(Debug, Copy, Clone, Default, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
     mem_size(flat)
 )]
 pub enum Pauli {
-    #[default]
-    I,
-    X,
-    Z,
-    Y,
+    I = 0,
+    X = 1,
+    Z = 2,
+    Y = 3,
 }
 
 impl Pauli {
+    /// The Paulis in index order: `I, X, Z, Y`.
+    pub const INDEX_ORDER: [Self; 4] = [Self::I, Self::X, Self::Z, Self::Y];
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v & 0x3 {
+            0 => Self::I,
+            1 => Self::X,
+            2 => Self::Z,
+            3 => Self::Y,
+            _ => unreachable!(),
+        }
+    }
+
     pub const fn from_xz(x: bool, z: bool) -> Self {
         match (x, z) {
             (false, false) => Pauli::I,
@@ -47,10 +59,14 @@ impl Pauli {
         }
     }
 }
-
 impl fmt::Display for Pauli {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match *self {
+            Self::I => f.write_str("I"),
+            Self::X => f.write_str("X"),
+            Self::Y => f.write_str("Y"),
+            Self::Z => f.write_str("Z"),
+        }
     }
 }
 
