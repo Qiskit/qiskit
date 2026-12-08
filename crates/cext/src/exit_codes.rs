@@ -94,6 +94,8 @@ pub enum ExitCode {
     CustomOperation = 900,
     /// Repeated vtable slot error
     CustomOperationRepeatedSlot = 901,
+    /// A program could not be parsed.
+    ParseError = 1000,
 }
 
 impl From<ArithmeticError> for ExitCode {

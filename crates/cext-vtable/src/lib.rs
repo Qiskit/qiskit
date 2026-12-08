@@ -29,7 +29,10 @@ pub static FUNCTIONS_CIRCUIT: ExportedFunctions =
         .add_child(255, &circuit_library::FUNCTIONS)
         .add_child(305, &classical_expr::FUNCTIONS)
         .add_child(380, &operations::FUNCTIONS)
-        .add_child(430, &circuit::FUNCTIONS_EXT);
+        .add_child(430, &circuit::FUNCTIONS_EXT)
+        // `circuit::FUNCTIONS_EXT` is a 100-leaf table occupying 430..530, so the OpenQASM 2 table
+        // starts after it; new tables are appended, never inserted.
+        .add_child(530, &qasm2::FUNCTIONS);
 pub static FUNCTIONS_QI: ExportedFunctions =
     ExportedFunctions::empty().add_child(0, &sparse_observable::FUNCTIONS);
 pub static FUNCTIONS_QPY: ExportedFunctions = ExportedFunctions::leaves(20, || {
@@ -614,6 +617,22 @@ mod classical_expr {
             export_fn!(qk_var_kind),
             export_fn!(qk_var_clbit),
             export_fn!(qk_var_register),
+        ]
+    });
+}
+
+mod qasm2 {
+    use crate::impl_::prelude::*;
+    #[cfg(feature = "addr")]
+    use qiskit_cext::qasm2::*;
+
+    pub static FUNCTIONS: ExportedFunctions = ExportedFunctions::leaves(5, || {
+        vec![
+            export_fn!(qk_openqasm2_load_buffer),
+            export_fn!(qk_openqasm2_options_new),
+            export_fn!(qk_openqasm2_options_free),
+            export_fn!(qk_openqasm2_options_set_strict),
+            export_fn!(qk_openqasm2_options_append_include_path),
         ]
     });
 }

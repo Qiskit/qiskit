@@ -53,7 +53,7 @@ qiskit-circuit-library = { workspace = true, features = ["py"] }
 qiskit-mir = { workspace = true, features = ["py"] }
 qiskit-mir-passes = { workspace = true, features = ["py"] }
 qiskit-passmanager.workspace = true
-qiskit-qasm2.workspace = true
+qiskit-qasm2 = { workspace = true, features = ["py"] }
 qiskit-qasm3.workspace = true
 qiskit-qpy.workspace = true
 qiskit-cext = { workspace = true, features = ["python_binding"] }
