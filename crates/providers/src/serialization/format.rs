@@ -14,7 +14,7 @@
 //!
 //! This module defines the binary serialization format details. All values in
 //! the payload use network byte order (big endian) and the data is typically
-//! represented in this doc using packed c structs. Except were explicitly noted
+//! represented in this doc using packed c structs. Except where explicitly noted
 //! there is no padding between fields.
 //!
 //! The payload starts with the following 6 byte UTF8 string: `QKPROG`
@@ -53,18 +53,18 @@
 //! ```c
 //! struct {
 //!   uint64_t num_children;
-//!   uin32_t num_keys;
+//!   uint32_t num_keys;
 //! }
 //! ```
 //!
 //! which is then immediately followed by `num_keys` key representations. Each key
-//! representation starts with a `uint64_t` that representas the string length, that
+//! representation starts with a `uint64_t` that represents the string length, that
 //! is then followed by that number of UTF8 bytes for the string of the name. Finally
 //! there is another `uint64_t` representing the index of the key in the branch.
 //!
 //! ## `PROGRAM_FUNCTION`
 //!
-//! Each `PROGRAM_FUNCTION` starts with a `uint32_t` representing howmany instructions
+//! Each `PROGRAM_FUNCTION` starts with a `uint32_t` representing how many instructions
 //! are in the function. This is followed by that number of the following `INSTRUCTION`
 //! structs representing each instruction.
 //!
@@ -96,7 +96,7 @@
 //!
 //! `p` and `r` are followed by no additional data. If the value is a `c` for a call this
 //! includes a `uint32_t` for the index being called. If the value is an `o` the following
-//! data immediately follows it is another char discriminant indicating the operation and depnding
+//! data immediately follows it is another char discriminant indicating the operation and depending
 //! on the discriminant there might be additional data following it. You can refer to the following
 //! table for the details
 //!
