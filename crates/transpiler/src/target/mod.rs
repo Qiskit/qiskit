@@ -22,6 +22,7 @@ mod qubit_properties;
 pub use builder::TargetBuilder;
 pub use errors::TargetError;
 pub use instruction_properties::InstructionProperties;
+#[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyIterator};
 pub use qargs::{Qargs, QargsRef};
 pub use qubit_properties::QubitProperties;
@@ -31,6 +32,7 @@ use std::{ops::Index, sync::OnceLock};
 
 use hashbrown::HashMap as _HashMap;
 use hashbrown::HashSet as _HashSet;
+#[cfg(feature = "py")]
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyAttributeError, PyIndexError, PyKeyError},
@@ -44,12 +46,16 @@ use smallvec::SmallVec;
 use thiserror::Error;
 
 use qiskit_circuit::PhysicalQubit;
-use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
+use qiskit_circuit::circuit_data::CircuitData;
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 use qiskit_circuit::instruction::{Instruction, Parameters, create_py_op};
 use qiskit_circuit::operations::{Operation, OperationRef, Param};
 use qiskit_circuit::packed_instruction::PackedOperation;
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 use bounds::AngleBound;
 
@@ -58,13 +64,16 @@ type HashSet<I> = _HashSet<I>;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
-#[derive(Debug, Clone, IntoPyObjectRef)]
+#[cfg_attr(feature = "py", derive(IntoPyObjectRef))]
+#[derive(Debug, Clone)]
 pub enum TargetOperation {
     Normal(NormalOperation),
+    #[cfg(feature = "py")]
     Variadic(Py<PyAny>),
 }
 
 // This is implemented manually just for the type hint, it's equivalent to #[derive].
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for TargetOperation {
     type Error = PyErr;
 
@@ -134,6 +143,7 @@ impl From<NormalOperation> for TargetOperation {
 pub struct NormalOperation {
     pub operation: PackedOperation,
     pub params: Option<Parameters<CircuitData>>,
+    #[cfg(feature = "py")]
     op_object: OnceLock<PyResult<Py<PyAny>>>,
 }
 
@@ -146,6 +156,7 @@ impl NormalOperation {
         Self {
             operation,
             params,
+            #[cfg(feature = "py")]
             op_object: OnceLock::new(),
         }
     }
@@ -167,6 +178,7 @@ impl Instruction for NormalOperation {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for NormalOperation {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
@@ -184,6 +196,7 @@ impl<'py> IntoPyObject<'py> for NormalOperation {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
@@ -204,6 +217,7 @@ impl<'a, 'py> IntoPyObject<'py> for &'a NormalOperation {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for NormalOperation {
     type Error = <OperationFromPython<CircuitData> as FromPyObject<'a, 'py>>::Error;
 
@@ -227,6 +241,7 @@ impl Clone for NormalOperation {
         Self {
             operation: self.operation.clone(),
             params: self.params.clone(),
+            #[cfg(feature = "py")]
             op_object: OnceLock::new(),
         }
     }
@@ -255,6 +270,7 @@ This structure contains duplicates of every element in the Python counterpart of
 `gate_map`. Which improves access for Python while sacrificing a small amount of
 memory.
  */
+#[cfg(feature = "py")]
 #[pyclass(
     mapping,
     subclass,
@@ -269,6 +285,7 @@ pub struct PyTarget {
     non_global_basis_strict: OnceLock<Py<PyList>>,
 }
 
+#[cfg(feature = "py")]
 impl Deref for PyTarget {
     type Target = Target;
 
@@ -277,6 +294,7 @@ impl Deref for PyTarget {
     }
 }
 
+#[cfg(feature = "py")]
 impl DerefMut for PyTarget {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.gate_map.take();
@@ -308,6 +326,7 @@ pub struct Target {
     has_angle_bounds: bool,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyTarget {
     /// Create a new ``Target`` object
@@ -1706,6 +1725,12 @@ impl Target {
                         (Param::Float(obj_f), Param::ParameterExpression(expr)) => {
                             expr.try_to_value(true).is_ok_and(|value| value.eq(obj_f))
                         }
+                        #[cfg(not(feature = "py"))]
+                        (left, right) => {
+                            let Ok(val) = left.eq(right);
+                            val
+                        }
+                        #[cfg(feature = "py")]
                         _ => Python::attach(|py| python_compare(py, params, orig_params))
                             .expect("Error comparing Python parameters."),
                     };
@@ -2036,6 +2061,7 @@ fn check_obj_params(parameters: &[Param], obj: &NormalOperation) -> bool {
     true
 }
 
+#[cfg(feature = "py")]
 pub fn python_compare<'a, T, U>(py: Python<'a>, obj: T, other: U) -> PyResult<bool>
 where
     T: IntoPyObject<'a>,
@@ -2056,6 +2082,7 @@ where
 ///
 /// Returns:
 ///     The estimated fidelity. If any operation can't be found in the target it will return None.
+#[cfg(feature = "py")]
 #[pyfunction(name = "estimate_fidelity")]
 pub fn py_estimate_fidelity(circuit: &PyCircuitData, target: &PyTarget) -> Option<f64> {
     estimate_fidelity(circuit, target)
@@ -2114,6 +2141,7 @@ pub fn estimate_fidelity(circuit: &CircuitData, target: &Target) -> Option<f64> 
         .product()
 }
 
+#[cfg(feature = "py")]
 impl PyTarget {
     pub fn from_target(target: Target, py: Python<'_>) -> PyResult<Self> {
         let gate_map = target

@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::{PyAttributeError, PyKeyError, PyValueError};
 use thiserror::Error;
 
@@ -69,6 +70,7 @@ pub enum TargetError {
     },
 }
 
+#[cfg(feature = "py")]
 impl From<TargetError> for ::pyo3::PyErr {
     fn from(val: TargetError) -> Self {
         match val {
