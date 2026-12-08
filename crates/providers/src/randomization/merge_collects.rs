@@ -53,26 +53,38 @@ pub fn merge_collects(dag: &mut DAGCircuit) -> Result<()> {
 /// Collects that are adjacent on their shared wires can be merged into a single synthesis layer
 /// over the union of their wires.
 fn merge_in_scope(dag: &mut DAGCircuit) -> Result<()> {
-    while merge_one_sweep(dag)? {}
+    // Reversed, since the stack is drained from its end and the walk runs forward.
+    let mut pending: Vec<NodeIndex> = collectors(dag).collect();
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        // A merge replaces both of its nodes, so a node put here earlier may be gone.
+        if !is_collect(dag, node) {
+            continue;
+        }
+        let Some(plan) = mergeable_successor(dag, node) else {
+            continue;
+        };
+        let merged = merge(dag, node, plan)?;
+        // The survivor may merge again, and so may a collect meeting it from behind, whose
+        // refusal was against the narrower of the two collects the survivor replaces.
+        wake(&mut pending, merged);
+        for wire in wires_of(dag, merged) {
+            let Some(behind) = next_on_wire(dag, merged, *wire, Direction::Backward) else {
+                continue;
+            };
+            if is_collect(dag, behind) {
+                wake(&mut pending, behind);
+            }
+        }
+    }
     Ok(())
 }
 
-/// A forward sweep that reports whether anything merged.
-fn merge_one_sweep(dag: &mut DAGCircuit) -> Result<bool> {
-    let mut merged = false;
-    for start in collectors(dag).collect::<Vec<_>>() {
-        // A merge replaces both nodes, so an index from the start of the sweep may be gone
-        // and the survivor's index moves with each merge.
-        if !is_collect(dag, start) {
-            continue;
-        }
-        let mut node = start;
-        while let Some(plan) = mergeable_successor(dag, node) {
-            node = merge(dag, node, plan)?;
-            merged = true;
-        }
+/// Put a node back on the stack unless it is already waiting.
+fn wake(pending: &mut Vec<NodeIndex>, node: NodeIndex) {
+    if !pending.contains(&node) {
+        pending.push(node);
     }
-    Ok(merged)
 }
 
 /// Whether a node is still in the DAG and still a collect.
@@ -667,6 +679,27 @@ pub(crate) mod tests {
             2,
             "two collects named for different synths are not one layer"
         );
+    }
+
+    #[test]
+    fn test_a_run_of_collects_longer_than_two_becomes_one_layer() {
+        let run = |how_many: usize| {
+            let mut dag = circuit(1, |b| {
+                for _ in 0..how_many {
+                    put_collect(b, Arc::new(RzRx), singletons(1), &[0]);
+                }
+            });
+            assert_eq!(
+                collectors(&dag).count(),
+                how_many,
+                "a collect for each step"
+            );
+            merge_collects(&mut dag).expect("the collects merge");
+            collectors(&dag).count()
+        };
+
+        assert_eq!(run(3), 1, "the survivor of a merge merges on down the wire");
+        assert_eq!(run(5), 1, "the survivor of a merge merges on down the wire");
     }
 
     #[test]
