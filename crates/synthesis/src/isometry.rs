@@ -1,6 +1,6 @@
 // This code is part of Qiskit.
 //
-// (C) Copyright IBM 2024
+// (C) Copyright IBM 2024, 2026
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
@@ -556,8 +556,18 @@ pub(crate) fn synth_isometry_inner(
 
 /// Python entry point for `synth_isometry_inner`; an invalid isometry raises `ValueError`.
 ///
-/// `num_ancillas_zero` and `num_ancillas_dirty` only widen the returned circuit with idle qubits;
-/// the decomposition does not use the ancillas.
+/// # Arguments
+///
+/// * `iso` - The isometry, a `2^n x 2^m` complex matrix with orthonormal columns.
+/// * `num_ancillas_zero` - Number of ancilla qubits that start in zero.
+/// * `num_ancillas_dirty` - Number of ancilla qubits that start in an arbitrary state.
+/// * `epsilon` - Tolerance below which amplitudes are treated as zero.
+///
+/// The ancillas only widen the returned circuit with idle qubits; they are not used.
+///
+/// # Returns
+///
+/// The circuit that maps the columns of `iso` onto the first `2^m` basis states.
 #[pyfunction]
 pub fn synth_isometry(
     iso: PyReadonlyArray2<Complex64>,
@@ -643,10 +653,6 @@ mod test {
         aview2(&H_GATE).to_owned()
     }
 
-    // ------------------------------------------------------------------
-    // reverse_qubit_state
-    // ------------------------------------------------------------------
-
     #[test]
     fn test_reverse_qubit_state_degenerate_returns_identity() {
         // r < epsilon: the state is already (numerically) zero, nothing to rotate.
@@ -682,10 +688,6 @@ mod test {
         assert!(abs_diff_eq!(rotated[0], c64(0.0, 0.0), epsilon = 1e-10));
         assert!(rotated[1].abs() > 0.99);
     }
-
-    // ------------------------------------------------------------------
-    // apply_ucg / apply_multi_controlled_gate
-    // ------------------------------------------------------------------
 
     #[test]
     fn test_apply_ucg_single_qubit_no_controls() {
@@ -733,10 +735,6 @@ mod test {
         expected[[3, 0]] = c64(1.0, 0.0); // row "11"
         assert!(abs_diff_eq!(out, expected, epsilon = TOL));
     }
-
-    // ------------------------------------------------------------------
-    // apply_diagonal_gate / apply_diagonal_gate_to_diag / diag_is_identity_up_to_global_phase
-    // ------------------------------------------------------------------
 
     #[test]
     fn test_apply_diagonal_gate() {
@@ -789,10 +787,6 @@ mod test {
         ));
     }
 
-    // ------------------------------------------------------------------
-    // ucg_is_identity_up_to_global_phase / merge_ucgate_and_diag
-    // ------------------------------------------------------------------
-
     #[test]
     fn test_ucg_is_identity_up_to_global_phase() {
         assert!(ucg_is_identity_up_to_global_phase(&[id2()], 1e-8));
@@ -817,10 +811,6 @@ mod test {
             epsilon = TOL
         ));
     }
-
-    // ------------------------------------------------------------------
-    // append_ucg_up_to_diagonal / append_mcg_up_to_diagonal
-    // ------------------------------------------------------------------
 
     #[cfg(not(miri))]
     #[test]
@@ -881,10 +871,6 @@ mod test {
 
         assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = 1e-10));
     }
-
-    // ------------------------------------------------------------------
-    // synth_isometry_inner (end-to-end)
-    // ------------------------------------------------------------------
 
     #[test]
     fn test_num_qubits_checked() {

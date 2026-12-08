@@ -1,10 +1,10 @@
 ---
 performance:
   - |
-    Building the definition of :class:`.Isometry` is now faster, because its decomposition is
-    implemented in Rust. This also applies to the classes that use :class:`.Isometry` for their
-    definition: :class:`.StatePreparation` (for a general vector of amplitudes), :class:`.Initialize`
-    and :class:`.UnitaryGate` (when its definition falls back to :class:`.Isometry`).
+    Building the definition of :class:`.Isometry` is now faster. This also applies to the classes
+    that use :class:`.Isometry` for their definition: :class:`.StatePreparation` (for a general
+    vector of amplitudes), :class:`.Initialize` and :class:`.UnitaryGate` (when its definition
+    falls back to :class:`.Isometry`).
     See `#17151 <https://github.com/Qiskit/qiskit/pull/17151>`__ for more details.
 upgrade:
   - |
