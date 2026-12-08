@@ -10,9 +10,12 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 #[cfg(feature = "py")]
-use pyo3::Python;
+use crate::QiskitError;
+#[cfg(feature = "py")]
 #[cfg(feature = "py")]
 use pyo3::types::PyAnyMethods;
+#[cfg(feature = "py")]
+use pyo3::{PyErr, Python};
 use qiskit_circuit::BlocksMode;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 #[cfg(feature = "py")]
@@ -22,6 +25,8 @@ use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate, m
 use qiskit_circuit::operations::{PyInstruction, PyOpKind};
 use qiskit_circuit::{Clbit, Qubit, VarsMode};
 use smallvec::SmallVec;
+#[cfg(feature = "py")]
+use thiserror::Error;
 
 use qiskit_circuit::instruction::Parameters;
 use std::f64::consts::PI;
@@ -441,6 +446,25 @@ pub fn synth_mcx_n_dirty_i15(
     }
 }
 
+#[cfg(feature = "py")]
+#[derive(Debug, Error)]
+pub enum MCXError {
+    #[error(transparent)]
+    CircuitDataError(#[from] CircuitDataError),
+    #[error("{0}")]
+    ConstructionError(String),
+}
+
+#[cfg(feature = "py")]
+impl From<MCXError> for PyErr {
+    fn from(err: MCXError) -> PyErr {
+        match err {
+            MCXError::CircuitDataError(err) => err.into(),
+            MCXError::ConstructionError(err_str) => QiskitError::new_err(err_str),
+        }
+    }
+}
+
 /// Helper function to create linear-depth ladder operations used in Khattar and Gidney's MCX synthesis.
 ///
 /// Together with the caller's initial rccx(control_0, control_1, ancilla), this implements
@@ -463,13 +487,12 @@ pub fn synth_mcx_n_dirty_i15(
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), CircuitDataError> {
+fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), MCXError> {
     let k = num_controls;
 
     if k < 3 {
-        return Err(CircuitDataError::BitExceedsCapacity(
+        return Err(MCXError::ConstructionError(
             "linear_depth_ladder_ops requires >= 3 controls.".to_string(),
-            num_controls as usize,
         ));
     }
 
@@ -527,9 +550,9 @@ fn linear_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, u32), Circ
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, CircuitDataError> {
+pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, MCXError> {
     if num_controls <= 2 {
-        synth_mcx_explicit(num_controls)
+        Ok(synth_mcx_explicit(num_controls)?)
     } else {
         // --- General case: k >= 3 controls, 1 ancilla ---
         let k = num_controls as u32;
@@ -595,11 +618,10 @@ pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), CircuitDataError> {
+fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), MCXError> {
     if num_controls < 3 {
-        return Err(CircuitDataError::BitExceedsCapacity(
+        return Err(MCXError::ConstructionError(
             "log_depth_ladder_ops requires >= 3 controls.".to_string(),
-            num_controls as usize,
         ));
     }
 
@@ -720,9 +742,9 @@ fn synth_mcx_2_finish(
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, CircuitDataError> {
+pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData, MCXError> {
     if num_controls <= 2 {
-        synth_mcx_explicit(num_controls)
+        Ok(synth_mcx_explicit(num_controls)?)
     } else {
         // --- General case: k >= 3 controls, 2 ancillas ---
         let k = num_controls as u32;
@@ -1460,11 +1482,10 @@ fn synth_relative_mcx_n_dirty(num_controls: usize) -> Result<CircuitData, Circui
 ///
 /// A quantum circuit with :math:`n+1` qubits.
 #[cfg(feature = "py")]
-fn increment_1_dirty(n: u32, flag_add: bool) -> Result<CircuitData, CircuitDataError> {
+fn increment_1_dirty(n: u32, flag_add: bool) -> Result<CircuitData, MCXError> {
     if n.is_multiple_of(2) {
-        return Err(CircuitDataError::BitExceedsCapacity(
+        return Err(MCXError::ConstructionError(
             "increment_1_dirty_large requires an odd number of qubits.".to_string(),
-            n as usize,
         ));
     }
 
@@ -1667,10 +1688,10 @@ fn increment_2_dirty(n: u32, flag_add: bool) -> Result<CircuitData, CircuitDataE
 /// 1. Huang and Palsberg, *Compiling Conditional Quantum Gates without Using Helper Qubits*, PLDI (2024),
 ///    https://dl.acm.org/doi/10.1145/3656436.
 #[cfg(feature = "py")]
-pub fn synth_mcx_noaux_hp24(num_controls: usize) -> Result<CircuitData, CircuitDataError> {
+pub fn synth_mcx_noaux_hp24(num_controls: usize) -> Result<CircuitData, MCXError> {
     // Handle small cases explicitly.
     if num_controls <= 1 {
-        synth_mcx_explicit(num_controls)
+        Ok(synth_mcx_explicit(num_controls)?)
     } else {
         let n: usize = num_controls + 1;
         let mut circuit = CircuitData::with_capacity(n as u32, 0, 0, Param::Float(0.0))?;
