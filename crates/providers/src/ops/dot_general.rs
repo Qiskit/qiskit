@@ -335,8 +335,8 @@ fn numeric(dtype: DType) -> bool {
 
 /// An element type that the op computes in, with the products of stacks of matrices that it uses.
 trait Element: LinalgScalar {
-    /// Return the products of two stacks of matrices: `lhs[t]` times the transpose of `rhs[t]` for
-    /// each `t`, where `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
+    /// Return `lhs[t]` times the transpose of `rhs[t]` for each `t`, where
+    /// `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
     fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self>;
 }
 
