@@ -15,10 +15,15 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZero;
 
+#[cfg(feature = "py")]
 use numpy::{PyArray2, ToPyArray};
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::PyDict;
 
 use hashbrown::HashSet;
@@ -38,6 +43,7 @@ use super::dag::{InteractionKind, SabreDAG};
 use super::heuristic::{BasicHeuristic, DecayHeuristic, Heuristic, SetScaling};
 use super::layer::Layers;
 use super::vec_map::VecMap;
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 use crate::neighbors::Neighbors;
 use crate::target::{Target, TargetCouplingError};
@@ -355,9 +361,10 @@ impl RoutingTarget {
 ///
 /// Contains `None` when the target had all-to-all connectivity (in which case the two property
 /// methods [coupling_list] and [distance_matrix] also return `None`).
-#[pyclass]
-#[pyo3(name = "RoutingTarget", module = "qiskit._accelerate.sabre")]
+#[cfg(feature = "py")]
+#[pyclass(name = "RoutingTarget", module = "qiskit._accelerate.sabre")]
 pub struct PyRoutingTarget(pub Option<RoutingTarget>);
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyRoutingTarget {
     #[new]
@@ -417,6 +424,7 @@ impl PyRoutingTarget {
     }
 }
 
+#[cfg(feature = "py")]
 impl PyRoutingTarget {
     pub(crate) fn from_target(target: &Target) -> PyResult<Self> {
         let coupling = match target.coupling_graph() {
@@ -977,6 +985,7 @@ impl State {
 /// Returns:
 ///     A two-tuple of the newly routed :class:`.DAGCircuit`, and the layout that maps virtual
 ///     qubits to their assigned physical qubits at the *end* of the circuit execution.
+#[cfg(feature = "py")]
 #[pyfunction(name = "sabre_routing")]
 #[pyo3(signature=(dag, target, heuristic, initial_layout, num_trials, seed=None, run_in_parallel=None))]
 pub fn py_sabre_routing(
@@ -1009,7 +1018,7 @@ pub fn py_sabre_routing(
 
 pub fn sabre_routing(
     dag: &DAGCircuit,
-    target: &PyRoutingTarget,
+    target: &RoutingTarget,
     heuristic: &Heuristic,
     initial_layout: &NLayout,
     num_trials: usize,

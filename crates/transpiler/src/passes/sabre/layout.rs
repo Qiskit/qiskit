@@ -10,7 +10,9 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use hashbrown::HashSet;
@@ -21,11 +23,14 @@ use rand_pcg::Pcg64Mcg;
 use rayon_cond::CondIterator;
 use rustworkx_core::petgraph::graph::NodeIndex;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, PyDAGCircuit};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
 use qiskit_circuit::nlayout::NLayout;
 use qiskit_circuit::{BlocksMode, PhysicalQubit, VirtualQubit};
 use qiskit_util::getenv_use_multiple_threads;
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 use crate::neighbors::Neighbors;
 use crate::passes::disjoint_layout::DisjointLayoutError;
@@ -33,7 +38,9 @@ use crate::passes::{
     dense_layout,
     disjoint_layout::{self, DisjointSplit},
 };
-use crate::target::{PyTarget, Target, TargetCouplingError};
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
+use crate::target::{Target, TargetCouplingError};
 
 use super::dag::SabreDAG;
 use super::heuristic::Heuristic;
@@ -60,6 +67,7 @@ pub enum SabreLayoutError {
     DAGCircuit(#[from] DAGError),
 }
 
+#[cfg(feature = "py")]
 impl From<SabreLayoutError> for PyErr {
     fn from(value: SabreLayoutError) -> Self {
         match value {
@@ -77,6 +85,7 @@ impl From<SabreLayoutError> for PyErr {
     }
 }
 
+#[cfg(feature = "py")]
 #[allow(clippy::too_many_arguments)]
 #[pyfunction(name = "sabre_layout_and_routing")]
 #[pyo3(signature = (dag, target, heuristic, max_iterations, num_swap_trials, num_random_trials, seed=None, partial_layouts=vec![], skip_routing=false))]
