@@ -71,6 +71,18 @@ pub enum RXXEquivalent {
     CustomPython(Py<PyType>),
 }
 
+impl From<std::convert::Infallible> for RXXGateError {
+    fn from(value: std::convert::Infallible) -> Self {
+        match value {}
+    }
+}
+
+impl From<std::convert::Infallible> for ControlledUDecomposerError {
+    fn from(value: std::convert::Infallible) -> Self {
+        match value {}
+    }
+}
+
 /// Both variants are returned to Python as a gate class.
 #[cfg(feature = "type_stubs")]
 const RXX_EQUIVALENT_TYPE_HINT: pyo3::inspect::PyStaticExpr = pyo3::type_hint_subscript!(
@@ -78,16 +90,13 @@ const RXX_EQUIVALENT_TYPE_HINT: pyo3::inspect::PyStaticExpr = pyo3::type_hint_su
     pyo3::type_hint_identifier!("qiskit.circuit", "Gate")
 );
 
-impl RXXEquivalent {
-    #[cfg(not(feature = "py"))]
-    fn matrix(&self, param: f64) -> Array2<Complex64> {
-        match self {
-            Self::Standard(gate) => gate.matrix(&[Param::Float(param)]).unwrap(),
-        }
-    }
+#[cfg(feature = "py")]
+type MatrixResult = PyResult<Array2<Complex64>>;
+#[cfg(not(feature = "py"))]
+type MatrixResult = Result<Array2<Complex64>, std::convert::Infallible>;
 
-    #[cfg(feature = "py")]
-    fn matrix(&self, param: f64) -> PyResult<Array2<Complex64>> {
+impl RXXEquivalent {
+    fn matrix(&self, param: f64) -> MatrixResult {
         match self {
             Self::Standard(gate) => Ok(gate.matrix(&[Param::Float(param)]).unwrap()),
             #[cfg(feature = "py")]
@@ -229,9 +238,6 @@ impl TwoQubitControlledUDecomposer {
         // parameters (angle, 0, 0) for angle in [0, pi/2] but the user provided gate, i.e.
         // :code:`self.rxx_equivalent_gate(angle)` might produce the Weyl parameters
         // (scale * angle, 0, 0) where scale != 1. This is the case for the CPhase gate.
-        #[cfg(not(feature = "py"))]
-        let mat = self.rxx_equivalent_gate.matrix(self.scale * angle);
-        #[cfg(feature = "py")]
         let mat = self.rxx_equivalent_gate.matrix(self.scale * angle)?;
         let decomposer_inv =
             TwoQubitWeylDecomposition::new_inner(mat.view(), Some(DEFAULT_FIDELITY), None)?;
@@ -619,9 +625,6 @@ impl TwoQubitControlledUDecomposer {
                         }
                     }
                 };
-                #[cfg(not(feature = "py"))]
-                let mat = rxx_equivalent_gate.matrix(test_angle);
-                #[cfg(feature = "py")]
                 let mat = rxx_equivalent_gate.matrix(test_angle)?;
                 let decomp =
                     TwoQubitWeylDecomposition::new_inner(mat.view(), Some(DEFAULT_FIDELITY), None)?;
