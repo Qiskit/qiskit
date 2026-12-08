@@ -40,6 +40,7 @@ impl Pauli {
     /// The Paulis in index order: `I, X, Z, Y`.
     pub const INDEX_ORDER: [Self; 4] = [Self::I, Self::X, Self::Z, Self::Y];
 
+    /// Create a Pauli from bit 0 (X) and bit 1 (Z) of `v`. Higher bits are ignored.
     pub const fn from_u8(v: u8) -> Self {
         match v & 0x3 {
             0 => Self::I,
