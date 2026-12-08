@@ -42,14 +42,8 @@
 //!                                                                        └─────────┘
 
 use qiskit_mir::{
-    instruction::MirInstruction,
-    mir::Mir,
-    ops::{
-        MirOp,
-        pbc::{AngleType, Pauli, PauliRotation, PauliString},
-    },
-    qid::{QidInfo, QidList},
-    symbol_table::SymbolIdList,
+    ops::pbc::{AngleType, Pauli, PauliRotation, PauliString},
+    prelude::*,
 };
 #[test]
 fn construct_bell_mir() {
