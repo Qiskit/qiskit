@@ -24,8 +24,6 @@
 use std::io::{Cursor, Seek};
 use std::sync::Arc;
 
-use binrw::{BinRead, BinWrite};
-
 use ndarray::{ArcArrayD, ArrayD, IxDyn, arr0, array, s};
 use num_complex::{Complex32, Complex64};
 use qiskit_circuit::bit::{ClassicalRegister, QuantumRegister};
@@ -40,7 +38,7 @@ use qiskit_providers::ops::{
     Constant, Divide, DotDims, DotGeneral, Entropy, ErasedProgramOp, Mean, Multiply, Parity, Power,
     Remainder, ShotLoop, Split, Std, Subtract, Uniform, UniformInt, Variance,
 };
-use qiskit_providers::serialization::{format, program_writer, read_program_pack};
+use qiskit_providers::serialization::{read_program, write_program};
 use qiskit_providers::tensor::{
     BitTensor, DType, Dim, KeyTensor, PrngKind, Tensor, TensorType, dim_shape,
 };
@@ -832,20 +830,9 @@ fn test_roundtrip_serialization() {
     for (name, prog) in programs(true).into_iter() {
         let buf: Vec<u8> = Vec::new();
         let mut buf = Cursor::new(buf);
-        let progr_data = program_writer(&prog, None).unwrap();
-        for func in &progr_data.functions {
-            for inst in &func.instructions {
-                let buf: Vec<u8> = Vec::new();
-                let mut buf = Cursor::new(buf);
-                inst.write_be(&mut buf).unwrap();
-                buf.seek(std::io::SeekFrom::Start(0)).unwrap();
-                format::ProgramInstructionPack::read_be(&mut buf).unwrap();
-            }
-        }
-        progr_data.write_be(&mut buf).unwrap();
+        write_program(&prog, &mut buf, None).unwrap();
         buf.seek(std::io::SeekFrom::Start(0)).unwrap();
-        let pack = format::ProgramHeader::read_be(&mut buf).unwrap();
-        let result = read_program_pack(pack).unwrap();
+        let result = read_program(&mut buf).unwrap();
         assert_same_program(name, &prog, &result);
     }
 }

@@ -12,8 +12,8 @@
 
 mod data_tree;
 pub mod format;
+mod interface;
 mod reader;
 mod writer;
 
-pub use reader::read_program_pack;
-pub use writer::program_writer;
+pub use interface::{read_program, write_program};

@@ -57,6 +57,8 @@ pub enum QuantumProgramReadError {
     ShotLoopError(#[from] ShotLoopError),
     #[error(transparent)]
     BitTensorError(#[from] NewBitTensorError),
+    #[error(transparent)]
+    BinRwError(#[from] binrw::Error),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {

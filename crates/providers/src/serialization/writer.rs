@@ -43,6 +43,8 @@ pub enum ProgramWriteError {
     InvalidOperation(String),
     #[error(transparent)]
     CircuitDataError(#[from] CircuitDataError),
+    #[error(transparent)]
+    BinRwError(#[from] binrw::Error),
 }
 
 fn tensor_to_pack(tensor: &Tensor) -> TensorPack {
@@ -487,7 +489,7 @@ mod test {
     use crate::DataTree;
     use crate::ProgramFunction;
     use crate::ops::Add;
-    use crate::serialization::read_program_pack;
+    use crate::serialization::read_program;
     use crate::tensor::{PauliTensor, Tensor};
     use binrw::{BinRead, BinWrite};
     use std::io::Seek;
@@ -533,8 +535,7 @@ mod test {
             .write_be(&mut buf)
             .unwrap();
         buf.seek(std::io::SeekFrom::Start(0)).unwrap();
-        let pack = ProgramHeader::read_be(&mut buf).unwrap();
-        let result = read_program_pack(pack).unwrap();
+        let result = read_program(&mut buf).unwrap();
         assert_eq!(
             result.eval(DataTree::Leaf(Tensor::from([3.0]))).unwrap(),
             program.eval(DataTree::Leaf(Tensor::from([3.0]))).unwrap()
