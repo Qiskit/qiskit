@@ -147,7 +147,7 @@ impl TargetBuilder {
     }
 
     /// Adds a group of qubits in the [`Target`] that must be measured together
-    /// to the list of concurrent measurements e.g. `[[0, 1], [2, 3, 4]]`.
+    /// to the list of concurrent measurements e.g. `[0, 1]` and `[2, 3, 4]` etc.
     pub fn concurrent_measurements<T: IntoIterator<Item = PhysicalQubit>>(
         mut self,
         concurrent_measurements: T,
