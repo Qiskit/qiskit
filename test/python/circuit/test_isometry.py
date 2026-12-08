@@ -170,7 +170,7 @@ class TestIsometry(QiskitTestCase):
         self.assertEqual(gate.num_qubits, total_qubits)
         qc.append(gate, qc.qubits)
 
-        qc = transpile(qc, basis_gates=["u1", "u3", "u2", "cx", "id"])
+        qc = transpile(qc, basis_gates=["u", "cx"])
         unitary = Operator(qc).data
         iso_from_circuit = unitary[0 : 2**num_q_output, 0 : 2**num_q_input]
 
