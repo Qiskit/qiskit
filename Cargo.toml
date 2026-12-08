@@ -104,3 +104,10 @@ unsafe_op_in_unsafe_fn = "deny"
 [profile.release]
 lto = 'fat'
 codegen-units = 1
+
+# Profile used for integration tests, which we run in a release-like mode.
+[profile.integration]
+inherits = "release"
+debug = true
+debug-assertions = true
+overflow-checks = true

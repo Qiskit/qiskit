@@ -76,7 +76,9 @@ jobs:
 
       - name: Generate rust test coverage report
         run: |
-          cargo test
+          set -e
+          cargo test --lib --bins --examples --all-features
+          cargo test --profile integration --test '*' --all-features
         env:
           RUSTFLAGS: "-Cinstrument-coverage -Cincremental=false"
           LLVM_PROFILE_FILE: "qiskit-%p-%m.profraw"

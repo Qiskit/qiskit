@@ -942,37 +942,52 @@ more detailed analysis, such as potentially running under [miri](#Unsafe code an
 should not be used in lieu of C tests, it is still required that all public interfaces added to
 C are exercised via the C tests.
 
-To provide Rust unit testing, we use `cargo test`. Rust tests are
-integrated directly into the Rust file being tested within a `tests` module.
-Functions decorated with `#[test]` within these modules are built and run
-as tests.
+Qiskit uses two primary types of Rust test:
 
-```rust
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn my_first_test() {
-        assert_eq!(2, 1 + 1);
-    }
-}
-```
+* **unit tests**, which are placed inline in the Rust code in a private module like
 
-For more detailed guidance on how to write Rust tests, you can refer to the Rust
-documentation's [guide on writing tests](https://doc.rust-lang.org/book/ch11-01-writing-tests.html).
+  ```rust
+  #[cfg(test)]
+  mod tests {
+      #[test]
+      fn multiply_six_by_nine() {
+          assert_eq!(6 * 9, 42, "so long, and thanks for all the fish");
+      }
+  }
+  ```
 
-Rust tests are run separately from the Python and C tests. To run the tests you can simply invoke
-`cargo test`.
+  These should typically be fast to run because they will be run in debug mode. They can access
+  private internals of the modules they are defined in, if needed.  These tests also run under
+  `miri` (see below).
 
-```bash
-cargo test --all-features
-```
+  Run only the unit tests with
 
-If you want to run the tests for a single [crate](https://doc.rust-lang.org/book/ch07-01-packages-and-crates.html)
-you can either change your working directory to that crate and run `cargo test`.
+  ```bash
+  cargo test --lib --bins --all-features
+  ```
+
+* **integration tests**, which are placed in a `tests` directory _next to_ the `src` directory of
+  the relevant crate.
+
+  These must use the public interface of the crate only, but are typically run in a custom
+  `release`-like profile (`--profile integration`) that uses a high optimization level, but leaves
+  in debug assertions and overflow checks.  These tests should be used for expensive tests and for
+  cross-crate testing.
+
+  Run only the integration tests with
+
+  ```bash
+  cargo test --profile integration --test '*' --all-features
+  ```
+
+Some crates also have an `examples` directory, which is typically used for demonstrating how code
+should be used and ensuring that certain patterns of code compiles.  These examples can print out
+messages, and do not need to contain any testing assertions.  Use the `--example` flag to `cargo
+test` with additional suitable selectors to run the example you are interested in.
 
 ### Unsafe code and Miri
 
-Any `unsafe` code added to the Rust logic should be exercised by Rust-space
+Any `unsafe` code added to the Rust logic should be exercised by Rust-space unit
 tests, in addition to the more complete Python test suite.  In CI, we run the
 Rust test suite under [Miri](https://github.com/rust-lang/miri) as an
 undefined-behavior sanitizer.
@@ -992,7 +1007,7 @@ rustup install "$(tools/miri.bash -t)" --component miri
 After the toolchain is installed, run
 
 ```bash
-tools/miri.bash
+tools/miri.bash -- --lib --bins
 ```
 
 You can force a different toolchain by setting the `RUSTUP_TOOLCHAIN`
