@@ -256,20 +256,25 @@ fn build_functions(
                                 dtype,
                                 expressions,
                                 symbols,
-                            } => Box::new(BindParameters::new(
-                                expressions
-                                    .into_iter()
-                                    .map(|expression_pack| {
-                                        let mut data = QPYReadData::new_with_version(18)?;
-                                        unpack_parameter_expression(&expression_pack, &mut data)
-                                    })
-                                    .collect::<Result<Vec<ParameterExpression>, QpyError>>()?,
-                                symbols
-                                    .into_iter()
-                                    .map(|symbol_pack| unpack_symbol(&symbol_pack))
-                                    .collect(),
-                                dtype.into(),
-                            )?),
+                            } => {
+                                let mut qpy_read_data = QPYReadData::new_with_version(18)?;
+                                Box::new(BindParameters::new(
+                                    expressions
+                                        .into_iter()
+                                        .map(|expression_pack| {
+                                            unpack_parameter_expression(
+                                                &expression_pack,
+                                                &mut qpy_read_data,
+                                            )
+                                        })
+                                        .collect::<Result<Vec<ParameterExpression>, QpyError>>()?,
+                                    symbols
+                                        .into_iter()
+                                        .map(|symbol_pack| unpack_symbol(&symbol_pack))
+                                        .collect(),
+                                    dtype.into(),
+                                )?)
+                            }
                         };
                         out.add_boxed_op(op, &operands)?;
                     }
