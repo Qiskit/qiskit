@@ -16,7 +16,7 @@ It also contains a transpiler that supports optimizing quantum circuits, and a q
 
 Qiskit provides two public APIs: a Python API and a C API. The Python API is the primary interface and prior to Qiskit 2.0 was the only public API available
 for Qiskit. The C API is designed to provide direct access to Qiskit's internal data model (which is written in Rust). The C API can be consumed as either a
-shared library (`libqiskit.so`) for standalone use, or from its embedding in the `qiskit` Python package [for writing Python extension modules](https://quantum.cloud.ibm.com/docs/guides/c-extension-for-python).
+shared library (`libqiskit.so`) for standalone use, or from its embedding in the `qiskit` Python package [for writing Python extension modules](https://quantum.cloud.ibm.com/docs/qiskit/c-extension-for-python).
 
 For more details on how to use Qiskit, refer to the documentation located here:
 
@@ -35,7 +35,7 @@ pip install qiskit
 
 Pip will handle all dependencies automatically and you will always install the latest (and well-tested) version.
 
-To install from source, follow the instructions in the [documentation](https://quantum.cloud.ibm.com/docs/guides/install-qiskit-source).
+To install from source, follow the instructions in the [documentation](https://quantum.cloud.ibm.com/docs/qiskit/install-qiskit-source).
 
 ### Standalone C library
 
@@ -51,7 +51,7 @@ make c
 This will compile the C library and put the `dist/c` directory in the root of the repository which will contain the shared library and C headers for
 the library.
 
-You can refer to the [documentation](https://quantum.cloud.ibm.com/docs/guides/install-c-api) on installing the C API for more details and how to
+You can refer to the [documentation](https://quantum.cloud.ibm.com/docs/qiskit/install-c-api) on installing the C API for more details and how to
 use the built library.
 
 ## Create your first quantum program in Qiskit

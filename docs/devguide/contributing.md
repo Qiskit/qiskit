@@ -24,6 +24,8 @@ community in this goal.
   * [Testing Rust components](#testing-rust-components)
     * [Using a custom venv instead of tox](#using-a-custom-venv-instead-of-tox)
     * [Calling Python from Rust tests](#calling-python-from-rust-tests)
+  * [Testing the C API](#testing-the-c-api)
+  * [Testing C API extension modules](#testing-c-api-extension-modules)
 * [Style and Lint](#style-and-lint)
 * [Building API docs locally](#building-api-docs-locally)
   * [Troubleshooting docs builds](#troubleshooting-docs-builds)
@@ -159,7 +161,7 @@ See the subsections below for more detail on
 ### Programming-language versions
 
 > [!NOTE]
-> More detail on OS support can be found in the [Qiskit installation guide](https://quantum.cloud.ibm.com/docs/guides/install-qiskit#operating-system-support).
+> More detail on OS support can be found in the [Qiskit installation guide](https://quantum.cloud.ibm.com/docs/qiskit/install-qiskit#operating-system-support).
 
 At runtime, only Python is required, not Rust.  Any release of
 the Python-space `qiskit` package (such as v2.5.2) supports all versions of CPython that had active security support at the time of the first release in that minor series (v2.5.0, in this example).
@@ -205,6 +207,11 @@ interaction](#advanced-build-system-interaction).
 
   Corresponds to the negation of the Rust feature `cache_pygates`.
 
+* `QISKIT_NO_TYPE_STUBS`: if set to `1`, do not generate the type stubs (`.pyi` files) for the
+  compiled extension module `qiskit._accelerate`.  By default, the build embeds PyO3's
+  introspection data in the library and generates the stubs from it with
+  `maturin --generate-stubs`.  This corresponds to the negation of the Rust feature `type_stubs`.
+
 * `QISKIT_ALLOW_AUTOMATIC_RUST_INSTALLATION`: if set to `1`, this permits (but does not force) the
   underlying build system to install a Rust toolchain if necessary.  Qiskit's build backend
   suppresses this automatic behavior by default so that it is opt in rather than opt out.  This will
@@ -235,11 +242,15 @@ pip install --group build
 
 The following `maturin` commands may be useful:
 
-- `maturin develop [--release] --skip-install`: rebuild _only_ the Rust extension module, without
-  otherwise modifying the Python environment.
+- `maturin develop [--release] [--generate-stubs] --skip-install`: rebuild _only_ the Rust
+  extension module, without otherwise modifying the Python environment.
 
   You can use the `-F`/`--features` option to change the features passed to `pyext`.  Note that
   setting this overrides the defaults set in `pyproject.toml`'s `tool.maturin.features`.
+
+  Include `--generate-stubs` when you add or change Python bindings.  It regenerates the type stubs
+  in `qiskit/_accelerate/`.  It needs the `type_stubs` feature, so keep `type_stubs` in `-F`
+  if you are also modifying the feature list.
 
 ## Issues and pull requests
 
@@ -422,7 +433,7 @@ suggested changes, if you particularly like something!
 
 #### What to focus on in review
 
-* Is everything in [the PR checklist](#pull-request-checklist) done?
+* Is everything in [the PR checklist](#pull-request-author-checklist) done?
 
 * Are any new public APIs easy to use, well documented, and consistent with
   other parts of the Qiskit API?
@@ -975,7 +986,7 @@ the Miri component, prior to running the script in "test" mode.  You might do
 this as:
 
 ```bash
-rustup install "$(tools/miri.bash -t)" --components miri
+rustup install "$(tools/miri.bash -t)" --component miri
 ```
 
 After the toolchain is installed, run
@@ -1052,6 +1063,30 @@ int test_FILE_NAME()
 }
 ```
 
+### Testing C API extension modules
+
+The directory `test/capi_extension/` contains Python packages that use the
+Qiskit C API in the same way as a downstream [Python extension
+module](https://quantum.cloud.ibm.com/docs/qiskit/c-extension-for-python).
+Each package is a subdirectory and its tests are in its `tests/` subdirectory.
+
+A package must be built against the Qiskit installed in your active environment,
+so install it without build isolation.  Its build requirements must already be
+installed.  The `test` dependency group includes `setuptools` for this purpose.
+To build and test the `qk_smoke` package, run
+
+```bash
+pip install --no-build-isolation --no-deps test/capi_extension/qk_smoke
+python -P -m unittest discover -s test/capi_extension/qk_smoke/tests -v
+```
+
+With `-P`, the working directory is not added to `sys.path`.  This is needed
+when Qiskit is not installed in editable mode.
+
+setuptools does not recompile the extension when only the Qiskit headers have
+changed.  Delete the `build/` directory of the package to force a rebuild.
+
+
 ## Style and lint
 
 Qiskit uses three tools for Python code formatting and lint checking. The
@@ -1079,6 +1114,10 @@ pip install --group lint
 After this, `ruff` and `black` will be available and can be run from the command line. See
 [`tox.ini`](tox.ini) for how `tox` invokes them.
 
+The type stubs for `qiskit._accelerate` are generated by the build into `qiskit/_accelerate/`.
+If you modify or add Python bindings, the stubs may become out of date and you must rebuild 
+them (e.g. with `pip install .`) before they can be linted, unless using `tox`.
+
 ### Rust style and lint
 
 For formatting and lint checking Rust code, you'll need to use different tools than you would for Python. Qiskit uses [rustfmt](https://github.com/rust-lang/rustfmt) for
@@ -1090,6 +1129,9 @@ cargo clippy --all-targets --all-features -- -D warnings
 ```
 
 Rust lint and formatting checks are included in the `tox -elint` command. For CI to pass you will need both checks to pass without any warnings or errors. Note that this command checks the code but won't apply any modifications, if you need to update formatting, you'll need to run `cargo fmt`.
+
+Additionally, CI runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) to validate the Rust dependencies comply with project policies. You can run this locally with `cargo deny check bans licenses sources` which may
+require installing cargo deny if you haven't already with `cargo install --locked cargo-deny`. Typically running this will only be necessary if you are modifying the Rust dependencies in a change.
 
 ### C style and lint
 
@@ -1219,31 +1261,58 @@ def test_method2(self):
 
 ## Using dependencies
 
-We distinguish between "requirements" and "optional dependencies" in Qiskit.
-A requirement is a package that is absolutely necessary for core functionality in Qiskit, such as NumPy or SciPy.
-An optional dependency is a package that is used for specialized functionality, which might not be needed by all users.
-If a new feature has a new dependency, it is almost certainly optional.
+Software dependencies and their considerations vary significantly between Rust and Python, because
+they are linked and installed differently.
 
+Python dependencies are imported at runtime, and we have little control over what other packages a
+user will install in the same virtual environment.  As a library designed for extension, we have to
+permit as wide a range of installation environments as possible.
 
-### Version support policy
+Rust dependencies are linked statically at build time, and most are not visible to end users.  We
+have a lot more freedom to add dependencies and hard-pin versions for repeatability.
+
+### Version-support policy
 
 For Python-space dependencies, Qiskit follows [the scientific-computing standard SPEC 0](https://scientific-python.org/specs/spec-0000/).
 In short: Qiskit will require versions of NumPy and SciPy that are at least two years old.
-For packages not covered by SPEC 0, the requirements must be satisfiable with published binary artifacts from PyPI for all supported Python versions on [all platforms with tier 1 and tier 2 support](https://quantum.cloud.ibm.com/docs/guides/install-qiskit#operating-system-support).
+For packages not covered by SPEC 0, the requirements must be satisfiable with published binary artifacts from PyPI for all supported Python versions on [all platforms with tier 1 and tier 2 support](https://quantum.cloud.ibm.com/docs/qiskit/install-qiskit#operating-system-support).
 
 Python dependencies that are optional at runtime, only used during the build, or only used during the development process are not constrained.
 Qiskit supports all versions of CPython that are not end of life, which is wider than the minimum SPEC 0 support.
 
 Rust dependencies are not constrained, other than by the platform support requirements and minimum supported Rust version of the repository.
 
-### Adding a requirement
+### Licensing
+
+All dependencies, including transitive dependencies, must have a licence that is compatible with
+its use in Qiskit.
+
+This is *strict* in Rust, because the dependencies are statically linked and distributed with
+Qiskit; the `cargo-deny` CI action will prevent you from adding incompatible packages (and specific
+versions).  All code must be covered by an explicitly allowed license in the `deny.toml`
+configuration.
+
+In Python, the licensing concerns are best effort only, because we cannot know the exact environment
+a user installs, we are not the distributor of those components, and the definition of "linking"
+between Python packages is less clear.  Regardless, do not directly require code that is
+incompatible for inclusion in an Apache-2.0-licensed project (for example, any GPL version).
+
+### Python dependencies
+
+We distinguish between "requirements" and "optional dependencies" in Qiskit.
+A requirement is a package that is absolutely necessary for core functionality in Qiskit, such as NumPy or rustworkx.
+An optional dependency is a package that is used for specialized functionality, which might not be needed by all users.
+If a new feature has a new dependency, it is almost certainly optional.
+
+
+#### Adding a requirement
 
 Any new requirement must have broad system support; it needs to be supported on all the Python versions and operating systems that qiskit supports.
 It also cannot impose many version restrictions on other packages.
 Users often install qiskit into virtual environments with many different packages in, and we need to ensure that neither we, nor any of our requirements, conflict with their other packages.
 When adding a new requirement, you must add it to [`pyproject.toml`](pyproject.toml) in the `project.dependencies` key, following the [version-support policy](#version-support-policy).
 
-### Adding an optional dependency
+#### Adding an optional dependency
 
 A new feature can also use an "optional dependency", if the feature is not critical to all Qiskit
 users, and the dependency cannot be made a requirement.  These optional dependencies can have
@@ -1268,6 +1337,37 @@ To add an optional dependency, you should:
 You must not have a top-level `import` of an optional dependency, even with `try`/`except` idiom for
 attempting imports; these tend to make `import qiskit` sluggish.
 
+
+### Rust dependencies
+
+Rust dependencies are statically linked, and are consequently distributed in both source form (in
+`sdist`s) and binary form (in the Python wheels, or in `libqiskit`).
+You must abide by the licensing restrictions in the previous sections.
+
+There is no meaningful distinction between "requirements" and "optionals" in Rust for us, because we
+distribute binary artifacts and do not have a first-class Rust interface.
+
+However, since dependencies are precisely locked, and statically linked, you are free to require
+highly specific versions.
+Considerations:
+
+* Downstream users of Qiskit may need to audit all dependencies.  Be considerate: do not introduce
+  dependencies with huge transitive requirements without a strong reason, and do not introduce tiny
+  dependencies that could trivially have an in-house implementation.
+
+* Check that the dependency is actively developed (or there is a justification that it is not), and
+  that the development process seems sane (for example, it's not a one-person AI-slop job).
+
+* Roughly check to see if the dependency has significant security issues.  For example, if it has
+  large amounts of `unsafe` code, we need a justification for why it is safer to use this crate than
+  an alternative.
+
+* The dependency must be compatible with our MSRV for a reasonable time frame.  Dependencies that
+  require a close-to-`stable` release (or even worse: `nightly`) are typically inappropriate,
+  because we will always be using unsupported versions.
+
+* Ideally, try to be semver-permissive in `Cargo.toml` and lock a precise version in `Cargo.lock`;
+  this makes it easier to keep up-to-date.
 
 
 ## Dealing with the git blame ignore list

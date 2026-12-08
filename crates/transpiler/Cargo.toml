@@ -66,3 +66,4 @@ cache_pygates = [
     "qiskit-circuit/cache_pygates",
     "qiskit-synthesis/cache_pygates",
 ]
+type_stubs = ["pyo3/experimental-inspect"]
