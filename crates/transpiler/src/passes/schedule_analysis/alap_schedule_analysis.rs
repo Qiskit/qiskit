@@ -10,12 +10,18 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use super::TimeOps;
-use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations, ScheduleAnalysisError};
+#[cfg(feature = "py")]
+use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations};
+use crate::passes::schedule_analysis::{ScheduleAnalysisError, TimeOps};
 use hashbrown::HashMap;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
-use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit, Wire};
-use qiskit_circuit::operations::{OperationRef, PyInstruction, PyOpKind, StandardInstruction};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, Wire};
+use qiskit_circuit::operations::{OperationRef, StandardInstruction};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::{PyInstruction, PyOpKind};
 use qiskit_circuit::{Clbit, Qubit};
 use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::prelude::NodeIndex;
@@ -67,12 +73,19 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
             .ok_or_else(|| ScheduleAnalysisError::MissingDuration(node_index.index()))?;
 
         let op_view = op.op.view();
+        #[cfg(feature = "py")]
         let is_gate_or_delay = matches!(
             op_view,
             OperationRef::PyCustom(PyInstruction {
                 kind: PyOpKind::Gate,
                 ..
             }) | OperationRef::StandardGate(_)
+                | OperationRef::StandardInstruction(StandardInstruction::Delay(_))
+        );
+        #[cfg(not(feature = "py"))]
+        let is_gate_or_delay = matches!(
+            op_view,
+            OperationRef::StandardGate(_)
                 | OperationRef::StandardInstruction(StandardInstruction::Delay(_))
         );
 
@@ -139,7 +152,6 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
     Ok(result)
 }
 
-#[pyfunction]
 /// Runs the ALAPSchedule analysis pass on dag.
 ///
 /// Args:
@@ -150,6 +162,8 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
 /// Returns:
 ///     PyDict: A dictionary mapping each DAGOpNode to its scheduled start time.
 ///
+#[pyfunction]
+#[cfg(feature = "py")]
 #[pyo3(name = "alap_schedule_analysis", signature= (dag, clbit_write_latency, node_durations))]
 fn py_run_alap_schedule_analysis(
     dag: &PyDAGCircuit,
@@ -175,6 +189,7 @@ fn py_run_alap_schedule_analysis(
     Ok(node_durations)
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",
