@@ -43,33 +43,32 @@ pub enum MergeCollectsError {
 
 pub type Result<T> = std::result::Result<T, MergeCollectsError>;
 
-/// Fuse every pair of collects that meet along a wire in place.
+/// Merge every pair of collects that meet along a wire in place.
 pub fn merge_collects(dag: &mut DAGCircuit) -> Result<()> {
-    on_every_box(dag, &mut fuse_in_scope)
+    on_every_box(dag, &mut merge_in_scope)
 }
 
-/// Fuse collects in one scope.
+/// Merge collects in one scope.
 ///
-/// Two adjacent on every wire they share are one synthesis layer and compose into one over the
-/// wires of both. Two sharing no wire are left alone. Swept to a fixed point, which terminates
-/// because each merge removes a collect.
-fn fuse_in_scope(dag: &mut DAGCircuit) -> Result<()> {
-    while fuse_one_sweep(dag)? {}
+/// Collects that are adjacent on their shared wires can be merged into a single synthesis layer
+/// over the union of their wires.
+fn merge_in_scope(dag: &mut DAGCircuit) -> Result<()> {
+    while merge_one_sweep(dag)? {}
     Ok(())
 }
 
-/// One forward sweep, reporting whether anything merged.
-fn fuse_one_sweep(dag: &mut DAGCircuit) -> Result<bool> {
+/// A forward sweep that reports whether anything merged.
+fn merge_one_sweep(dag: &mut DAGCircuit) -> Result<bool> {
     let mut merged = false;
     for start in collectors(dag).collect::<Vec<_>>() {
-        // A merge replaces both of its nodes, so an index from the start of the sweep may be gone
+        // A merge replaces both nodes, so an index from the start of the sweep may be gone
         // and the survivor's index moves with each merge.
         if !is_collect(dag, start) {
             continue;
         }
         let mut node = start;
-        while let Some(fusion) = fusable_successor(dag, node) {
-            node = merge(dag, node, fusion)?;
+        while let Some(plan) = mergeable_successor(dag, node) {
+            node = merge(dag, node, plan)?;
             merged = true;
         }
     }
@@ -85,7 +84,7 @@ fn is_collect(dag: &DAGCircuit, node: NodeIndex) -> bool {
 }
 
 /// What merging a collect with the one after it would produce.
-struct Fusion {
+struct MergePlan {
     /// The collect that goes.
     next: NodeIndex,
     /// The wires of both, in circuit order.
@@ -97,7 +96,7 @@ struct Fusion {
 }
 
 /// The merge `node` may make with the collect just after it, if there is one.
-fn fusable_successor(dag: &DAGCircuit, node: NodeIndex) -> Option<Fusion> {
+fn mergeable_successor(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
     let mut candidates: Vec<NodeIndex> = Vec::new();
     for wire in wires_of(dag, node) {
         let Some(next) = next_on_wire(dag, node, *wire, Direction::Forward) else {
@@ -109,11 +108,11 @@ fn fusable_successor(dag: &DAGCircuit, node: NodeIndex) -> Option<Fusion> {
     }
     candidates
         .into_iter()
-        .find_map(|next| fusion_with(dag, node, next))
+        .find_map(|next| merge_plan_with(dag, node, next))
 }
 
 /// The merge of the collect at `node` with the one at `next`, if the two are one synthesis layer.
-fn fusion_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Fusion> {
+fn merge_plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<MergePlan> {
     // There is no merge unless `next` is a collect too.
     as_collect(dag.dag()[next].unwrap_operation())?;
     // Adjacent on every wire they share. Any content between them means the two are not one
@@ -128,7 +127,7 @@ fn fusion_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Fus
     }
     let frame = union_wires(dag, node, next);
     let (synth, factorization) = merged_synth(dag, node, next, &frame)?;
-    Some(Fusion {
+    Some(MergePlan {
         next,
         frame,
         synth,
@@ -278,13 +277,13 @@ fn merged_content(
 }
 
 /// Contract the two collects into one spanning the wires of both.
-fn merge(dag: &mut DAGCircuit, node: NodeIndex, fusion: Fusion) -> Result<NodeIndex> {
-    let Fusion {
+fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeIndex> {
+    let MergePlan {
         next,
         frame,
         synth,
         factorization,
-    } = fusion;
+    } = plan;
     let op = PackedOperation::from_custom_operation(Box::new(merged_content(
         dag,
         node,
@@ -338,10 +337,6 @@ pub(crate) mod tests {
     use qiskit_circuit::operations::Param;
     use qiskit_circuit::packed_instruction::PackedInstruction;
 
-    /// A synth with a template on `width` qubits and nothing else, for test use.
-    ///
-    /// Qiskit ships one single-qubit synth, so this is the only way to reach a template wider than
-    /// one qubit or a second synth to differ from.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct TestSynth {
         name: &'static str,
@@ -491,7 +486,7 @@ pub(crate) mod tests {
         });
         assert_eq!(collectors(&dag).count(), 2);
 
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         assert_eq!(
             only_collect(&dag),
@@ -511,7 +506,7 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -528,7 +523,7 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -544,12 +539,12 @@ pub(crate) mod tests {
         });
 
         let before = collect_spans(&dag);
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(collect_spans(&dag), before);
     }
 
     #[test]
-    fn test_a_twirls_own_pair_is_never_fused_but_the_collects_no_emit_separates_are() {
+    fn test_a_twirls_own_pair_is_never_merged_but_the_collects_no_emit_separates_are() {
         let mut dag = lower_annotations(&circuit(1, |b| {
             rzrx_box(
                 b,
@@ -565,14 +560,14 @@ pub(crate) mod tests {
         assert_eq!(before.len(), 4, "a collect on each side of each box");
         let total: usize = before.iter().map(Vec::len).sum();
 
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         let after = steps(&dag);
         assert_eq!(after.len(), 3, "a layer per twirl half, shared: {after:?}");
         assert_eq!(
             after.iter().map(Vec::len).sum::<usize>(),
             total,
-            "the same content, redistributed: a dressing is derived so fusing moves nothing"
+            "the same content, redistributed: a dressing is derived so merging moves nothing"
         );
         assert_eq!(
             after,
@@ -591,7 +586,7 @@ pub(crate) mod tests {
         .expect("two twirled boxes with an entangler between them lower");
 
         let before = steps(&dag).len();
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(
             steps(&dag).len(),
             before,
@@ -611,10 +606,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_fusing_is_idempotent() {
+    fn test_merging_is_idempotent() {
         let mut dag =
             lower_annotations(&circuit(1, |b| plain_box(b, &[0]))).expect("a twirled box lowers");
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         let once = steps(&dag);
         merge_collects(&mut dag).expect("a second pass runs");
         assert_eq!(steps(&dag), once, "a second pass changes nothing");
@@ -642,13 +637,13 @@ pub(crate) mod tests {
             "three boxes, two sides, one full-width collect each"
         );
 
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         assert_eq!(collectors(&dag).count(), 4, "four layers, not six");
     }
 
     #[test]
-    fn test_collects_that_synthesize_differently_do_not_fuse() {
+    fn test_collects_that_synthesize_differently_do_not_merge() {
         let row = |synths: [Arc<dyn Synth>; 2]| {
             let mut dag = circuit(1, |b| {
                 for synth in synths {
@@ -656,7 +651,7 @@ pub(crate) mod tests {
                 }
             });
             assert_eq!(collectors(&dag).count(), 2, "two collects to try");
-            merge_collects(&mut dag).expect("the collects fuse");
+            merge_collects(&mut dag).expect("the collects merge");
             collectors(&dag).count()
         };
 
@@ -687,7 +682,7 @@ pub(crate) mod tests {
             vec![vec![1], vec![1], vec![1, 2], vec![1, 2]]
         );
 
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         assert_eq!(
             collect_spans(&dag),
@@ -709,7 +704,7 @@ pub(crate) mod tests {
             vec![vec![1, 2], vec![1, 2], vec![2, 3], vec![2, 3]]
         );
 
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         assert_eq!(
             collect_spans(&dag),
@@ -727,7 +722,7 @@ pub(crate) mod tests {
         .expect("two boxes on separate wires lower");
 
         let before = collect_spans(&dag);
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -745,7 +740,7 @@ pub(crate) mod tests {
         .expect("two overlapping boxes with an entangler between them lower");
 
         let before = collect_spans(&dag);
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
         assert_eq!(
             collect_spans(&dag),
             before,
@@ -795,7 +790,7 @@ pub(crate) mod tests {
             put_gathering_collect(b, &[0, 1], &[(0, StandardGate::H), (1, StandardGate::S)]);
             put_gathering_collect(b, &[0, 1], &[(1, StandardGate::T)]);
         });
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         let survivors: Vec<NodeIndex> = collectors(&dag).collect();
         assert_eq!(survivors.len(), 1);
@@ -816,7 +811,7 @@ pub(crate) mod tests {
             put_gathering_collect(b, &[0, 1], &[(0, StandardGate::H)]);
             put_gathering_collect(b, &[1, 2], &[(0, StandardGate::T)]);
         });
-        merge_collects(&mut dag).expect("the collects fuse");
+        merge_collects(&mut dag).expect("the collects merge");
 
         let survivors: Vec<NodeIndex> = collectors(&dag).collect();
         assert_eq!(survivors.len(), 1);
