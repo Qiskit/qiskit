@@ -34,9 +34,8 @@ use qiskit_synthesis::two_qubit_decompose::{
 pub enum Split2QUnitariesError {
     #[error(transparent)]
     DAGCircuit(#[from] DAGError),
-    // TODO: Replace with Rust-native error
     #[error(transparent)]
-    WeylDecomposition(WeylDecompositionError),
+    WeylDecomposition(#[from] WeylDecompositionError),
 }
 
 impl From<Split2QUnitariesError> for PyErr {
