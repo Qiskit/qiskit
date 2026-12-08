@@ -50,9 +50,8 @@ impl TraceToFidelity for Complex64 {
 #[pyo3(name = "trace_to_fid")]
 /// Average gate fidelity is :math:`Fbar = (d + |Tr (Utarget \\cdot U^dag)|^2) / d(d+1)`
 /// M. Horodecki, P. Horodecki and R. Horodecki, PRA 60, 1888 (1999)
-pub fn py_trace_to_fid(trace: Complex64) -> PyResult<f64> {
-    let fid = trace.trace_to_fid();
-    Ok(fid)
+fn py_trace_to_fid(trace: Complex64) -> f64 {
+    trace.trace_to_fid()
 }
 
 #[cfg(feature = "py")]
