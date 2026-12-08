@@ -237,6 +237,22 @@ class TestPauliProperties(QiskitTestCase):
         pauli[qubits] = value
         self.assertEqual(str(pauli), target)
 
+    @data(
+        ("IIYI", [1], "I", "IIII"),
+        ("IIYI", 1, "Y", "IIYI"),
+        ("-iYXY", [0, 2], "ZZ", "-iZXZ"),
+        ("YIY", [2, 0], "XY", "YIX"),
+        ("YYY", slice(None, None, None), "iXZY", "iXZY"),
+    )
+    @unpack
+    def test_setitem_overwrite_y(self, label, qubits, value, target):
+        """Test __setitem__ keeps the right phase when it overwrites Y factors."""
+        pauli = Pauli(label)
+        pauli[qubits] = value
+        self.assertEqual(str(pauli), target)
+        self.assertEqual(pauli, Pauli(target))
+        np.testing.assert_allclose(pauli.to_matrix(), Pauli(target).to_matrix())
+
     def test_insert(self):
         """Test insert method"""
         pauli = Pauli("III")
