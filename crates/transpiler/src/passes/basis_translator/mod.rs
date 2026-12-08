@@ -36,7 +36,7 @@ use qiskit_circuit::parameter::symbol_expr::SymbolExpr;
 use qiskit_circuit::parameter::symbol_expr::Value;
 use qiskit_circuit::{
     BlocksMode, VarsMode,
-    dag_circuit::{DAGCircuit, DAGCircuitBuilder, NodeType},
+    dag_circuit::{DAGCircuit, DAGCircuitBuilder, NodeType, PyDAGCircuit},
     operations::{Operation, OperationRef, Param, PauliBased, PythonOperation},
 };
 use qiskit_circuit::{Clbit, PhysicalQubit, Qubit};
@@ -55,16 +55,24 @@ type PhysicalQargs = SmallVec<[PhysicalQubit; 2]>;
 
 #[pyfunction(name = "base_run", signature = (dag, equiv_lib, min_qubits, target=None, target_basis=None))]
 fn py_run_basis_translator(
-    dag: &DAGCircuit,
+    dag: &PyDAGCircuit,
     equiv_lib: &mut EquivalenceLibrary,
     min_qubits: usize,
     target: Option<&Target>,
     target_basis: Option<HashSet<String>>,
-) -> PyResult<Option<DAGCircuit>> {
+) -> PyResult<Option<PyDAGCircuit>> {
     let target_basis_ref: Option<HashSet<&str>> = target_basis
         .as_ref()
         .map(|set| set.iter().map(|obj| obj.as_str()).collect());
-    run_basis_translator(dag, equiv_lib, min_qubits, target, target_basis_ref).map_err(|e| e.into())
+    Ok(run_basis_translator(
+        dag.try_read()?,
+        equiv_lib,
+        min_qubits,
+        target,
+        target_basis_ref,
+    )?
+    // Turn into Python DAG and restore metadata
+    .map(|out_dag| PyDAGCircuit::from_dagcircuit_with_cloned_metadata(out_dag, dag)))
 }
 
 pub fn run_basis_translator(
@@ -640,7 +648,7 @@ fn replace_node(
             Param::Float(_) => dag
                 .add_global_phase(target_dag.global_phase())
                 .map_err(|e| BasisTranslatorError::BasisDAGCircuitError(e.to_string())),
-            Param::Obj(_) => Ok(()),
+            Param::Obj(_) | Param::Int(_) => Ok(()),
         }?
     }
 
@@ -651,8 +659,8 @@ fn param_expr_assignment(
     param_obj: &ParameterExpression,
     parameter_map: &HashMap<Symbol, Param>,
 ) -> Result<ParameterExpression, ParameterError> {
-    let mut subs_map: HashMap<Symbol, ParameterExpression> = HashMap::new();
-    let mut bind_map: HashMap<&Symbol, Value> = HashMap::new();
+    let mut subs_map = IndexMap::default();
+    let mut bind_map = IndexMap::default();
     for key in param_obj.iter_symbols() {
         match &parameter_map[key].clone() {
             Param::ParameterExpression(val) => {
@@ -665,6 +673,9 @@ fn param_expr_assignment(
                 let val = Python::attach(|py| val.extract::<Value>(py))
                     .map_err(|_| ParameterError::InvalidValue)?;
                 bind_map.insert(key, val);
+            }
+            Param::Int(int) => {
+                bind_map.insert(key, Value::Int(*int));
             }
         }
     }
@@ -693,7 +704,8 @@ fn param_assignment_expr(
     }
 }
 
-pub fn basis_translator_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_basis_translator))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "basis_translator")]
+pub mod basis_translator_mod {
+    #[pymodule_export]
+    use super::py_run_basis_translator;
 }

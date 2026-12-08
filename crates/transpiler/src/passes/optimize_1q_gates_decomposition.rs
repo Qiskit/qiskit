@@ -18,14 +18,17 @@ use hashbrown::HashSet;
 use num_complex::Complex64;
 
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "type_stubs")]
+use pyo3::inspect::{PyStaticConstant, PyStaticExpr};
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 
 use ndarray::prelude::*;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
 use qiskit_circuit::operations::{Operation, OperationRef, Param};
 use qiskit_util::getenv_use_multiple_threads;
 
@@ -88,8 +91,23 @@ enum BasisGatesPerQubit {
     Gates(HashSet<String>),
 }
 
+#[cfg(feature = "type_stubs")]
+const ALL_TYPE_HINT: PyStaticExpr = pyo3::type_hint_subscript!(
+    pyo3::type_hint_identifier!("typing", "Literal"),
+    PyStaticExpr::Constant {
+        value: PyStaticConstant::Str("All")
+    }
+);
+
 impl<'a, 'py> FromPyObject<'a, 'py> for BasisGatesPerQubit {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = type_hint_union!(
+        ALL_TYPE_HINT,
+        <HashSet<String> as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
+
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if let Ok(value) = obj.extract::<&str>() {
             if value == "All" {
@@ -113,6 +131,12 @@ impl<'py> IntoPyObject<'py> for BasisGatesPerQubit {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: PyStaticExpr = type_hint_union!(
+        ALL_TYPE_HINT,
+        <HashSet<String> as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match self {
@@ -469,7 +493,7 @@ fn process_run(
 #[pyo3(name = "optimize_1q_gates_decomposition", signature = (dag, state, *, target=None, basis_gates=None, global_decomposers=None))]
 pub fn py_run_optimize_1q_gates_decomposition(
     py: Python,
-    dag: &mut DAGCircuit,
+    dag: &mut PyDAGCircuit,
     state: &Optimize1qGatesDecompositionState,
     target: Option<&Target>,
     basis_gates: Option<HashSet<String>>,
@@ -477,15 +501,18 @@ pub fn py_run_optimize_1q_gates_decomposition(
 ) -> PyResult<()> {
     if getenv_use_multiple_threads() {
         let results = py.detach(|| {
-            parallel_analyze_runs(dag, state, target, basis_gates, global_decomposers)
+            let dag_mut = dag.try_write()?;
+            parallel_analyze_runs(dag_mut, state, target, basis_gates, global_decomposers)
         })?;
-        apply_sequences(dag, results.runs, results.sequences)?;
+        let dag_mut = dag.try_write()?;
+        apply_sequences(dag_mut, results.runs, results.sequences)?;
     } else {
-        let runs: Vec<Vec<NodeIndex>> = dag.collect_1q_runs().unwrap().collect();
+        let dag_mut = dag.try_write()?;
+        let runs: Vec<Vec<NodeIndex>> = dag_mut.collect_1q_runs().unwrap().collect();
         for raw_run in runs {
             let sequence = process_run(
                 &raw_run,
-                dag,
+                dag_mut,
                 state,
                 target,
                 basis_gates.as_ref(),
@@ -493,10 +520,10 @@ pub fn py_run_optimize_1q_gates_decomposition(
             )?;
             if let Some(sequence) = sequence {
                 for gate in sequence.gates {
-                    dag.insert_1q_on_incoming_qubit((gate.0, &gate.1), raw_run[0]);
+                    dag_mut.insert_1q_on_incoming_qubit((gate.0, &gate.1), raw_run[0]);
                 }
-                dag.add_global_phase(&Param::Float(sequence.global_phase))?;
-                dag.remove_1q_sequence(&raw_run);
+                dag_mut.add_global_phase(&Param::Float(sequence.global_phase))?;
+                dag_mut.remove_1q_sequence(&raw_run);
             }
         }
     }
@@ -607,8 +634,12 @@ pub fn matmul_1q_with_slice(operator: &mut [[Complex64; 2]; 2], other: &[[Comple
     ];
 }
 
-pub fn optimize_1q_gates_decomposition_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_optimize_1q_gates_decomposition))?;
-    m.add_class::<Optimize1qGatesDecompositionState>()?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "optimize_1q_gates_decomposition"
+)]
+pub mod optimize_1q_gates_decomposition_mod {
+    #[pymodule_export]
+    use super::{Optimize1qGatesDecompositionState, py_run_optimize_1q_gates_decomposition};
 }

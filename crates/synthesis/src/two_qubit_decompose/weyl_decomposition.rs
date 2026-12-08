@@ -157,7 +157,7 @@ fn decompose_two_qubit_product_gate(
 /// Decompose :math:`U = U_l \otimes U_r` where :math:`U \in SU(4)`,
 /// and :math:`U_l,~U_r \in SU(2)`.
 /// Args:
-///     special_unitary_matrix: special unitary matrix to decompose
+///     special_unitary: special unitary matrix to decompose
 /// Raises:
 ///     QiskitError: if decomposition isn't possible.
 pub fn py_decompose_two_qubit_product_gate(
@@ -177,7 +177,7 @@ pub fn py_decompose_two_qubit_product_gate(
 /// Computes the Weyl coordinates for a given two-qubit unitary matrix.
 ///
 /// Args:
-///     U (np.ndarray): Input two-qubit unitary.
+///     unitary (np.ndarray): Input two-qubit unitary.
 ///
 /// Returns:
 ///     np.ndarray: Array of the 3 Weyl coordinates.
@@ -386,11 +386,7 @@ fn matrixview4_to_faer<T: nalgebra::Scalar + Copy>(mat: MatrixView4<T>) -> MatRe
 
 #[derive(Clone, Debug)]
 #[allow(non_snake_case)]
-#[pyclass(
-    module = "qiskit._accelerate.two_qubit_decompose",
-    subclass,
-    skip_from_py_object
-)]
+#[pyclass(module = "qiskit._accelerate.two_qubit_decompose", subclass)]
 pub struct TwoQubitWeylDecomposition {
     #[pyo3(get)]
     pub(super) a: f64,
@@ -404,7 +400,6 @@ pub struct TwoQubitWeylDecomposition {
     pub(super) K2l: Matrix2<Complex64>,
     pub(super) K1r: Matrix2<Complex64>,
     pub(super) K2r: Matrix2<Complex64>,
-    #[pyo3(get)]
     pub specialization: Specialization,
     default_euler_basis: EulerBasis,
     #[pyo3(get)]
@@ -1042,6 +1037,13 @@ impl TwoQubitWeylDecomposition {
         TwoQubitWeylDecomposition::new_inner(unitary_matrix.as_array(), fidelity, _specialization)
     }
 
+    // We use an explicit getter rather than `#[pyo3(get)]` because otherwise PyO3 will
+    // not forward the type hint properly.
+    #[getter(specialization)]
+    fn py_specialization(&self) -> Specialization {
+        self.specialization
+    }
+
     #[allow(non_snake_case)]
     #[getter]
     pub fn K1l(&self, py: Python) -> Py<PyAny> {
@@ -1144,7 +1146,7 @@ impl TwoQubitWeylDecomposition {
                 &[Qubit(0)],
             )?;
         }
-        global_phase += c2r.global_phase;
+        global_phase += c1r.global_phase;
         let c1l = unitary_to_gate_sequence_inner(
             nalgebra_array_view::<Complex64, U2, U2>(self.K1l.as_view()),
             &target_1q_basis_list,
@@ -1161,6 +1163,7 @@ impl TwoQubitWeylDecomposition {
                 &[Qubit(1)],
             )?;
         }
+        global_phase += c1l.global_phase;
         gate_sequence.set_global_phase_f64(global_phase);
         Ok(gate_sequence.into())
     }

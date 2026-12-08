@@ -57,6 +57,13 @@ pub enum RXXEquivalent {
     CustomPython(Py<PyType>),
 }
 
+/// Both variants are returned to Python as a gate class.
+#[cfg(feature = "type_stubs")]
+const RXX_EQUIVALENT_TYPE_HINT: pyo3::inspect::PyStaticExpr = pyo3::type_hint_subscript!(
+    <PyType as pyo3::PyTypeInfo>::TYPE_HINT,
+    pyo3::type_hint_identifier!("qiskit.circuit", "Gate")
+);
+
 impl RXXEquivalent {
     fn matrix(&self, param: f64) -> PyResult<Array2<Complex64>> {
         match self {
@@ -75,6 +82,8 @@ impl<'a, 'py> IntoPyObject<'py> for &'a RXXEquivalent {
     type Target = PyAny;
     type Output = Borrowed<'a, 'py, Self::Target>;
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = RXX_EQUIVALENT_TYPE_HINT;
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             RXXEquivalent::Standard(gate) => Ok(gate.get_gate_class(py)?.bind_borrowed(py)),
@@ -86,6 +95,8 @@ impl<'py> IntoPyObject<'py> for RXXEquivalent {
     type Target = PyAny;
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = RXX_EQUIVALENT_TYPE_HINT;
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             RXXEquivalent::Standard(gate) => Ok(gate.get_gate_class(py)?.bind(py).clone()),
@@ -95,11 +106,7 @@ impl<'py> IntoPyObject<'py> for RXXEquivalent {
 }
 
 #[derive(Clone, Debug)]
-#[pyclass(
-    module = "qiskit._accelerate.two_qubit_decompose",
-    subclass,
-    skip_from_py_object
-)]
+#[pyclass(module = "qiskit._accelerate.two_qubit_decompose", subclass)]
 pub struct TwoQubitControlledUDecomposer {
     rxx_equivalent_gate: RXXEquivalent,
     euler_basis: EulerBasis,

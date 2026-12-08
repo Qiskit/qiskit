@@ -11,8 +11,8 @@
 # that they have been altered from the originals.
 
 
+import contextlib
 import io
-import os
 import pathlib
 import re
 import tempfile
@@ -22,13 +22,14 @@ from math import pi
 from qiskit import QuantumRegister, ClassicalRegister, QuantumCircuit, qasm2
 from qiskit.circuit import Parameter, Qubit, Clbit, Gate, library as lib
 from qiskit.circuit.classical import expr
-from test import QiskitTestCase
+
+from . import Qasm2TestCase
 
 # Regex pattern to match valid OpenQASM identifiers
 VALID_QASM2_IDENTIFIER = re.compile("[a-z][a-zA-Z_0-9]*")
 
 
-class TestQASM2Export(QiskitTestCase):
+class TestQASM2Export(Qasm2TestCase):
     # We test most of the export by looking at `dumps` because it's easier just to compare strings.
 
     def test_basic_output(self):
@@ -207,7 +208,7 @@ grandparent_circ q[0],q[1],q[2],q[3];"""
         circuit.u(2 * pi, 3 * pi, -5 * pi, 0)
         self.assertEqual(
             circuit,
-            qasm2.loads(qasm2.dumps(circuit), custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS),
+            self.loads(qasm2.dumps(circuit), custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS),
         )
 
     def test_composite_circuit_with_one_param(self):
@@ -381,7 +382,7 @@ custom q\[0\];""",
         qc = QuantumCircuit(2)
         qc.ch(0, 1, ctrl_state=0)
         qasm_str = qasm2.dumps(qc)
-        self.assertEqual(Operator(qc), Operator(qasm2.loads(qasm_str)))
+        self.assertEqual(Operator(qc), Operator(self.loads(qasm_str)))
 
     def test_mcx_gate(self):
 
@@ -413,7 +414,7 @@ mcx q[0],q[1],q[2],q[3];"""
 include "qelib1.inc";
 gate mcx_gray q0,q1,q2,q3,q4,q5 { h q5; cu1(pi/16) q4,q5; cx q4,q3; cu1(-pi/16) q3,q5; cx q4,q3; cu1(pi/16) q3,q5; cx q3,q2; cu1(-pi/16) q2,q5; cx q4,q2; cu1(pi/16) q2,q5; cx q3,q2; cu1(-pi/16) q2,q5; cx q4,q2; cu1(pi/16) q2,q5; cx q2,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q3,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q2,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q3,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q1,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q2,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q1,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q2,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; h q5; }
 gate mcx_recursive q0,q1,q2,q3,q4,q5,q6 { h q6; t q6; cx q2,q6; tdg q6; cx q3,q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; cx q3,q6; t q6; cx q2,q6; tdg q6; h q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; h q5; p(pi/8) q3; p(pi/8) q4; p(pi/8) q6; p(pi/8) q5; cx q3,q4; p(-pi/8) q4; cx q3,q4; cx q4,q6; p(-pi/8) q6; cx q3,q6; p(pi/8) q6; cx q4,q6; p(-pi/8) q6; cx q3,q6; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; h q5; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; h q6; t q6; cx q2,q6; tdg q6; cx q3,q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; cx q3,q6; t q6; cx q2,q6; tdg q6; h q6; h q5; p(pi/8) q3; p(pi/8) q4; p(pi/8) q6; p(pi/8) q5; cx q3,q4; p(-pi/8) q4; cx q3,q4; cx q4,q6; p(-pi/8) q6; cx q3,q6; p(pi/8) q6; cx q4,q6; p(-pi/8) q6; cx q3,q6; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; h q5; }
-gate mcx_vchain q0,q1,q2,q3,q4,q5,q6,q7,q8 { h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; h q7; t q7; cx q6,q7; tdg q7; cx q2,q7; t q7; cx q6,q7; tdg q7; h q7; h q8; t q8; cx q7,q8; tdg q8; cx q3,q8; t q8; cx q7,q8; tdg q8; h q8; h q5; cx q8,q5; tdg q5; cx q4,q5; t q5; cx q8,q5; tdg q5; cx q4,q5; t q8; t q5; h q5; cx q4,q8; t q4; tdg q8; cx q4,q8; h q8; t q8; cx q7,q8; tdg q8; cx q3,q8; t q8; cx q7,q8; tdg q8; h q8; h q7; t q7; cx q6,q7; tdg q7; cx q2,q7; t q7; cx q6,q7; tdg q7; h q7; h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; }
+gate mcx_vchain q0,q1,q2,q3,q4,q5,q6,q7,q8 { h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; h q7; t q7; cx q3,q7; tdg q7; h q7; cx q6,q7; t q7; cx q2,q7; tdg q7; cx q6,q7; t q7; cx q2,q7; tdg q7; h q7; t q7; cx q3,q7; tdg q7; h q7; h q5; cx q4,q5; tdg q5; cx q7,q5; t q5; cx q4,q5; tdg q5; cx q7,q5; t q4; t q5; h q5; cx q7,q4; t q7; tdg q4; cx q7,q4; h q7; t q7; cx q3,q7; tdg q7; h q7; t q7; cx q2,q7; tdg q7; cx q6,q7; t q7; cx q2,q7; tdg q7; cx q6,q7; h q7; t q7; cx q3,q7; tdg q7; h q7; h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; }
 qreg q[9];
 mcx_gray q[0],q[1],q[2],q[3],q[4],q[5];
 mcx_recursive q[0],q[1],q[2],q[3],q[4],q[5],q[6];
@@ -814,7 +815,7 @@ rx(1.e-06) q[0];"""
         self.assertEqual(qasm2.dumps(qc), expected)
 
 
-class TestDumpStream(QiskitTestCase):
+class TestDumpStream(Qasm2TestCase):
     """Specific tests for the stream handling in `dump`."""
 
     def test_can_write_to_filename(self):
@@ -823,17 +824,11 @@ class TestDumpStream(QiskitTestCase):
         qc.cx(0, 1)
         qc.measure([0, 1], [0, 1])
 
-        prevdir = os.getcwd()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.chdir(tmpdir)
-            try:
-                qasm2.dump(qc, "myfile.qasm")
-                with open("myfile.qasm") as fptr:
-                    written = fptr.read()
-            finally:
-                os.chdir(prevdir)
-        self.assertEqual(qasm2.loads(written), qc)
+        with tempfile.TemporaryDirectory() as tmpdir, contextlib.chdir(tmpdir):
+            qasm2.dump(qc, "myfile.qasm")
+            with open("myfile.qasm") as fptr:
+                written = fptr.read()
+        self.assertEqual(self.loads(written), qc)
 
     def test_can_write_to_pathlike(self):
         qc = QuantumCircuit(2, 2)
@@ -841,17 +836,11 @@ class TestDumpStream(QiskitTestCase):
         qc.cx(0, 1)
         qc.measure([0, 1], [0, 1])
 
-        prevdir = os.getcwd()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.chdir(tmpdir)
-            try:
-                qasm2.dump(qc, pathlib.Path(".") / "myfile.qasm")
-                with open("myfile.qasm") as fptr:
-                    written = fptr.read()
-            finally:
-                os.chdir(prevdir)
-        self.assertEqual(qasm2.loads(written), qc)
+        with tempfile.TemporaryDirectory() as tmpdir, contextlib.chdir(tmpdir):
+            qasm2.dump(qc, pathlib.Path(".") / "myfile.qasm")
+            with open("myfile.qasm") as fptr:
+                written = fptr.read()
+        self.assertEqual(self.loads(written), qc)
 
     def test_can_write_to_stream(self):
         qc = QuantumCircuit(2, 2)
@@ -862,7 +851,7 @@ class TestDumpStream(QiskitTestCase):
         with io.StringIO() as stream:
             qasm2.dump(qc, stream)
             written = stream.getvalue()
-        self.assertEqual(qasm2.loads(written), qc)
+        self.assertEqual(self.loads(written), qc)
 
     def test_measure_can_be_conditioned(self):
         qr = QuantumRegister(1, "qr")

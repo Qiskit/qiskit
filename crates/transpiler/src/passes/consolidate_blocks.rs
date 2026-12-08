@@ -27,7 +27,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::CircuitData;
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
 use qiskit_circuit::gate_matrix::{
     CH_GATE, CX_GATE, CY_GATE, CZ_GATE, DCX_GATE, ECR_GATE, ISWAP_GATE, ONE_QUBIT_IDENTITY,
 };
@@ -70,8 +70,17 @@ pub enum DecomposerType {
 // `TwoQubitControlledUDecomposer`; that clone is usually a mistake.  Using a reference type within
 // this code would require a greater refactor so that the Python-space method
 // `py_run_consolidate_blocks` is not the actual worker function.
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
+
 impl<'a, 'py> pyo3::FromPyObject<'a, 'py> for DecomposerType {
     type Error = pyo3::CastError<'a, 'py>;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <TwoQubitBasisDecomposer as pyo3::PyTypeInfo>::TYPE_HINT,
+        <TwoQubitControlledUDecomposer as pyo3::PyTypeInfo>::TYPE_HINT
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(ob) = ob.cast::<TwoQubitBasisDecomposer>() {
@@ -467,7 +476,7 @@ fn apply_consolidation(
 #[pyo3(name = "consolidate_blocks", signature = (dag, decomposer, basis_gate_name, force_consolidate, target=None, basis_gates=None, blocks=None, runs=None, qubit_map=None, approximation_degree=None))]
 fn py_run_consolidate_blocks(
     py: Python,
-    dag: &mut DAGCircuit,
+    dag: &mut PyDAGCircuit,
     decomposer: Option<DecomposerType>,
     basis_gate_name: &str,
     force_consolidate: bool,
@@ -478,6 +487,7 @@ fn py_run_consolidate_blocks(
     qubit_map: Option<Vec<PhysicalQubit>>,
     approximation_degree: Option<f64>,
 ) -> PyResult<()> {
+    let dag = dag.try_write()?;
     let tol = if let Some(degree) = approximation_degree {
         MINIMUM_TOL.max(1. - degree)
     } else {
@@ -731,9 +741,10 @@ pub fn run_consolidate_blocks(
     Ok(())
 }
 
-pub fn consolidate_blocks_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_consolidate_blocks))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "consolidate_blocks")]
+pub mod consolidate_blocks_mod {
+    #[pymodule_export]
+    use super::py_run_consolidate_blocks;
 }
 
 #[cfg(all(test, not(miri)))]
@@ -802,9 +813,8 @@ mod test_consolidate_blocks {
             .expect("Error while adding CXGate to target");
 
         // Convert the circuit to a DAG.
-        let mut circ_as_dag =
-            DAGCircuit::from_circuit_data(&circuit, false, None, None, None, None)
-                .expect("Error converting circuit to DAG.");
+        let mut circ_as_dag = DAGCircuit::from_circuit_data(&circuit, false, None, None)
+            .expect("Error converting circuit to DAG.");
         // Run the pass
         run_consolidate_blocks(&mut circ_as_dag, false, None, Some(&target))
             .expect("Error while running the consolidate blocks pass.");

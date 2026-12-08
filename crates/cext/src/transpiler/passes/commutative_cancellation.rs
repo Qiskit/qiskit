@@ -11,7 +11,6 @@
 // that they have been altered from the originals.
 
 use crate::exit_codes::ExitCode;
-use crate::pointers::{const_ptr_as_ref, mut_ptr_as_ref};
 
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::dag_circuit::DAGCircuit;
@@ -64,32 +63,25 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_commutative_cancellation(
     approximation_degree: f64,
 ) -> ExitCode {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
-    let circuit = unsafe { mut_ptr_as_ref(circuit) };
+    let circuit = unsafe { &mut *circuit };
     let target = if target.is_null() {
         None
     } else {
         // SAFETY: Per documentation, the pointer is non-null and aligned.
-        Some(unsafe { const_ptr_as_ref(target) })
+        Some(unsafe { &*target })
     };
     if !(0.0..=1.0).contains(&approximation_degree) {
         panic!(
             "Invalid value provided for approximation degree, only NAN or values between 0.0 and 1.0 inclusive are valid"
         );
     }
-    let mut dag = match DAGCircuit::from_circuit_data(circuit, false, None, None, None, None) {
+    let mut dag = match DAGCircuit::from_circuit_data(circuit, false, None, None) {
         Ok(dag) => dag,
         Err(_) => panic!("Internal circuit -> DAG conversion failed"),
     };
-    let mut commutation_checker = get_standard_commutation_checker();
+    let commutation_checker = get_standard_commutation_checker();
     let basis = target.map(|t| t.operation_names().map(|n| n.to_string()).collect());
-    if cancel_commutations(
-        &mut dag,
-        &mut commutation_checker,
-        basis,
-        approximation_degree,
-    )
-    .is_err()
-    {
+    if cancel_commutations(&mut dag, &commutation_checker, basis, approximation_degree).is_err() {
         return ExitCode::TranspilerError;
     }
     *circuit = CircuitData::from_dag_ref(&dag).expect("Internal DAG -> circuit conversion failed");

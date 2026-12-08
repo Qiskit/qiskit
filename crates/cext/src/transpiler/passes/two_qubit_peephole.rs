@@ -10,8 +10,6 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use crate::pointers::{const_ptr_as_ref, mut_ptr_as_ref};
-
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::dag_circuit::DAGCircuit;
 use qiskit_transpiler::passes::two_qubit_unitary_peephole_optimize;
@@ -26,7 +24,7 @@ use qiskit_transpiler::target::Target;
 ///
 /// This function is multithreaded, and will perform the analysis in parallel
 /// and use all the cores available on your local system. You can refer to
-/// the [configuration guide](https://docs.quantum.ibm.com/guides/configure-qiskit-local)
+/// the [configuration guide](https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local)
 /// for details on how to control the threading behavior for Qiskit more broadly
 /// which will also control this pass
 ///
@@ -82,9 +80,9 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_2q_peephole_optimization(
     approximation_degree: f64,
 ) {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
-    let circuit = unsafe { mut_ptr_as_ref(circuit) };
-    let target = unsafe { const_ptr_as_ref(target) };
-    let dag = match DAGCircuit::from_circuit_data(circuit, false, None, None, None, None) {
+    let circuit = unsafe { &mut *circuit };
+    let target = unsafe { &*target };
+    let dag = match DAGCircuit::from_circuit_data(circuit, false, None, None) {
         Ok(dag) => dag,
         Err(e) => panic!("{}", e),
     };
@@ -136,7 +134,7 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_2q_peephole_optimization(
 ///
 /// This pass is multithreaded, and will perform the analysis in parallel
 /// and use all the cores available on your local system. You can refer to
-/// the [configuration guide](<https://docs.quantum.ibm.com/guides/configure-qiskit-local>)
+/// the [configuration guide](<https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local>)
 /// for details on how to control the threading behavior for Qiskit more broadly
 /// which will also control this pass
 ///
@@ -195,8 +193,8 @@ pub unsafe extern "C" fn qk_transpiler_pass_2q_peephole_optimization(
     approximation_degree: f64,
 ) {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
-    let dag = unsafe { mut_ptr_as_ref(dag) };
-    let target = unsafe { const_ptr_as_ref(target) };
+    let dag = unsafe { &mut *dag };
+    let target = unsafe { &*target };
     let approximation = if approximation_degree.is_nan() {
         None
     } else {

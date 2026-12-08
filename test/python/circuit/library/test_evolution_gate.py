@@ -22,8 +22,14 @@ from ddt import ddt, data, unpack
 from qiskit import transpile
 from qiskit.circuit import QuantumCircuit, Parameter
 from qiskit.circuit.library import PauliEvolutionGate, HamiltonianGate, PhaseGate, RZGate
-from qiskit.circuit.library.pauli_evolution import _merge_two_pauli_evolutions
-from qiskit.synthesis import LieTrotter, SuzukiTrotter, MatrixExponential, QDrift
+from qiskit.circuit.library.pauli_evolution import _contains_projectors, _merge_two_pauli_evolutions
+from qiskit.synthesis import (
+    LieTrotter,
+    SuzukiTrotter,
+    MatrixExponential,
+    QDrift,
+    EvolutionSynthesis,
+)
 from qiskit.synthesis.evolution.product_formula import reorder_paulis
 from qiskit.converters import circuit_to_dag
 from qiskit.quantum_info import Operator, SparsePauliOp, Pauli, Statevector, SparseObservable
@@ -222,7 +228,7 @@ class TestEvolutionGate(QiskitTestCase):
 
         synthesis = SuzukiTrotter(order=2, reps=reps)
         if use_plugin:
-            hls_config = HLSConfig(PauliEvolution=[("default", {"preserve_order": False})])
+            hls_config = HLSConfig(PauliEvolution=[("basic", {"preserve_order": False})])
         else:
             synthesis.preserve_order = False
             hls_config = None
@@ -290,6 +296,38 @@ class TestEvolutionGate(QiskitTestCase):
 
         self.assertAlmostEqual(energy(exact), np.average(qdrift_energy), places=2)
 
+    def test_qdrift_zero_time(self):
+        gate = PauliEvolutionGate(SparsePauliOp("X", coeffs=[1]), time=0)
+        expanded = QDrift(seed=123).expand(gate)
+        self.assertEqual(expanded, [])
+
+    def test_qdrift_zero_hermitian(self):
+        gate = PauliEvolutionGate(SparsePauliOp("X", coeffs=[0]), time=1)
+        expanded = QDrift(seed=123).expand(gate)
+        self.assertEqual(expanded, [])
+
+    def test_matrix_exponential_compilation(self):
+        gate = PauliEvolutionGate(
+            SparsePauliOp(["XI", "ZZ"]), time=1, synthesis=MatrixExponential()
+        )
+        circuit = QuantumCircuit(gate.num_qubits)
+        circuit.append(gate, circuit.qubits)
+        tqc = transpile(circuit, basis_gates=["u", "cx"], initial_layout=[0, 1])
+
+        self.assertTrue(np.allclose(Operator(tqc).data, gate.to_matrix()))
+
+    def test_custom_synthesis(self):
+        gate = PauliEvolutionGate(SparsePauliOp("ZZZ"), time=1, synthesis=EmptySynthesis())
+        with self.subTest(msg="test definition"):
+            self.assertEqual(gate.definition, QuantumCircuit(gate.num_qubits))
+
+        circuit = QuantumCircuit(gate.num_qubits)
+        circuit.append(gate, circuit.qubits)
+        tqc = transpile(circuit, basis_gates=["u", "cx"])
+
+        with self.subTest(msg="test transpile"):
+            self.assertEqual(tqc, QuantumCircuit(gate.num_qubits))
+
     @data(True, False)
     def test_passing_grouped_paulis(self, wrap):
         """Test passing a list of already grouped Paulis."""
@@ -340,19 +378,25 @@ class TestEvolutionGate(QiskitTestCase):
 
         self.assertEqual(ops, expected_ops)
 
-    @combine(option=["chain", "fountain"], use_sparse_observable=[True, False])
+    @combine(option=["chain", "fountain", "cascade"], use_sparse_observable=[True, False])
     def test_cnot_chain_options(self, option, use_sparse_observable):
         """Test selecting different kinds of CNOT chains."""
-        op = SparseObservable("ZZZ") if use_sparse_observable else SparsePauliOp(["ZZZ"])
+        op = SparseObservable("ZZZZ") if use_sparse_observable else SparsePauliOp(["ZZZZ"])
         synthesis = LieTrotter(reps=1, cx_structure=option)
         evo = PauliEvolutionGate(op, synthesis=synthesis)
 
-        expected = QuantumCircuit(3)
+        expected = QuantumCircuit(4)
         if option == "chain":
+            expected.cx(3, 2)
             expected.cx(2, 1)
             expected.cx(1, 0)
+        elif option == "fountain":
+            expected.cx(1, 0)
+            expected.cx(2, 0)
+            expected.cx(3, 0)
         else:
             expected.cx(1, 0)
+            expected.cx(3, 2)
             expected.cx(2, 0)
 
         expected.rz(2, 0)
@@ -360,12 +404,47 @@ class TestEvolutionGate(QiskitTestCase):
         if option == "chain":
             expected.cx(1, 0)
             expected.cx(2, 1)
+            expected.cx(3, 2)
+        elif option == "fountain":
+            expected.cx(3, 0)
+            expected.cx(2, 0)
+            expected.cx(1, 0)
         else:
             expected.cx(2, 0)
+            expected.cx(3, 2)
             expected.cx(1, 0)
 
         self.assertEqual(expected, evo.definition)
         self.assertSuzukiTrotterIsCorrect(evo)
+
+    @combine(option=["chain", "fountain", "cascade"], num_qubits=[3, 4, 5, 7, 8, 9, 16, 17])
+    def test_cnot_chain_count_and_depth(self, option, num_qubits):
+        """Test the number of CX gates and the CX depth for the different kinds of CNOT chains.
+
+        All structures use the same number of CX gates. In addition, he "cascade" structure
+        has a logarithmic CX depth.
+        """
+        op = SparsePauliOp(["Z" * num_qubits])
+        synthesis = LieTrotter(reps=1, cx_structure=option)
+        evo = PauliEvolutionGate(op, synthesis=synthesis)
+        circuit = evo.definition
+
+        cx_count_actual = circuit.count_ops().get("cx", 0)
+        cx_count_expected = 2 * (num_qubits - 1)
+        self.assertEqual(cx_count_actual, cx_count_expected)
+
+        cx_depth_actual = circuit.depth(lambda instruction: instruction.operation.name == "cx")
+        if option == "cascade":
+            cx_depth_expected = 2 * (num_qubits - 1).bit_length()
+        else:
+            cx_depth_expected = 2 * (num_qubits - 1)
+        self.assertEqual(cx_depth_actual, cx_depth_expected)
+
+    @data(LieTrotter, SuzukiTrotter, QDrift)
+    def test_invalid_cx_structure_raises(self, product_formula):
+        """Test that an unsupported CX structure raises an error."""
+        with self.assertRaisesRegex(ValueError, "Unsupported CX structure"):
+            _ = product_formula(cx_structure="unsupported")
 
     @data(
         Pauli("XI"),
@@ -684,7 +763,7 @@ class TestEvolutionGate(QiskitTestCase):
         reference.sxdg([2, 3])
         reference.h([4, 5])
 
-        self.assertEqual(reference, evo)
+        self.assertEqual(Operator(reference), Operator(evo))
 
     def test_projector_and_pauli(self):
         """Test a mix of Paulis and projectors."""
@@ -810,7 +889,7 @@ class TestEvolutionGate(QiskitTestCase):
         reference.append(RZGate(2).control(3, ctrl_state="011", annotated=False), [2, 1, 0, 3])
         reference.cx(4, 3)
         with self.subTest("check decomp"):
-            self.assertEqual(reference, qc)
+            self.assertEqual(Operator(reference), Operator(qc))
 
         zz_mat = np.diag([1, -1, -1, 1])
         rzz_mat = scipy.linalg.expm(-1j * zz_mat)
@@ -852,6 +931,24 @@ class TestEvolutionGate(QiskitTestCase):
             gate2 = PauliEvolutionGate(obs_cls("Z") + obs_cls("X"))
             merged = _merge_two_pauli_evolutions(gate1, gate2)
             self.assertIsNotNone(merged)
+
+    def test_contains_projectors(self):
+        """Test correctness of the `_contains_projector` helper function."""
+        with self.subTest("SparsePauliOp"):
+            gate = PauliEvolutionGate(SparsePauliOp("XY"))
+            self.assertFalse(_contains_projectors(gate))
+        with self.subTest("SparseObservable without projectors"):
+            gate = PauliEvolutionGate(SparseObservable("XY"))
+            self.assertFalse(_contains_projectors(gate))
+        with self.subTest("SparseObservable with projectors"):
+            gate = PauliEvolutionGate(SparseObservable("X+"))
+            self.assertTrue(_contains_projectors(gate))
+        with self.subTest("List of SparseObservables without projectors"):
+            gate = PauliEvolutionGate([SparseObservable("XX"), SparseObservable("YY")])
+            self.assertFalse(_contains_projectors(gate))
+        with self.subTest("List of SparseObservables with projectors"):
+            gate = PauliEvolutionGate([SparseObservable("XX"), SparseObservable("rY")])
+            self.assertTrue(_contains_projectors(gate))
 
 
 def exact_atomic_evolution(circuit, pauli, time):
@@ -950,6 +1047,17 @@ def observable_supporting_evolution(circuit, pauli, time):
         pauli = SparsePauliOp.from_sparse_observable(pauli)
 
     custom_atomic_evolution(circuit, pauli, time)
+
+
+class EmptySynthesis(EvolutionSynthesis):
+    """A custom synthesis returning an empty circuit of the right size."""
+
+    @property
+    def settings(self):
+        return {}
+
+    def synthesize(self, evolution):
+        return QuantumCircuit(evolution.num_qubits)
 
 
 @ddt

@@ -11,11 +11,10 @@
 // that they have been altered from the originals.
 
 use super::TimeOps;
-use crate::TranspilerError;
-use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations};
+use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations, ScheduleAnalysisError};
 use hashbrown::HashMap;
 use pyo3::prelude::*;
-use qiskit_circuit::dag_circuit::{DAGCircuit, Wire};
+use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit, Wire};
 use qiskit_circuit::operations::{OperationRef, PyInstruction, PyOpKind, StandardInstruction};
 use qiskit_circuit::{Clbit, Qubit};
 use qiskit_util::IndexMap;
@@ -25,11 +24,9 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
     dag: &DAGCircuit,
     clbit_write_latency: T,
     node_durations: &IndexMap<NodeIndex, T>,
-) -> PyResult<IndexMap<NodeIndex, T>> {
+) -> Result<IndexMap<NodeIndex, T>, ScheduleAnalysisError> {
     if dag.qregs().len() != 1 || !dag.qregs_data().contains_key("q") {
-        return Err(TranspilerError::new_err(
-            "ALAP schedule runs on physical circuits only",
-        ));
+        return Err(ScheduleAnalysisError::NonPhysicalCircuit("ALAP"));
     }
 
     let mut node_start_time: IndexMap<NodeIndex, T> = IndexMap::default();
@@ -67,7 +64,7 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
 
         let &op_duration = node_durations
             .get(&node_index)
-            .ok_or_else(|| TranspilerError::new_err("No duration for node"))?;
+            .ok_or_else(|| ScheduleAnalysisError::MissingDuration(node_index.index()))?;
 
         let op_view = op.op.view();
         let is_gate_or_delay = matches!(
@@ -154,8 +151,8 @@ pub fn run_alap_schedule_analysis<T: TimeOps>(
 ///     PyDict: A dictionary mapping each DAGOpNode to its scheduled start time.
 ///
 #[pyo3(name = "alap_schedule_analysis", signature= (dag, clbit_write_latency, node_durations))]
-pub fn py_run_alap_schedule_analysis(
-    dag: &DAGCircuit,
+fn py_run_alap_schedule_analysis(
+    dag: &PyDAGCircuit,
     clbit_write_latency: u64,
     mut node_durations: PyNodeDurations,
 ) -> PyResult<PyNodeDurations> {
@@ -165,18 +162,25 @@ pub fn py_run_alap_schedule_analysis(
     // Get the first duration type
     let new_durations: NodeDurations = match &*node_durations {
         NodeDurations::Dt(node_durations) => {
-            run_alap_schedule_analysis(dag, clbit_write_latency, node_durations)?.into()
+            run_alap_schedule_analysis(dag.try_read()?, clbit_write_latency, node_durations)?.into()
         }
-        NodeDurations::Seconds(node_durations) => {
-            run_alap_schedule_analysis::<f64>(dag, clbit_write_latency as f64, node_durations)?
-                .into()
-        }
+        NodeDurations::Seconds(node_durations) => run_alap_schedule_analysis::<f64>(
+            dag.try_read()?,
+            clbit_write_latency as f64,
+            node_durations,
+        )?
+        .into(),
     };
     node_durations.update_durations(new_durations)?;
     Ok(node_durations)
 }
 
-pub fn alap_schedule_analysis_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_alap_schedule_analysis))?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "alap_schedule_analysis"
+)]
+pub mod alap_schedule_analysis_mod {
+    #[pymodule_export]
+    use super::py_run_alap_schedule_analysis;
 }
