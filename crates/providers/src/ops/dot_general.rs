@@ -392,9 +392,9 @@ impl_element_with_dot!(f32, f64, Complex32, Complex64);
 /// as in the elementwise integer ops. The matrix product of `ndarray` would panic on overflow in a debug
 /// build.
 ///
-/// Each product is written straight into the result: no array is made for each matrix. There is no
-/// 2x2 kernel for integers, so a stack of 2x2 integer matrices is slower than one of floating point
-/// numbers: the loop reads each entry with a bounds check.
+/// Each product is written straight into the result array. As there is no
+/// 2x2 kernel for integers, a stack of 2x2 integer matrices is slower than one of floating point
+/// numbers.
 macro_rules! impl_element_wrapping {
     ($($t:ty),*) => {
         $(
