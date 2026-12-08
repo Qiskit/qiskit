@@ -48,6 +48,12 @@ pub enum QuantumProgramReadError {
     RandomOpError(#[from] RandomOpError),
     #[error(transparent)]
     BindParamsError(#[from] BindParametersError),
+    #[error("Output index {0} is not in the program")]
+    MissingOutput(usize),
+    #[error("Operand index {0} is not in the program")]
+    MissingOperand(usize),
+    #[error(transparent)]
+    ShotLoopError(#[from] ShotLoopError),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
@@ -89,7 +95,12 @@ fn build_functions(
                     .collect();
                 match raw_inst.body {
                     InstructionBodyPack::Parameter => {
-                        out.add_parameter(output_types[0].clone());
+                        out.add_parameter(
+                            output_types
+                                .first()
+                                .ok_or(QuantumProgramReadError::MissingOutput(0))?
+                                .clone(),
+                        );
                     }
                     InstructionBodyPack::Call(id) => {
                         out.add_call_unchecked(
@@ -99,7 +110,10 @@ fn build_functions(
                         )?;
                     }
                     InstructionBodyPack::Result => {
-                        out.add_result(operands[0])?;
+                        let result = operands
+                            .first()
+                            .ok_or(QuantumProgramReadError::MissingOperand(0))?;
+                        out.add_result(*result)?;
                     }
                     InstructionBodyPack::Op(op) => {
                         let op: BoxedProgramOp = match op {
@@ -192,7 +206,7 @@ fn build_functions(
                             }
                             ProgramOpPack::ShotLoop(data) => {
                                 let circuits = native_load_qpy(&data.circuits.0)?;
-                                Box::new(ShotLoop::new(circuits, data.shots as usize).unwrap())
+                                Box::new(ShotLoop::new(circuits, data.shots as usize)?)
                             }
                             ProgramOpPack::EulerAnglesZYZ(atol) => {
                                 Box::new(EulerAnglesZYZ::new(atol))
