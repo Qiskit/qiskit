@@ -193,6 +193,8 @@ fn merge_ucgate_and_diag(
         .collect()
 }
 
+/// Finds the special unitary matrix that maps `[c0, c1]` to `[r, 0]` if `basis_state` is 0, or to
+/// `[0, r]` otherwise, where `r` is the norm of the state. Returns the identity if `r < epsilon`.
 fn reverse_qubit_state(
     state: &[Complex64; 2],
     basis_state: usize,
