@@ -13,8 +13,8 @@
 """Define a Quantum Fourier Transform circuit (QFT) and a native gate (QFTGate)."""
 
 from __future__ import annotations
-import numpy as np
 
+from qiskit._accelerate.circuit_library.library import InnerQFTGate
 from qiskit.circuit.quantumcircuit import QuantumRegister, CircuitInstruction, Gate
 from qiskit.utils.deprecation import deprecate_func
 from ..blueprintcircuit import BlueprintCircuit
@@ -290,6 +290,9 @@ class QFTGate(Gate):
 
     """
 
+    # Native instance of the gate originating from Rust
+    _rust_operation: InnerQFTGate = None
+
     def __init__(
         self,
         num_qubits: int,
@@ -299,18 +302,34 @@ class QFTGate(Gate):
             num_qubits: The number of qubits on which the QFT acts.
         """
         super().__init__(name="qft", num_qubits=num_qubits, params=[])
+        self._rust_operation = InnerQFTGate(num_qubits)
+
+    @classmethod
+    def _init_with_rust(cls, op: InnerQFTGate, label: str | None = None) -> QFTGate:
+        """Create a ``QFTGate`` around an existing Rust gate."""
+        gate = cls.__new__(cls)
+        Gate.__init__(gate, name=op.name, num_qubits=op.num_qubits, params=[], label=label)
+        gate._rust_operation = op
+        return gate
+
+    @property
+    def num_qubits(self) -> int:
+        """The number of qubits on which the QFT acts."""
+        return self._num_qubits
+
+    @num_qubits.setter
+    def num_qubits(self, num_qubits: int) -> None:
+        # The Rust operation also stores the number of qubits, so prevent the two from diverging.
+        raise AttributeError(
+            "'num_qubits' cannot be set on a QFTGate; construct a new QFTGate instead"
+        )
 
     def __array__(self, dtype=complex, copy=None):
         """Return a numpy array for the QFTGate."""
         if copy is False:
             raise ValueError("unable to avoid copy while creating an array as requested")
-        n = self.num_qubits
-        nums = np.arange(2**n)
-        outer = np.outer(nums, nums)
-        return np.exp(2j * np.pi * outer * (0.5**n), dtype=dtype) * (0.5 ** (n / 2))
+        return self._rust_operation.to_matrix(self.params, dtype)
 
     def _define(self):
         """Provide a specific decomposition of the QFTGate into a quantum circuit."""
-        from qiskit.synthesis.qft import synth_qft_full
-
-        self.definition = synth_qft_full(num_qubits=self.num_qubits)
+        self.definition = self._rust_operation.definition(self.params)
