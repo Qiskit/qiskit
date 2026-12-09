@@ -46,6 +46,7 @@ jobs:
       - qpy
       - neko
       - pyo3-ffi
+      - zizmor
     # This job needs to trigger even if its predecessors failed and return the same status.  By
     # default, GitHub Actions will "skip" the job if a requirement failed, but that counts as a
     # "success" state, which is not acceptable for a branch-protection rule.  We don't use `always`
@@ -72,6 +73,14 @@ jobs:
     name: Lint
     needs: config
     uses: $/.github/workflows/lint.yml
+    with:
+      python-version: ${{ needs.config.outputs.python-old }}
+      runner: ${{ needs.config.outputs.runner-linux-x86_64 }}
+
+  zizmor:
+    name: Zizmor
+    needs: config
+    uses: $/.github/workflows/zizmor.yml
     with:
       python-version: ${{ needs.config.outputs.python-old }}
       runner: ${{ needs.config.outputs.runner-linux-x86_64 }}
