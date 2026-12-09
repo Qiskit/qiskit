@@ -118,10 +118,12 @@ impl Annotation for InjectNoise {
 }
 
 /// Randomization annotations on a box.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RandomizationAnnotations<'a> {
     pub twirl: Option<&'a Twirl>,
     pub inject_noise: Option<&'a InjectNoise>,
+    /// Save the annotations we don't interpret for later use.
+    pub foreign: Vec<Arc<dyn Annotation>>,
 }
 
 impl<'a> RandomizationAnnotations<'a> {
@@ -132,6 +134,7 @@ impl<'a> RandomizationAnnotations<'a> {
         let mut resolved = Self::default();
         for annotation in annotations {
             let Some(kind) = annotation_kind(annotation.as_ref()) else {
+                resolved.foreign.push(Arc::clone(annotation));
                 continue;
             };
             let already_set = match kind {
@@ -228,11 +231,14 @@ mod tests {
     }
 
     #[test]
-    fn test_a_box_with_foreign_annotations_on_it_resolves_to_nothing() {
+    fn test_a_box_with_foreign_annotations_on_it_resolves_to_no_randomization() {
         let annotations = [erased(Foreign)];
         let resolved = RandomizationAnnotations::new(&annotations).unwrap();
-        assert_eq!(resolved, RandomizationAnnotations::default());
         assert!(resolved.twirl.is_none() && resolved.inject_noise.is_none());
+        assert_eq!(
+            resolved.foreign, annotations,
+            "set aside rather than dropped"
+        );
     }
 
     #[test]
@@ -323,6 +329,7 @@ mod tests {
         ];
         let resolved = RandomizationAnnotations::new(&annotations).unwrap();
         assert!(resolved.twirl.is_some());
+        assert_eq!(resolved.foreign, [erased(Foreign), erased(Foreign)],);
     }
 
     #[test]
