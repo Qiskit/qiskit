@@ -787,9 +787,7 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
     }
 }
 /// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single clean or dirty ancilla.
-/// The construction builds on the notion of conditionally-clean ancillas, allowing the ancilla to
-/// be dirty if the unitary U that is applied conditionally adheres to `U^2 = I`.
-/// The depth roughly doubles when the ancilla is dirty as a large portion of the circuit is applied twice to restore the dirty ancilla.
+/// The depth roughly doubles when the ancilla is dirty.
 ///
 /// For `k <= 4` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
 ///
@@ -800,7 +798,7 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 /// - clean: if `true`, the ancilla is clean; if `false`, the ancilla is dirty.
 ///
 /// # References
-/// 1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*, [arxiv:2402.05053](https://arxiv.org/abs/2402.05053)
+/// 1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*, [arXiv:2402.05053](https://arxiv.org/abs/2402.05053)
 pub fn synth_mcx_1_nzs24(
     num_controls: usize,
     clean: bool,

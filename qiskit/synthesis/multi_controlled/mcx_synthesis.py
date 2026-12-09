@@ -550,9 +550,7 @@ def synth_mcx_2_dirty_kg24(num_ctrl_qubits: int) -> QuantumCircuit:
 def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     r"""
     Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single dirty ancilla.
-    The construction builds on the notion of conditionally-clean ancillas, allowing the ancilla to
-    be dirty if the unitary U that is applied conditionally adheres to :math:`U^2 = I`.
-    The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24` as a large portion of the circuit is applied twice to restore the dirty ancilla.
+    The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`.
 
     For :math:`k \leq 4` the function falls back to explicit gate decomposition.
 
@@ -577,7 +575,7 @@ def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     """
     if num_ctrl_qubits < 0:
         raise QiskitError(
-            "synth_mcx_1_clean_nzs24 cannot be called with a negative number of control qubits."
+            "synth_mcx_1_dirty_nzs24 cannot be called with a negative number of control qubits."
         )
 
     return QuantumCircuit._from_circuit_data(
@@ -612,7 +610,7 @@ def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
 
     if num_ctrl_qubits < 0:
         raise QiskitError(
-            "synth_mcx_1_dirty_nzs24 cannot be called with a negative number of control qubits."
+            "synth_mcx_1_clean_nzs24 cannot be called with a negative number of control qubits."
         )
 
     return QuantumCircuit._from_circuit_data(
