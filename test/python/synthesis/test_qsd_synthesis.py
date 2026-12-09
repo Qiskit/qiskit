@@ -21,6 +21,7 @@ import scipy
 from qiskit import transpile
 from qiskit.circuit import QuantumCircuit
 from qiskit.quantum_info.operators import Operator
+from qiskit.synthesis import two_qubit_cnot_decompose
 from qiskit.synthesis.unitary import qsd
 from qiskit.circuit.library import XGate, ZGate, PhaseGate, UGate, UCGate, UnitaryGate
 from qiskit.quantum_info import random_unitary
@@ -38,6 +39,12 @@ class TestQuantumShannonDecomposer(QiskitTestCase):
         super().setUp()
         np.random.seed(657)  # this seed should work for calls to scipy.stats.<method>.rvs()
         self.qsd = qsd.qs_decomposition
+
+    def test_lazy_cx_decomposer(self):
+        """The predefined CX decomposer works with the QSD fast path."""
+        target = random_unitary(8, seed=3)
+        circuit = self.qsd(target.data, decomposer_2q=two_qubit_cnot_decompose)
+        self.assertTrue(Operator(circuit).equiv(target))
 
     def _get_lower_cx_bound(self, n):
         return 1 / 4 * (4**n - 3 * n - 1)
