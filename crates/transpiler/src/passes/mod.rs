@@ -127,7 +127,8 @@ pub use optimize_1q_gates_decomposition::{
     Optimize1qGatesDecompositionState, run_optimize_1q_gates_decomposition,
 };
 #[cfg(feature = "py")]
-pub use optimize_clifford_t::{optimize_clifford_t_mod, run_optimize_clifford_t};
+pub use optimize_clifford_t::optimize_clifford_t_mod;
+pub use optimize_clifford_t::run_optimize_clifford_t;
 #[cfg(feature = "py")]
 pub use remove_diagonal_gates_before_measure::remove_diagonal_gates_before_measure_mod;
 pub use remove_diagonal_gates_before_measure::run_remove_diagonal_before_measure;

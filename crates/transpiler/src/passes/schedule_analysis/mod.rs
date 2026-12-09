@@ -47,8 +47,6 @@ use qiskit_circuit::{
     dag_circuit::DAGCircuit,
     dag_node::{DAGNode, DAGOpNode},
 };
-use qiskit_util::IndexMap;
-use rustworkx_core::petgraph::graph::NodeIndex;
 
 #[cfg(feature = "py")]
 use crate::TranspilerError;
@@ -425,12 +423,14 @@ impl PyNodeDurations {
 ///
 /// A duration may be in units of Dt, represented by a `u64`, or Seconds,
 /// representing by an `f64`.
+#[cfg(feature = "py")]
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeDurations {
     Dt(IndexMap<NodeIndex<u32>, u64>),
     Seconds(IndexMap<NodeIndex<u32>, f64>),
 }
 
+#[cfg(feature = "py")]
 impl NodeDurations {
     pub fn clear(&mut self) {
         match self {
@@ -448,12 +448,14 @@ impl NodeDurations {
     }
 }
 
+#[cfg(feature = "py")]
 impl From<IndexMap<NodeIndex<u32>, u64>> for NodeDurations {
     fn from(value: IndexMap<NodeIndex<u32>, u64>) -> Self {
         Self::Dt(value)
     }
 }
 
+#[cfg(feature = "py")]
 impl From<IndexMap<NodeIndex<u32>, f64>> for NodeDurations {
     fn from(value: IndexMap<NodeIndex<u32>, f64>) -> Self {
         Self::Seconds(value)

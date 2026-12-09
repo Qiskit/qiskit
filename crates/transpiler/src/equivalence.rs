@@ -330,6 +330,7 @@ impl Display for EdgeData {
 /// Enum that helps extract the Operation and Parameters on a Gate.
 /// It is highly derivative of [PackedOperation] while also tracking the specific
 /// parameter objects.
+#[cfg(feature = "py")]
 #[derive(Debug, Clone)]
 pub struct GateOper {
     operation: PackedOperation,
@@ -859,6 +860,7 @@ fn raise_if_shape_mismatch(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 fn rebind_equiv(
     equiv: &Equivalence,
     query_params: &[Param],
