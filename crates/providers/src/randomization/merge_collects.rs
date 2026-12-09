@@ -61,15 +61,15 @@ fn merge_in_scope(dag: &mut DAGCircuit) -> Result<()> {
         if !is_collect(dag, node) {
             continue;
         }
-        let Some(plan) = mergeable_successor(dag, node) else {
+        let Some(plan) = plan_ahead(dag, node) else {
             continue;
         };
-        let merged = merge(dag, node, plan)?;
+        let survivor = merge(dag, node, plan)?;
         // The survivor may merge again, and so may a collect meeting it from behind, whose
         // refusal was against the narrower of the two collects the survivor replaces.
-        wake(&mut pending, merged);
-        for wire in wires_of(dag, merged) {
-            let Some(behind) = next_on_wire(dag, merged, *wire, Direction::Backward) else {
+        wake(&mut pending, survivor);
+        for wire in wires_of(dag, survivor) {
+            let Some(behind) = next_on_wire(dag, survivor, *wire, Direction::Backward) else {
                 continue;
             };
             if is_collect(dag, behind) {
@@ -108,7 +108,7 @@ struct MergePlan {
 }
 
 /// The merge `node` may make with the collect just after it, if there is one.
-fn mergeable_successor(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
+fn plan_ahead(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
     let mut candidates: Vec<NodeIndex> = Vec::new();
     for wire in wires_of(dag, node) {
         let Some(next) = next_on_wire(dag, node, *wire, Direction::Forward) else {
@@ -120,11 +120,11 @@ fn mergeable_successor(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
     }
     candidates
         .into_iter()
-        .find_map(|next| merge_plan_with(dag, node, next))
+        .find_map(|next| plan_with(dag, node, next))
 }
 
 /// The merge of the collect at `node` with the one at `next`, if the two are one synthesis layer.
-fn merge_plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<MergePlan> {
+fn plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<MergePlan> {
     // There is no merge unless `next` is a collect too.
     as_collect(dag.dag()[next].unwrap_operation())?;
     // Adjacent on every wire they share. Any content between them means the two are not one
@@ -138,7 +138,7 @@ fn merge_plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option
         return None;
     }
     let frame = union_wires(dag, node, next);
-    let (synth, factorization) = merged_synth(dag, node, next, &frame)?;
+    let (synth, factorization) = survivor_synth(dag, node, next, &frame)?;
     Some(MergePlan {
         next,
         frame,
@@ -147,7 +147,7 @@ fn merge_plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option
     })
 }
 
-/// What the merged collect would synthesize with, or `None` if the two cannot be one layer.
+/// What the survivor would synthesize with, or `None` if the two cannot be one layer.
 ///
 /// The factorization is the union of the two rather than a retiling at the union width, since a
 /// factor boundary is not a merge's to move. Two synths are the same when they are named the same.
@@ -156,7 +156,7 @@ fn merge_plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option
 /// today and is a guard rather than a rule. A wire the two share sits in a factor of each, and the
 /// union is only a partition if those two factors are equal, so sharing a wire already forces the
 /// two to agree on width.
-fn merged_synth(
+fn survivor_synth(
     dag: &DAGCircuit,
     node: NodeIndex,
     next: NodeIndex,
@@ -167,16 +167,16 @@ fn merged_synth(
     if SynthName::of(ours.as_ref()) != SynthName::of(theirs.as_ref()) {
         return None;
     }
-    let factorization = merged_factorization(dag, node, next, frame)?;
+    let factorization = survivor_factorization(dag, node, next, frame)?;
     ours.num_params(factorization.uniform_size()?)?;
     Some((Arc::clone(ours), factorization))
 }
 
-/// The union of the two collects' factorizations, in the merged collect's frame.
+/// The union of the two collects' factorizations, in the survivor's frame.
 ///
 /// A factor both have is one factor of the merge. Anything else sharing a qubit is a disagreement
 /// and no merge.
-fn merged_factorization(
+fn survivor_factorization(
     dag: &DAGCircuit,
     node: NodeIndex,
     next: NodeIndex,
@@ -193,7 +193,7 @@ fn merged_factorization(
     }
     parts.sort_by_key(|part| part.iter().copied().min());
     let on_wires: Partition<Qubit> = Partition::new(parts).ok()?;
-    // The merged collect is as wide as its factorization spans, so one that leaves a wire of the
+    // The survivor is as wide as its factorization spans, so one that leaves a wire of the
     // frame out is no merge.
     if on_wires.num_elements() != frame.len() {
         return None;
@@ -255,11 +255,11 @@ fn union_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Vec<Qubit>
     wires
 }
 
-/// The merged collect holding both collects' gathered rows, in circuit order.
+/// The survivor holding both collects' gathered rows, in circuit order.
 ///
-/// A gathered row records its own collect's qubits, so each is remapped into the merged frame.
+/// A gathered row records its own collect's qubits, so each is remapped into the survivor's frame.
 /// The earlier collect's rows come first.
-fn merged_content(
+fn survivor_collect(
     dag: &DAGCircuit,
     node: NodeIndex,
     next: NodeIndex,
@@ -267,7 +267,7 @@ fn merged_content(
     synth: Arc<dyn Synth>,
     factorization: Partition<u32>,
 ) -> Result<Collect> {
-    let mut merged = Collect::new(synth, factorization)?;
+    let mut survivor = Collect::new(synth, factorization)?;
     for from in [node, next] {
         let theirs = wires_of(dag, from);
         for (qubits, instruction) in collect_at(dag, from).iter() {
@@ -278,14 +278,14 @@ fn merged_content(
                     frame
                         .iter()
                         .position(|own| *own == wire)
-                        .expect("a merged frame holds every wire of both collects")
+                        .expect("the survivor's frame holds every wire of both collects")
                         as u32
                 })
                 .collect();
-            merged.push(on, instruction.clone())?;
+            survivor.push(on, instruction.clone())?;
         }
     }
-    Ok(merged)
+    Ok(survivor)
 }
 
 /// Contract the two collects into one spanning the wires of both.
@@ -296,7 +296,7 @@ fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeI
         synth,
         factorization,
     } = plan;
-    let op = PackedOperation::from_custom_operation(Box::new(merged_content(
+    let op = PackedOperation::from_custom_operation(Box::new(survivor_collect(
         dag,
         node,
         next,
@@ -309,7 +309,7 @@ fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeI
     let positions: HashMap<Qubit, usize> = (0..dag.num_qubits())
         .map(|wire| (Qubit(wire as u32), wire))
         .collect();
-    let merged = dag.replace_block(
+    let survivor = dag.replace_block(
         &[node, next],
         op,
         None,
@@ -319,11 +319,11 @@ fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeI
         &HashMap::new(),
     )?;
     debug_assert_eq!(
-        wires_of(dag, merged),
+        wires_of(dag, survivor),
         frame.as_slice(),
-        "the merged collect stands on the frame its factorization was built against"
+        "the survivor stands on the frame its factorization was built against"
     );
-    Ok(merged)
+    Ok(survivor)
 }
 
 #[cfg(test)]
