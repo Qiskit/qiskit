@@ -325,15 +325,42 @@ where
 /// It handles the actual commutation checking, and library lookups. It's
 /// not meant to be a public facing Python object though and only used
 /// internally by the Python class.
-#[pyclass(module = "qiskit._accelerate.commutation_checker")]
 pub struct CommutationChecker {
     library: CommutationLibrary,
-    #[pyo3(get)]
     gates: Option<HashSet<String>>,
+}
+/// This is the internal structure for the Python CommutationChecker class
+/// It handles the actual commutation checking, and library lookups. It's
+/// not meant to be a public facing Python object though and only used
+/// internally by the Python class.
+#[pyclass(
+    name = "CommutationChecker",
+    module = "qiskit._accelerate.commutation_checker"
+)]
+pub struct PyCommutationChecker {
+    inner: CommutationChecker,
+}
+
+impl From<CommutationChecker> for PyCommutationChecker {
+    fn from(value: CommutationChecker) -> Self {
+        Self { inner: value }
+    }
+}
+
+impl PyCommutationChecker {
+    // Returns a view of the inner [`CommutationChecker`] instance.
+    pub fn inner(&self) -> &CommutationChecker {
+        &self.inner
+    }
+
+    // Returns a mutable view of the inner [`CommutationChecker`] instance.
+    pub fn inner_mut(&mut self) -> &mut CommutationChecker {
+        &mut self.inner
+    }
 }
 
 #[pymethods]
-impl CommutationChecker {
+impl PyCommutationChecker {
     #[pyo3(signature = (standard_gate_commutations=None, gates=None))]
     #[new]
     fn py_new(
@@ -341,7 +368,12 @@ impl CommutationChecker {
         gates: Option<HashSet<String>>,
     ) -> Self {
         let library = CommutationLibrary::py_new(standard_gate_commutations);
-        CommutationChecker::new(Some(library), gates)
+        CommutationChecker::new(Some(library), gates).into()
+    }
+
+    #[getter(gates)]
+    fn gates(&self) -> Option<HashSet<String>> {
+        self.inner().gates.clone()
     }
 
     #[pyo3(signature=(op1, op2, max_num_qubits=None, approximation_degree=1., matrix_max_num_qubits=3))]
@@ -363,7 +395,7 @@ impl CommutationChecker {
             op2.instruction.clbits.bind(py),
         )?;
 
-        Ok(self.commute(
+        Ok(self.inner().commute(
             &op1.instruction.operation.view(),
             op1.instruction.parameters(),
             &qargs1,
@@ -400,7 +432,7 @@ impl CommutationChecker {
         }
         let (cargs1, cargs2) = get_bits_from_py::<Clbit>(cargs1, cargs2)?;
 
-        Ok(self.commute(
+        Ok(self.inner().commute(
             &op1.operation.view(),
             op1.parameters(),
             &qargs1,
@@ -417,17 +449,20 @@ impl CommutationChecker {
 
     fn __getstate__(&self, py: Python) -> PyResult<Py<PyDict>> {
         let out_dict = PyDict::new(py);
-        out_dict.set_item("library", self.library.library.clone().into_pyobject(py)?)?;
-        out_dict.set_item("gates", self.gates.clone())?;
+        out_dict.set_item(
+            "library",
+            self.inner().library.library.clone().into_pyobject(py)?,
+        )?;
+        out_dict.set_item("gates", self.inner().gates.clone())?;
         Ok(out_dict.unbind())
     }
 
     fn __setstate__(&mut self, py: Python, state: Py<PyAny>) -> PyResult<()> {
         let dict_state = state.cast_bound::<PyDict>(py)?;
-        self.library = CommutationLibrary {
+        self.inner_mut().library = CommutationLibrary {
             library: dict_state.get_item("library")?.unwrap().extract()?,
         };
-        self.gates = dict_state.get_item("gates")?.unwrap().extract()?;
+        self.inner_mut().gates = dict_state.get_item("gates")?.unwrap().extract()?;
         Ok(())
     }
 }
@@ -1017,7 +1052,6 @@ impl<'a, 'py> FromPyObject<'a, 'py> for CommutationLibraryEntry {
     }
 }
 
-#[pyfunction]
 pub fn get_standard_commutation_checker() -> CommutationChecker {
     let library = standard_gates_commutations::get_commutation_library();
     CommutationChecker {
@@ -1026,9 +1060,13 @@ pub fn get_standard_commutation_checker() -> CommutationChecker {
     }
 }
 
-pub fn commutation_checker(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<CommutationLibrary>()?;
-    m.add_class::<CommutationChecker>()?;
-    m.add_wrapped(wrap_pyfunction!(get_standard_commutation_checker))?;
-    Ok(())
+#[pyfunction(name = "get_standard_commutation_checker")]
+pub fn py_get_standard_commutation_checker() -> PyCommutationChecker {
+    get_standard_commutation_checker().into()
+}
+
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod commutation_checker {
+    #[pymodule_export]
+    use super::{CommutationLibrary, PyCommutationChecker, py_get_standard_commutation_checker};
 }

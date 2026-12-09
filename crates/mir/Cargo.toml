@@ -16,22 +16,35 @@ workspace = true
 mem_dbg = ["dep:mem_dbg"]
 py = ["dep:pyo3"]
 passmanager = ["dep:qiskit-passmanager"]
+serde = ["dep:serde", "dep:petgraph", "petgraph/serde-1"]
 
 [dependencies]
 bytemuck.workspace = true
 hashbrown.workspace = true
 mem_dbg = { workspace = true, optional = true }
+# Direct dependency only to enable `petgraph`'s `serde-1` feature for `ResourceTable`'s
+# Serialize/Deserialize derive. `rustworkx-core` re-exports `petgraph` but does not forward
+# `serde-1`; once it does (see https://github.com/Qiskit/rustworkx/issues/1718, fixed by
+# https://github.com/Qiskit/rustworkx/pull/1719), this direct dependency can be removed.
+petgraph = { version = "0.8", optional = true }
 pyo3 = { workspace = true, optional = true }
 qiskit-passmanager = {workspace = true, optional = true }
 qiskit-util.workspace = true
 rustworkx-core.workspace = true
+serde = {workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
+fixedbitset.workspace = true
 itertools.workspace = true
+rayon.workspace = true
+serde_json = "1.0"
 
-[[test]]
+[[example]]
 name = "memory_report"
 required-features = ["mem_dbg"]
-# Prints a report from `main` rather than running `#[test]` functions.
 harness = false
+
+[[test]]
+name = "validate_mem_dbg"
+required-features = ["mem_dbg"]
