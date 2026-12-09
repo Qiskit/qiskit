@@ -46,11 +46,7 @@ pub struct ErrorMap {
     pub error_map: HashMap<[PhysicalQubit; 2], f64>,
 }
 
-#[cfg(feature = "py")]
-#[pymethods]
 impl ErrorMap {
-    #[new]
-    #[pyo3(signature=(size=None))]
     pub fn new(size: Option<usize>) -> Self {
         match size {
             Some(size) => ErrorMap {
@@ -60,6 +56,16 @@ impl ErrorMap {
                 error_map: HashMap::new(),
             },
         }
+    }
+}
+
+#[cfg(feature = "py")]
+#[pymethods]
+impl ErrorMap {
+    #[new]
+    #[pyo3(signature=(size=None))]
+    pub fn py_new(size: Option<usize>) -> Self {
+        Self::new(size)
     }
 
     /// Initialize a new :class:`~.ErrorMap` instance from an input dictionary

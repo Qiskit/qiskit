@@ -27,8 +27,8 @@ use pyo3::types::{IntoPyDict, PyIterator};
 pub use qargs::{Qargs, QargsRef};
 pub use qubit_properties::QubitProperties;
 
+use std::ops::Index;
 use std::ops::{Deref, DerefMut};
-use std::{ops::Index, sync::OnceLock};
 
 use hashbrown::HashMap as _HashMap;
 use hashbrown::HashSet as _HashSet;
@@ -51,7 +51,9 @@ use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::circuit_data::PyCircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
-use qiskit_circuit::instruction::{Instruction, Parameters, create_py_op};
+#[cfg(feature = "py")]
+use qiskit_circuit::instruction::create_py_op;
+use qiskit_circuit::instruction::{Instruction, Parameters};
 use qiskit_circuit::operations::{Operation, OperationRef, Param};
 use qiskit_circuit::packed_instruction::PackedOperation;
 
@@ -103,6 +105,7 @@ impl TargetOperation {
     pub fn name(&self) -> Option<&str> {
         match self {
             Self::Normal(normal) => Some(normal.operation.name()),
+            #[cfg(feature = "py")]
             Self::Variadic(_) => None,
         }
     }
@@ -111,6 +114,7 @@ impl TargetOperation {
     pub fn num_qubits(&self) -> u32 {
         match &self {
             Self::Normal(normal) => normal.operation.num_qubits(),
+            #[cfg(feature = "py")]
             Self::Variadic(_) => {
                 panic!("'num_qubits' property doesn't exist for Variadic operations")
             }
@@ -126,6 +130,7 @@ impl TargetOperation {
     }
 
     /// Checks if the operation is variadic.
+    #[cfg(feature = "py")]
     pub fn is_variadic(&self) -> bool {
         matches!(self, Self::Variadic(_))
     }
@@ -1307,6 +1312,7 @@ impl Target {
         angle_bounds: Option<SmallVec<[Option<[f64; 2]>; 3]>>,
     ) -> Result<(), TargetError> {
         let properties = match instruction {
+            #[cfg(feature = "py")]
             TargetOperation::Variadic(_) => IndexMap::from_iter([(Qargs::Global, None)]),
             TargetOperation::Normal(_) => {
                 if properties.contains_key(&Qargs::Global) {
@@ -1589,6 +1595,7 @@ impl Target {
         if let Some(qarg_gate_map_arg) = self.qarg_gate_map.get(&qargs) {
             res.extend(qarg_gate_map_arg.iter().map(|key| key.as_str()));
         }
+        #[cfg(feature = "py")]
         for (name, obj) in self.gate_map.iter() {
             if matches!(obj.instruction, TargetOperation::Variadic(_)) {
                 res.insert(name);
@@ -1699,6 +1706,7 @@ impl Target {
         if let Some(obj) = self.gate_map.get(operation_name) {
             if !parameters.is_empty() {
                 let obj_params = match &obj.instruction {
+                    #[cfg(feature = "py")]
                     TargetOperation::Variadic(_) => {
                         return match qargs {
                             QargsRef::Concrete(qargs) => {
@@ -1765,6 +1773,7 @@ impl Target {
             }
             if obj.properties.contains_key(&QargsRef::Global) {
                 match &obj.instruction {
+                    #[cfg(feature = "py")]
                     TargetOperation::Variadic(_) => {
                         return qargs_as_vec.iter().all(|qarg| qarg.0 <= num_qubits);
                     }
@@ -1881,6 +1890,7 @@ impl Target {
                 }
                 params.len()
             }
+            #[cfg(feature = "py")]
             TargetOperation::Variadic(_) => 0,
         };
         if num_bounds != num_params {
@@ -2054,6 +2064,7 @@ fn check_obj_params(parameters: &[Param], obj: &NormalOperation) -> bool {
                 }
             }
             (&Param::ParameterExpression(_), Param::Float(_)) => return false,
+            #[cfg(feature = "py")]
             (&Param::ParameterExpression(_), Param::Obj(_)) => return false,
             _ => continue,
         }

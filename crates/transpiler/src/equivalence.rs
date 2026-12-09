@@ -22,10 +22,9 @@ use rustworkx_core::petgraph::stable_graph::StableDiGraph;
 #[cfg(feature = "py")]
 use rustworkx_core::petgraph::visit::IntoEdgeReferences;
 
-use smallvec::{SmallVec, smallvec};
-use std::collections::hash_map::DefaultHasher;
+use smallvec::SmallVec;
 use std::fmt::Display;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
 use thiserror::Error;
 
 #[cfg(feature = "py")]
@@ -44,7 +43,6 @@ use rustworkx_core::petgraph::{
     visit::EdgeRef,
 };
 
-use qiskit_circuit::NoBlocks;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::PyCircuitData;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
@@ -52,13 +50,11 @@ use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 #[cfg(feature = "py")]
 use qiskit_circuit::imports::QUANTUM_CIRCUIT;
-use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::Param;
 use qiskit_circuit::operations::{Operation, OperationRef};
 use qiskit_circuit::packed_instruction::PackedOperation;
+#[cfg(feature = "py")]
 use qiskit_util::py::ImportOnceCell;
-
-use crate::standard_equivalence_library::generate_standard_equivalence_library;
 
 #[cfg(feature = "py")]
 mod exceptions {

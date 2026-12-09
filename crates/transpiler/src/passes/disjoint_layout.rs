@@ -10,8 +10,6 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::ops::DerefMut;
-
 use hashbrown::{HashMap, HashSet};
 
 #[cfg(feature = "py")]

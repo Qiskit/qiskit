@@ -34,6 +34,7 @@ use qiskit_circuit::Qubit;
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
 use qiskit_circuit::operations::{Operation, Param, StandardGate};
+#[cfg(feature = "py")]
 use qiskit_synthesis::QiskitError;
 
 /// Possible errors during the `CommutationCancellation` pass

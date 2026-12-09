@@ -47,9 +47,9 @@ use super::vec_map::VecMap;
 use crate::TranspilerError;
 use crate::neighbors::Neighbors;
 use crate::target::{Target, TargetCouplingError};
-use qiskit_circuit::dag_circuit::{
-    DAGCircuit, DAGCircuitBuilder, DAGError, NodeType, PyDAGCircuit, Wire,
-};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGCircuitBuilder, DAGError, NodeType, Wire};
 use qiskit_circuit::nlayout::NLayout;
 use qiskit_circuit::operations::{ControlFlow, StandardGate};
 use qiskit_circuit::packed_instruction::PackedInstruction;
@@ -427,15 +427,21 @@ impl PyRoutingTarget {
 #[cfg(feature = "py")]
 impl PyRoutingTarget {
     pub(crate) fn from_target(target: &Target) -> PyResult<Self> {
+        Ok(PyRoutingTarget(RoutingTarget::from_target(target)?))
+    }
+}
+
+impl RoutingTarget {
+    pub(crate) fn from_target(target: &Target) -> Result<Option<Self>, TargetCouplingError> {
         let coupling = match target.coupling_graph() {
             Ok(coupling) => coupling,
-            Err(TargetCouplingError::AllToAll) => return Ok(Self(None)),
+            Err(TargetCouplingError::AllToAll) => return Ok(None),
             Err(e @ TargetCouplingError::MultiQ(_)) => {
-                return Err(TranspilerError::new_err(e.to_string()));
+                return Err(e);
             }
         };
-        Ok(Self(Some(RoutingTarget::from_neighbors(
-            Neighbors::from_coupling(&coupling),
+        Ok(Some(Self::from_neighbors(Neighbors::from_coupling(
+            &coupling,
         ))))
     }
 }
@@ -1018,14 +1024,14 @@ pub fn py_sabre_routing(
 
 pub fn sabre_routing(
     dag: &DAGCircuit,
-    target: &RoutingTarget,
+    target: Option<&RoutingTarget>,
     heuristic: &Heuristic,
     initial_layout: &NLayout,
     num_trials: usize,
     seed: Option<u64>,
     run_in_parallel: Option<bool>,
 ) -> Result<(DAGCircuit, NLayout), DAGError> {
-    let Some(target) = target.0.as_ref() else {
+    let Some(target) = target else {
         // All-to-all coupling.
         return Ok((dag.clone(), initial_layout.clone()));
     };

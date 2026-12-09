@@ -12,10 +12,9 @@
 
 #[cfg(feature = "py")]
 use pyo3::PyErr;
-use qiskit_circuit::{
-    circuit_data::CircuitError, error::DAGCircuitError,
-    parameter::parameter_expression::ParameterError,
-};
+use qiskit_circuit::parameter::parameter_expression::ParameterError;
+#[cfg(feature = "py")]
+use qiskit_circuit::{circuit_data::CircuitError, error::DAGCircuitError};
 use thiserror::Error;
 
 #[cfg(feature = "py")]

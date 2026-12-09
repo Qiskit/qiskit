@@ -77,56 +77,91 @@ pub use commutation_analysis::commutation_analysis_mod;
 pub use commutation_cancellation::cancel_commutations;
 #[cfg(feature = "py")]
 pub use commutation_cancellation::commutation_cancellation_mod;
-pub use commutative_optimization::{commutative_optimization_mod, run_commutative_optimization};
-pub use consolidate_blocks::{DecomposerType, consolidate_blocks_mod, run_consolidate_blocks};
-pub use constrained_reschedule::{constrained_reschedule_mod, run_constrained_reschedule};
-pub use convert_to_pauli_rotations::{convert_to_pauli_rotations, convert_to_pauli_rotations_mod};
-pub use dense_layout::{best_subset, dense_layout_mod};
-pub use disjoint_layout::{combine_barriers, disjoint_utils_mod, distribute_components};
-pub use elide_permutations::{elide_permutations_mod, run_elide_permutations};
-pub use filter_op_nodes::{filter_labeled_op, filter_op_nodes_mod};
+pub use commutative_optimization::run_commutative_optimization;
+#[cfg(feature = "py")]
+pub use consolidate_blocks::consolidate_blocks_mod;
+pub use consolidate_blocks::{DecomposerType, run_consolidate_blocks};
+#[cfg(feature = "py")]
+pub use constrained_reschedule::constrained_reschedule_mod;
+pub use constrained_reschedule::run_constrained_reschedule;
+pub use convert_to_pauli_rotations::convert_to_pauli_rotations;
+#[cfg(feature = "py")]
+pub use convert_to_pauli_rotations::convert_to_pauli_rotations_mod;
+pub use dense_layout::best_subset;
+#[cfg(feature = "py")]
+pub use dense_layout::dense_layout_mod;
+#[cfg(feature = "py")]
+pub use disjoint_layout::disjoint_utils_mod;
+pub use disjoint_layout::{combine_barriers, distribute_components};
+#[cfg(feature = "py")]
+pub use elide_permutations::elide_permutations_mod;
+pub use elide_permutations::run_elide_permutations;
+pub use filter_op_nodes::filter_labeled_op;
+#[cfg(feature = "py")]
+pub use filter_op_nodes::filter_op_nodes_mod;
+#[cfg(feature = "py")]
+pub use gate_direction::gate_direction_mod;
 pub use gate_direction::{
     check_direction_coupling_map, check_direction_target, fix_direction_coupling_map,
-    fix_direction_target, gate_direction_mod,
+    fix_direction_target,
 };
-pub use gates_in_basis::{gates_in_basis_mod, gates_missing_from_basis, gates_missing_from_target};
+#[cfg(feature = "py")]
+pub use gates_in_basis::gates_in_basis_mod;
+pub use gates_in_basis::{gates_missing_from_basis, gates_missing_from_target};
 #[cfg(feature = "py")]
 pub use high_level_synthesis::{
     HighLevelSynthesisData, high_level_synthesis_mod, run_high_level_synthesis,
 };
-pub use instruction_duration_check::{
-    instruction_duration_check_mod, run_instruction_duration_check,
-};
-pub use inverse_cancellation::{inverse_cancellation_mod, run_inverse_cancellation_standard_gates};
-pub use litinski_transformation::{
-    LitinskiTransformationOptions, litinski_transformation_mod, run_litinski_transformation,
-};
+#[cfg(feature = "py")]
+pub use instruction_duration_check::instruction_duration_check_mod;
+pub use instruction_duration_check::run_instruction_duration_check;
+#[cfg(feature = "py")]
+pub use inverse_cancellation::inverse_cancellation_mod;
+pub use inverse_cancellation::run_inverse_cancellation_standard_gates;
+#[cfg(feature = "py")]
+pub use litinski_transformation::litinski_transformation_mod;
+pub use litinski_transformation::{LitinskiTransformationOptions, run_litinski_transformation};
+#[cfg(feature = "py")]
+pub use optimize_1q_gates_decomposition::optimize_1q_gates_decomposition_mod;
 pub use optimize_1q_gates_decomposition::{
-    Optimize1qGatesDecompositionState, optimize_1q_gates_decomposition_mod,
-    run_optimize_1q_gates_decomposition,
+    Optimize1qGatesDecompositionState, run_optimize_1q_gates_decomposition,
 };
+#[cfg(feature = "py")]
 pub use optimize_clifford_t::{optimize_clifford_t_mod, run_optimize_clifford_t};
-pub use remove_diagonal_gates_before_measure::{
-    remove_diagonal_gates_before_measure_mod, run_remove_diagonal_before_measure,
-};
-pub use remove_identity_equiv::{remove_identity_equiv_mod, run_remove_identity_equiv};
-pub use schedule_analysis::alap_schedule_analysis::{
-    alap_schedule_analysis_mod, run_alap_schedule_analysis,
-};
-pub use schedule_analysis::asap_schedule_analysis::{
-    asap_schedule_analysis_mod, run_asap_schedule_analysis,
-};
+#[cfg(feature = "py")]
+pub use remove_diagonal_gates_before_measure::remove_diagonal_gates_before_measure_mod;
+pub use remove_diagonal_gates_before_measure::run_remove_diagonal_before_measure;
+#[cfg(feature = "py")]
+pub use remove_identity_equiv::remove_identity_equiv_mod;
+pub use remove_identity_equiv::run_remove_identity_equiv;
+#[cfg(feature = "py")]
+pub use schedule_analysis::alap_schedule_analysis::alap_schedule_analysis_mod;
+pub use schedule_analysis::alap_schedule_analysis::run_alap_schedule_analysis;
+#[cfg(feature = "py")]
+pub use schedule_analysis::asap_schedule_analysis::asap_schedule_analysis_mod;
+pub use schedule_analysis::asap_schedule_analysis::run_asap_schedule_analysis;
+#[cfg(feature = "py")]
 pub use schedule_analysis::scheduling_mod;
-pub use split_2q_unitaries::{run_split_2q_unitaries, split_2q_unitaries_mod};
-pub use substitute_pi4_rotations::{run_substitute_pi4_rotations, substitute_pi4_rotations_mod};
+pub use split_2q_unitaries::run_split_2q_unitaries;
+#[cfg(feature = "py")]
+pub use split_2q_unitaries::split_2q_unitaries_mod;
+pub use substitute_pi4_rotations::run_substitute_pi4_rotations;
+#[cfg(feature = "py")]
+pub use substitute_pi4_rotations::substitute_pi4_rotations_mod;
+#[cfg(feature = "py")]
 pub use synthesize_rz_rotations::{py_run_synthesize_rz_rotations, synthesize_rz_rotations_mod};
-pub use two_qubit_peephole::{
-    py_two_qubit_unitary_peephole_optimize, two_qubit_peephole_mod,
-    two_qubit_unitary_peephole_optimize,
-};
-pub use unitary_synthesis::{
-    UnitarySynthesisConfig, UnitarySynthesisState, run_unitary_synthesis, unitary_synthesis_mod,
-};
-pub use unroll_3q_or_more::{run_unroll_3q_or_more, unroll_3q_or_more_mod};
-pub use vf2::{error_map_mod, vf2_layout_mod, vf2_layout_pass_average, vf2_layout_pass_exact};
-pub use wrap_angles::{run_wrap_angles, wrap_angles_mod};
+pub use two_qubit_peephole::two_qubit_unitary_peephole_optimize;
+#[cfg(feature = "py")]
+pub use two_qubit_peephole::{py_two_qubit_unitary_peephole_optimize, two_qubit_peephole_mod};
+#[cfg(feature = "py")]
+pub use unitary_synthesis::unitary_synthesis_mod;
+pub use unitary_synthesis::{UnitarySynthesisConfig, UnitarySynthesisState, run_unitary_synthesis};
+pub use unroll_3q_or_more::run_unroll_3q_or_more;
+#[cfg(feature = "py")]
+pub use unroll_3q_or_more::unroll_3q_or_more_mod;
+#[cfg(feature = "py")]
+pub use vf2::{error_map_mod, vf2_layout_mod};
+pub use vf2::{vf2_layout_pass_average, vf2_layout_pass_exact};
+pub use wrap_angles::run_wrap_angles;
+#[cfg(feature = "py")]
+pub use wrap_angles::wrap_angles_mod;

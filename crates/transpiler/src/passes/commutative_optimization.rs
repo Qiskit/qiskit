@@ -45,7 +45,7 @@ use qiskit_circuit::operations::{
     Operation, OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation,
     StandardGate, multiply_param, radd_param,
 };
-use qiskit_circuit::{BlocksMode, Clbit, NoBlocks, Qubit};
+use qiskit_circuit::{BlocksMode, Clbit, Qubit};
 
 use qiskit_circuit::VarsMode;
 use qiskit_circuit::packed_instruction::PackedInstruction;
@@ -493,14 +493,20 @@ fn try_merge(
             let params = Some(Box::new(smallvec![merged_param]));
             let merged_instruction =
                 PackedInstruction::from_standard_gate(gate1, params, inst1.qubits);
-            if let Some(phase_update) = is_identity_equiv(
+            let phase_update = is_identity_equiv(
                 &merged_instruction,
                 true,
                 Some(matrix_max_num_qubits),
                 error_cutoff_fn,
-            )
-            .map_err(CommutativeOptimizationError::Python)?
-            {
+            );
+
+            // Special handling of result.
+            #[cfg(not(feature = "py"))]
+            let Ok(phase_update) = phase_update;
+            #[cfg(feature = "py")]
+            let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+            if let Some(phase_update) = phase_update {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(merged_instruction), 0.));
@@ -528,9 +534,15 @@ fn try_merge(
                 py_op: std::sync::OnceLock::new(),
             };
 
-            if let Some(phase_update) = is_identity_equiv(&packed, false, None, error_cutoff_fn)
-                .map_err(CommutativeOptimizationError::Python)?
-            {
+            let phase_update = is_identity_equiv(&packed, false, None, error_cutoff_fn);
+
+            // Special handling of result.
+            #[cfg(not(feature = "py"))]
+            let Ok(phase_update) = phase_update;
+            #[cfg(feature = "py")]
+            let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+            if let Some(phase_update) = phase_update {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(packed), 0.));
@@ -686,9 +698,15 @@ pub fn run_commutative_optimization(
             continue;
         }
 
-        if let Some(phase_update) = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn)
-            .map_err(CommutativeOptimizationError::Python)?
-        {
+        let phase_update = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn);
+
+        // Special handling of result.
+        #[cfg(not(feature = "py"))]
+        let Ok(phase_update) = phase_update;
+        #[cfg(feature = "py")]
+        let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+        if let Some(phase_update) = phase_update {
             node_actions[idx1] = NodeAction::Drop;
             new_global_phase = radd_param(new_global_phase, Param::Float(phase_update));
             modified = true;
