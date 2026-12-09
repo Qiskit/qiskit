@@ -335,6 +335,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_build_ok() {
+        let result = PauliEvolution::builder()
+            .operator(SparseObservable::zero(1))
+            .time(Param::Float(3.0))
+            .build();
+        assert!(result.is_ok())
+    }
+
+    #[test]
+    fn test_build_operator_empty() {
+        let result = PauliEvolution::builder().time(Param::Float(3.0)).build();
+        assert!(matches!(result, Err(PauliEvolutionError::OperatorEmpty)));
+    }
+
+    #[test]
+    fn test_build_operator_complex() {
+        let mut complex_obs = SparseObservable::identity(1);
+        complex_obs.coeffs_mut()[0] = Complex64::i();
+
+        let result = PauliEvolution::builder()
+            .operator(complex_obs)
+            .time(Param::Float(3.0))
+            .build();
+
+        assert!(matches!(result, Err(PauliEvolutionError::OperatorComplex)));
+    }
+
+    #[test]
+    fn test_build_operator_mismatch() {
+        let result = PauliEvolution::builder()
+            .operator(SparseObservable::zero(1))
+            .operator(SparseObservable::zero(2))
+            .operator(SparseObservable::zero(1))
+            .time(Param::Float(3.0))
+            .build();
+
+        assert!(matches!(result, Err(PauliEvolutionError::OperatorMismatch)));
+    }
+
+    #[test]
+    fn test_build_time_missing() {
+        let result = PauliEvolution::builder()
+            .operator(SparseObservable::zero(1))
+            .build();
+        assert!(matches!(result, Err(PauliEvolutionError::TimeMissing)));
+    }
+
+    #[test]
+    fn test_build_time_invalid() {
+        let result = PauliEvolution::builder()
+            .operator(SparseObservable::zero(1))
+            .time(Param::Int(3))
+            .build();
+
+        assert!(matches!(result, Err(PauliEvolutionError::TimeInvalid)));
+    }
+
+    #[test]
     fn test_inverse_float() {
         let obs = xy();
         let mut evolution = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
@@ -413,6 +471,43 @@ mod tests {
             c64(0.0, 0.0),
             c64(0.0, 0.0),
             c64(f64::cos(3.0), 0.0),
+        ];
+
+        let expected = ArrayView2::from_shape((4, 4), data).expect("shape fits data");
+        assert_abs_diff_eq!(matrix, expected, epsilon = 1e-8);
+    }
+
+    #[test]
+    fn test_to_matrix_xy_plus_xy() {
+        let evolution = PauliEvolution::builder()
+            .operator(xy())
+            .operator(xy())
+            .time(Param::Float(3.0))
+            .build()
+            .unwrap();
+        let matrix = evolution.to_matrix().unwrap();
+
+        let data = &[
+            // Row 1
+            c64(f64::cos(6.0), 0.0),
+            c64(0.0, 0.0),
+            c64(0.0, 0.0),
+            c64(-f64::sin(6.0), 0.0),
+            // Row 2
+            c64(0.0, 0.0),
+            c64(f64::cos(6.0), 0.0),
+            c64(f64::sin(6.0), 0.0),
+            c64(0.0, 0.0),
+            // Row 3
+            c64(0.0, 0.0),
+            c64(-f64::sin(6.0), 0.0),
+            c64(f64::cos(6.0), 0.0),
+            c64(0.0, 0.0),
+            // Row 4
+            c64(f64::sin(6.0), 0.0),
+            c64(0.0, 0.0),
+            c64(0.0, 0.0),
+            c64(f64::cos(6.0), 0.0),
         ];
 
         let expected = ArrayView2::from_shape((4, 4), data).expect("shape fits data");

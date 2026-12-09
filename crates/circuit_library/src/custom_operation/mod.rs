@@ -12,5 +12,7 @@
 
 pub mod pauli_evolution {
     pub mod model;
+
+    #[cfg(feature = "py")]
     pub mod py;
 }
