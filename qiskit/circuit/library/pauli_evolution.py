@@ -461,8 +461,8 @@ def _merge_two_pauli_evolutions(
     b = gate2._inner.operators
 
     match (a, b):
-        case ([op1], [op2]) if op1.simplify() == op2.simplify():
-            return PauliEvolutionGate(op1, gate1.time + gate2.time)
+        case ([a], [b]) if a.simplify() == b.simplify():
+            return PauliEvolutionGate(a, gate1.time + gate2.time)
         case _:
             return None
 
