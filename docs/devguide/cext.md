@@ -279,8 +279,8 @@ C API documentation is generated from outer doc comments written with
 ///
 /// Describe what the function does. Then, describe memory management responsibilities.
 ///
-/// @param arg1 Describe `arg1`, including the contract (e.g. non-null).
-/// @param arg2 Describe `arg2`, including the contract (e.g. non-null).
+/// @param arg1 Describe `arg1`, including the contract (for example, non-null).
+/// @param arg2 Describe `arg2`, including the contract (for example, non-null).
 /// 
 /// @return Describe the meaning of each return value, if any. Omit this section if the function
 ///         returns `void`.

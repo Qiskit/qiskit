@@ -76,7 +76,8 @@ template that will be presented.
 
 Write docstrings, comments, error messages, release notes, commit messages, and PR descriptions
 according to the [writing style guide](docs/devguide/writing-style.md). AI agents must read this
-file into their context window in every session where they modify any project file.
+file into their context window in every session where they modify any project file or perform
+code reviews.
 
 We prefer that any proposed changes are discussed on an issue before making a pull request.  Please
 try to take care in all communications to be concise; please avoid needless detail and technical 
