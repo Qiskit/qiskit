@@ -74,8 +74,13 @@ When making a pull request, you should follow the [Pull request author
 checklist](docs/devguide/contributing.md#pull-request-author-checklist).  You must fill in the PR
 template that will be presented.
 
+Write docstrings, comments, error messages, release notes, commit messages, and PR descriptions
+according to the [writing style guide](docs/devguide/writing-style.md). AI agents must read this
+file into their context window in every session where they modify any project file.
+
 We prefer that any proposed changes are discussed on an issue before making a pull request.  Please
-try to take care in all communications to be concise; please avoid needless detail and technical deep-dives, _especially_ if using LLM assistance.
+try to take care in all communications to be concise; please avoid needless detail and technical 
+deep-dives, _especially_ if using LLM assistance.
 
 We receive a lot of pull requests, so review might take a short while.  Please be patient.  You do
 not need to press the "update branch" button unless there are merge conflicts.
@@ -87,4 +92,5 @@ We have more detailed documentation on various aspects of contributing and devel
 
 - [General contribution guidelines](docs/devguide/contributing.md)
 - [Deprecation policy](docs/devguide/deprecation.md)
+- [Writing style guide](docs/devguide/writing-style.md)
 - [Maintainers' guide](docs/devguide/maintaining.md)
