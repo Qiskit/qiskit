@@ -71,6 +71,50 @@ from qiskit.synthesis.multi_controlled import (
     synth_mcx_noaux_v24,
 )
 from qiskit.transpiler import generate_preset_pass_manager, generate_preset_clifford_t_pass_manager
+from qiskit.transpiler.passes import HighLevelSynthesis, HLSConfig
+
+
+def _simulate_basis_state(circuit: QuantumCircuit, index: int) -> dict[int, complex]:
+    """Simulate ``circuit`` on the basis state ``|index>``, storing only non-zero amplitudes."""
+    state = {index: np.exp(1j * float(circuit.global_phase))}
+    cache = {}
+    for inst in circuit.data:
+        op = inst.operation
+        qubits = [circuit.find_bit(q).index for q in inst.qubits]
+        key = (op.name, tuple(float(p) for p in op.params), len(qubits))
+        if key not in cache:
+            cache[key] = Operator(op).data
+        mat = cache[key]
+        new_state = {}
+        for basis, amp in state.items():
+            col = sum(((basis >> q) & 1) << b for b, q in enumerate(qubits))
+            rest = basis
+            for q in qubits:
+                rest &= ~(1 << q)
+            for row in range(mat.shape[0]):
+                val = mat[row, col]
+                if abs(val) < 1e-12:
+                    continue
+                out = rest
+                for b, q in enumerate(qubits):
+                    if (row >> b) & 1:
+                        out |= 1 << q
+                new_state[out] = new_state.get(out, 0) + amp * val
+        state = {b: a for b, a in new_state.items() if abs(a) > 1e-10}
+    return state
+
+
+def _control_patterns(num_ctrl_qubits: int, seed: int = 1234, num_random: int = 2) -> list[int]:
+    """Return the control patterns to test.
+
+    The patterns are all ones, all ones with the first, second, or last control unset, and a few
+    random patterns.
+    """
+    all_ones = (1 << num_ctrl_qubits) - 1
+    patterns = {all_ones, all_ones ^ 1, all_ones ^ 2, all_ones ^ (1 << (num_ctrl_qubits - 1))}
+    rng = np.random.default_rng(seed)
+    patterns.update(int(x) for x in rng.integers(0, 1 << num_ctrl_qubits, size=num_random))
+    return sorted(patterns)
 
 
 @ddt
@@ -390,6 +434,79 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
 
 
 @ddt
+class TestMCXKG24LargeCorrectness(QiskitTestCase):
+    """Correctness of the KG24 MCX syntheses for sizes too large for full-matrix checks."""
+
+    def assertMCXOnBasisStates(self, circuit, num_ctrl_qubits, clean):
+        """Check that ``circuit`` acts as MCX on basis states, with ancillas restored.
+
+        The ancillas start in ``|0>`` if ``clean`` is true and in every basis state otherwise.
+        """
+        k = num_ctrl_qubits
+        num_anc = circuit.num_qubits - k - 1
+        ancilla_states = [0] if clean else range(1 << num_anc)
+        all_ones = (1 << k) - 1
+        for ctrl in _control_patterns(k):
+            for target in (0, 1):
+                for anc in ancilla_states:
+                    start = ctrl | (target << k) | (anc << (k + 1))
+                    expected = start ^ (1 << k) if ctrl == all_ones else start
+                    out = _simulate_basis_state(circuit, start)
+                    with self.subTest(ctrl=bin(ctrl), target=target, ancillas=bin(anc)):
+                        self.assertEqual(list(out), [expected])
+                        self.assertAlmostEqual(out[expected], 1.0)
+
+    # For k = 20 and more, the mid-MCX of synth_mcx_2_kg24 has more than 4 controls.
+    @data(11, 19, 20, 25, 37)
+    def test_mcx_2_dirty_kg24_large(self, num_ctrl_qubits):
+        """Test synth_mcx_2_dirty_kg24 for all ancilla start states."""
+        circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
+        self.assertMCXOnBasisStates(circuit, num_ctrl_qubits, clean=False)
+
+    @data(11, 20, 37)
+    def test_mcx_2_clean_kg24_large(self, num_ctrl_qubits):
+        """Test synth_mcx_2_clean_kg24 with ancillas in |0>."""
+        circuit = synth_mcx_2_clean_kg24(num_ctrl_qubits)
+        self.assertMCXOnBasisStates(circuit, num_ctrl_qubits, clean=True)
+
+    @data(3, 4)
+    def test_mcx_1_clean_kg24_with_dirty_ancilla(self, num_ctrl_qubits):
+        """Test the extra target flip of ``synth_mcx_1_clean_kg24`` with an ancilla in |1>.
+
+        With its ancilla in |1>, the circuit flips the target by the AND of the controls XOR an
+        extra term f. ``synth_mcx_2_kg24`` uses the circuit with a dirty ancilla for up to 4
+        controls, which is correct only if f does not depend on control 0.
+        """
+        m = num_ctrl_qubits
+        circuit = synth_mcx_1_clean_kg24(m)
+        all_ones = (1 << m) - 1
+
+        def extra_flip(ctrl):
+            start = ctrl | (1 << (m + 1))  # target 0, ancilla 1
+            (out,) = _simulate_basis_state(circuit, start)
+            self.assertEqual(out & ~(1 << m), start)  # controls and ancilla restored
+            return ((out >> m) & 1) ^ int(ctrl == all_ones)
+
+        for ctrl in range(1 << m):
+            self.assertEqual(extra_flip(ctrl), extra_flip(ctrl ^ 1), msg=bin(ctrl))
+
+    @combine(num_ctrl_qubits=[20], method=["2_dirty_kg24", "default"])
+    def test_hls_mcx_with_two_dirty_ancillas(self, num_ctrl_qubits, method):
+        """Test that ``HighLevelSynthesis`` flips the target when both idle ancillas are in |1>."""
+        k = num_ctrl_qubits
+        qc = QuantumCircuit(k + 3)
+        qc.x(range(k))
+        qc.cx(0, k + 1)
+        qc.cx(0, k + 2)
+        qc.append(MCXGate(k), list(range(k + 1)))
+        hls = HighLevelSynthesis(hls_config=HLSConfig(mcx=[method]), basis_gates=["u", "cx"])
+        pm = generate_preset_pass_manager(basis_gates=["u", "cx"], optimization_level=0)
+        out = pm.run(hls(qc))
+        (state,) = _simulate_basis_state(out, 0)
+        self.assertEqual((state >> k) & 1, 1)
+
+
+@ddt
 class TestMCSynthesisCounts(QiskitTestCase):
     """Test gate counts produced by multi-controlled synthesis methods."""
 
@@ -536,7 +653,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         self.assertEqual(cx_count, 6 * num_ctrl_qubits - 6)
         self.assertEqual(t_count, 8 * num_ctrl_qubits - 9)
 
-    @data(3, 5, 10, 15)
+    @data(3, 5, 10, 15, 20, 25, 32)
     def test_mcx_2_dirty_kg24_counts(self, num_ctrl_qubits: int):
         """Test synth_mcx_2_dirty_kg24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
