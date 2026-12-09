@@ -1,0 +1,12 @@
+# Configuration for zizmor (https://docs.zizmor.sh), the static analysis tool for GitHub
+# Actions that runs in .github/workflows/zizmor.yml. zizmor discovers this file
+# automatically from the repository root, so `zizmor .` picks it up locally too. Only the
+# audits we deviate from are listed; see https://docs.zizmor.sh/audits/ for the full set.
+rules:
+  dependabot-cooldown:
+    config:
+      days: 3  # inspired by the dependabot's default
+  unpinned-uses:
+    config:
+      policies:
+        "*": ref-pin  # must name some ref (a tag is enough)
