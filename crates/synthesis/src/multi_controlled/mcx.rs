@@ -828,6 +828,29 @@ pub fn synth_mcx_1_nzs24(
                 rccx_inv: rccx().inverse()?,
             })
         }
+
+        fn steps_len(&self, n: usize) -> usize {
+            match n {
+                0 | 1 => 1,
+                2 => self.rccx.data().len(),
+                3 => self.rc3x.data().len(),
+                4 => self.c4x_1d.data().len(),
+                _ => {
+                    let limit = n / 2 + 2;
+                    self.c4x_2d.data().len() + 4 + self.rc3x.data().len()
+                        + self.steps_len(limit - 4)
+                        + self.steps_len(n - limit)
+                }
+            }
+        }
+    }
+
+    /// Number of instructions emitted by `synth_mcx_1_nzs24` for `k > 4` controls.
+    fn synth_mcx_1_nzs24_capacity(base_case_synths: &BaseCaseSynths, k: usize, clean: bool) -> usize {
+        let limit = k / 2 + 2;
+        let inner = 8 + base_case_synths.c3x_1d.data().len()
+            + 2 * (base_case_synths.steps_len(limit - 4) + base_case_synths.steps_len(k - limit));
+        (if clean { 1 } else { 2 }) * inner + 2 * base_case_synths.c4x_2d.data().len()
     }
 
     /// The base case of the recursion - covering `k <= 4`
@@ -978,6 +1001,8 @@ pub fn synth_mcx_1_nzs24(
     let controls: Vec<Qubit> = (0..k).map(Qubit).collect();
 
     let base_case_synths= BaseCaseSynths::new()?;
+
+    let capacity = synth_mcx_1_nzs24_capacity(&base_case_synths, num_controls, clean);
     let mut circuit = CircuitData::with_capacity(k + 2, 0, 0, Param::Float(0.0))?;
 
     let limit = controls.len() / 2 + 2;
@@ -988,6 +1013,7 @@ pub fn synth_mcx_1_nzs24(
     inner_steps(&mut circuit, &controls, ancilla, limit, target, &base_case_synths)?;
     step_1_and_5(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
 
+    debug_assert_eq!(circuit.data().len(), capacity);
     Ok(circuit)
 }
 
