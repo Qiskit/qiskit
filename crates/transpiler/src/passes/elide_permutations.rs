@@ -18,7 +18,9 @@ use pyo3::prelude::*;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
-use qiskit_circuit::operations::{Operation, OperationRef, StandardGate};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::Operation;
+use qiskit_circuit::operations::{OperationRef, StandardGate};
 use qiskit_circuit::{BlocksMode, Qubit, VarsMode};
 
 /// Run the ElidePermutations pass on `dag`.

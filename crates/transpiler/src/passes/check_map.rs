@@ -13,16 +13,19 @@
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
 
+use qiskit_circuit::PhysicalQubit;
+#[cfg(feature = "py")]
+use qiskit_circuit::Qubit;
 use qiskit_circuit::dag_circuit::DAGCircuit;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::operations::Operation;
-use qiskit_circuit::{PhysicalQubit, Qubit};
 
 #[cfg(feature = "py")]
 use crate::target::PyTarget;
 use crate::target::Target;
 
+#[cfg(feature = "py")]
 fn recurse(
     dag: &DAGCircuit,
     target: &Target,

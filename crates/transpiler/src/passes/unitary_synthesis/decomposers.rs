@@ -47,6 +47,7 @@ use crate::passes::optimize_clifford_t::CLIFFORD_T_GATE_NAMES;
 use crate::passes::unitary_synthesis::UnitarySynthesisError;
 use crate::target::{NormalOperation, Target, TargetOperation};
 use qiskit_circuit::PhysicalQubit;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::PyCircuitData;
@@ -88,6 +89,7 @@ impl PartialEq for ContinuousPauliConstructor {
             (RXXEquivalent::CustomPython(left), RXXEquivalent::CustomPython(right)) => {
                 left.is(right)
             }
+            #[cfg(feature = "py")]
             _ => false,
         }
     }
@@ -1043,6 +1045,7 @@ fn is_supercontrolled(op: &NormalOperation) -> bool {
 
 /// The Rxx angle, if any, that the given static operation is locally equivalent to.
 #[inline]
+#[cfg(feature = "py")]
 fn rxx_equivalent_strength(op: &NormalOperation) -> Option<f64> {
     op.try_matrix().and_then(|unitary| {
         let kak = TwoQubitWeylDecomposition::new_inner(unitary.view(), None, None).unwrap();
@@ -1052,6 +1055,7 @@ fn rxx_equivalent_strength(op: &NormalOperation) -> Option<f64> {
 
 /// Helper for the Python-space `XXDecomposer` to convert its output format into the native one used
 /// by the rest of unitary synthesis.
+#[cfg(feature = "py")]
 fn circuit_to_2q_sequence(circuit: &CircuitData) -> Option<TwoQubitGateSequence> {
     assert!(circuit.num_qubits() <= 2);
     let global_phase = circuit.global_phase().try_float()?;

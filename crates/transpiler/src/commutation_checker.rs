@@ -302,6 +302,7 @@ pub fn try_pauli_generator_for_pauli_based<'a>(
     }
 }
 
+#[cfg(feature = "py")]
 fn validate_unique_bits<T>(bits: &[T], arg_name: &'static str) -> Result<(), CommutationError>
 where
     T: Copy + Eq + std::hash::Hash,
@@ -869,7 +870,7 @@ fn commutation_precheck(
 pub fn try_matrix_with_definition(
     operation: &OperationRef,
     params: &[Param],
-    matrix_from_definition_max_qubits: Option<u32>,
+    _matrix_from_definition_max_qubits: Option<u32>,
 ) -> Option<Array2<Complex64>> {
     match operation {
         OperationRef::StandardGate(gate) => gate.matrix(params),
@@ -880,7 +881,7 @@ pub fn try_matrix_with_definition(
             if let Some(matrix) = inst.matrix() {
                 return Some(matrix);
             }
-            if matrix_from_definition_max_qubits.is_some_and(|max| max < inst.qubits)
+            if _matrix_from_definition_max_qubits.is_some_and(|max| max < inst.qubits)
                 || inst.kind == PyOpKind::Instruction
             {
                 return None;

@@ -593,6 +593,11 @@ fn build_exact_coupling_map(
         .into_iter()
         .flatten()
     {
+        #[cfg(not(feature = "py"))]
+        let TargetOperation::Normal(operation) = target
+            .operation_from_name(name)
+            .expect("name comes from target");
+        #[cfg(feature = "py")]
         let TargetOperation::Normal(operation) = target
             .operation_from_name(name)
             .expect("name comes from target")

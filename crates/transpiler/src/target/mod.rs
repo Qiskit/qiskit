@@ -28,6 +28,7 @@ pub use qargs::{Qargs, QargsRef};
 pub use qubit_properties::QubitProperties;
 
 use std::ops::Index;
+#[cfg(feature = "py")]
 use std::ops::{Deref, DerefMut};
 
 use hashbrown::HashMap as _HashMap;
@@ -1429,6 +1430,7 @@ impl Target {
         self._instructions()
             .filter_map(|(operation, qargs)| match &operation {
                 TargetOperation::Normal(oper) => Some((oper, qargs)),
+                #[cfg(feature = "py")]
                 _ => None,
             })
     }
@@ -1455,6 +1457,7 @@ impl Target {
             .values()
             .filter_map(|oper| match &oper.instruction {
                 TargetOperation::Normal(oper) => Some(oper),
+                #[cfg(feature = "py")]
                 _ => None,
             })
     }
@@ -1626,6 +1629,7 @@ impl Target {
                 .into_iter()
                 .filter_map(|oper| match &self.gate_map[oper].instruction {
                     TargetOperation::Normal(normal) => Some(normal),
+                    #[cfg(feature = "py")]
                     _ => None,
                 })
         })
@@ -2054,6 +2058,7 @@ pub enum TargetCouplingError {
 }
 
 // For instruction_supported
+#[cfg(feature = "py")]
 fn check_obj_params(parameters: &[Param], obj: &NormalOperation) -> bool {
     for (index, param) in parameters.iter().enumerate() {
         let param_at_index = &obj.params_view()[index];

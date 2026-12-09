@@ -343,7 +343,7 @@ pub fn py_run_optimize_clifford_t(
     dag: &mut PyDAGCircuit,
     basis_gates: Option<Vec<StandardGate>>,
 ) -> PyResult<()> {
-    Ok(run_optimize_clifford_t(dag.try_write()?, basis_gates))
+    Ok(run_optimize_clifford_t(dag.try_write()?, basis_gates)?)
 }
 
 pub fn run_optimize_clifford_t(

@@ -163,6 +163,7 @@ pub struct Optimize1qGatesDecompositionState {
     global: bool,
 }
 
+#[cfg(feature = "py")]
 type Optimize1qGatesDecompositionStatePickle = (
     Vec<Option<Vec<String>>>,
     Vec<Option<BasisGatesPerQubit>>,
@@ -627,6 +628,7 @@ pub fn run_optimize_1q_gates_decomposition(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[inline(always)]
 pub(crate) fn matmul_1q(operator: &mut [[Complex64; 2]; 2], other: Array2<Complex64>) {
     *operator = [
