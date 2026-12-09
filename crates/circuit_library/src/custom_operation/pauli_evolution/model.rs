@@ -19,8 +19,10 @@ use qiskit_circuit::{operations::Param, parameter::parameter_expression::Paramet
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
 use thiserror::Error;
 
+/// A specialized [`Result`](result::Result) type for [`PauliEvolution`] operations.
 pub type Result<T> = result::Result<T, PauliEvolutionError>;
 
+/// The error type for [`PauliEvolution`] operations.
 #[derive(Debug, Error)]
 pub enum PauliEvolutionError {
     #[error("operator list is empty")]
@@ -51,11 +53,18 @@ pub struct PauliEvolution {
 }
 
 impl PauliEvolution {
-    #[cfg(test)]
+    /// Construct a [`PauliEvolution`] with an `operator` and `time` parameter.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///     - `operator` has complex coefficients.
+    ///     - `time` isn't a float or expression.
     pub fn new(operator: SparseObservable, time: Param) -> Result<Self> {
         Self::builder().operator(operator).time(time).build()
     }
 
+    /// Create a [`PauliEvolutionBuilder`].
     pub fn builder() -> PauliEvolutionBuilder {
         PauliEvolutionBuilder::default()
     }
@@ -69,7 +78,10 @@ impl PauliEvolution {
     ///
     /// # Errors
     ///
-    /// Returns an error if an operator has complex coefficients.
+    /// Returns an error if:
+    ///     - `operators` contains complex coefficients.
+    ///     - `operators` has mismatched qubit counts.
+    ///     - `operators` is empty.
     pub fn set_operators(
         &mut self,
         operators: impl IntoIterator<Item = SparseObservable>,
@@ -80,7 +92,7 @@ impl PauliEvolution {
         Ok(())
     }
 
-    /// Returns a reference to the `time` parameter.
+    /// Returns a reference to the time parameter.
     pub fn time(&self) -> &Param {
         &self.time.0
     }
@@ -96,10 +108,12 @@ impl PauliEvolution {
         Ok(())
     }
 
+    /// Returns a reference to the label if present.
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
+    /// Set the `label`.
     pub fn set_label(&mut self, label: Option<String>) {
         self.label = label
     }
@@ -136,14 +150,14 @@ impl PauliEvolution {
         }
     }
 
-    /// Expands `PauliEvolution` into its dense matrix form.
+    /// Expand the [`PauliEvolution`] into its dense matrix form.
     ///
     /// See [`SparseObservable::to_matrix`].
     ///
     /// # Errors
     ///
-    /// Returns an error if `time` isn't evaluated or the `operator`
-    /// can't be expanded into its dense matrix form.
+    /// Returns an error if `time` isn't evaluated or the `operator` can't be
+    /// expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
         if let Param::Float(time) = self.time() {
             let first = self
@@ -192,6 +206,7 @@ impl PartialEq for ComparableParam {
     }
 }
 
+/// Builder for [`PauliEvolution`].
 #[derive(Debug, Default, Clone)]
 pub struct PauliEvolutionBuilder {
     operators: Vec<SparseObservable>,
@@ -200,25 +215,39 @@ pub struct PauliEvolutionBuilder {
 }
 
 impl PauliEvolutionBuilder {
+    /// Create a new, empty [`PauliEvolutionBuilder`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Append an `operator` to the list of non-commuting operators.
     pub fn operator(mut self, operator: SparseObservable) -> Self {
         self.operators.push(operator);
         self
     }
 
+    /// Set the `time` parameter.
     pub fn time(mut self, param: Param) -> Self {
         self.time = Some(param);
         self
     }
 
+    /// Set the `label`.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
         self
     }
 
+    /// Build the [`PauliEvolution`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    ///     - the operator list is empty.
+    ///     - the operator list has mixed qubit counts.
+    ///     - the operator list has complex coefficients.
+    ///     - the time param is missing.
+    ///     - the time param is not a float or expression.
     pub fn build(self) -> Result<PauliEvolution> {
         validate_operators(&self.operators)?;
 
@@ -269,10 +298,14 @@ fn validate_time(time: &Param) -> Result<()> {
     }
 }
 
+/// The owned components of a [`PauliEvolution`].
 #[derive(Debug, Clone)]
 pub struct PauliEvolutionParts {
+    /// The list of non-commuting operators.
     pub operators: Vec<SparseObservable>,
+    /// The time parameter.
     pub time: Param,
+    /// The label, if present.
     pub label: Option<String>,
 }
 
