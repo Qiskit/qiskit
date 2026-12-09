@@ -288,12 +288,11 @@ class SparsePauliOp(LinearOp):
         self._coeffs[:] = value
 
     def __getitem__(self, key):
-        """Return a view of the SparsePauliOp."""
-        # Returns a view of specified rows of the PauliList
+        """Return a copy of the SparsePauliOp."""
         # This supports all slicing operations the underlying array supports.
         if isinstance(key, (int, np.integer)):
             key = [key]
-        return SparsePauliOp(self.paulis[key], self.coeffs[key])
+        return SparsePauliOp(self.paulis[key], self.coeffs[key], copy=True)
 
     def __setitem__(self, key, value):
         """Update SparsePauliOp."""
