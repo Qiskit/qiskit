@@ -601,19 +601,13 @@ mod test {
     #[cfg(not(miri))]
     use crate::matrix::sim::sim_unitary_circuit;
     #[cfg(not(miri))]
+    use crate::utils::random_complex;
+    #[cfg(not(miri))]
     use qiskit_circuit::operations::Operation;
     #[cfg(not(miri))]
     use rand::prelude::*;
     #[cfg(not(miri))]
-    use rand_distr::StandardNormal;
-    #[cfg(not(miri))]
     use rand_pcg::Pcg64Mcg;
-
-    #[cfg(not(miri))]
-    #[inline(always)]
-    fn random_complex(rng: &mut Pcg64Mcg) -> Complex64 {
-        Complex64::new(rng.sample(StandardNormal), rng.sample(StandardNormal))
-    }
 
     /// A `rows x cols` matrix with orthonormal columns, built via Gram-Schmidt on random
     /// complex vectors.

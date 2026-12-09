@@ -524,17 +524,12 @@ mod test {
     use super::dec_ucg_inner;
     use super::expand_diagonal;
     use super::simplify;
+    use crate::utils::random_complex;
     use approx::abs_diff_eq;
     use nalgebra::Matrix2;
     use num_complex::Complex64;
     use rand::prelude::*;
-    use rand_distr::StandardNormal;
     use rand_pcg::Pcg64Mcg;
-
-    #[inline(always)]
-    fn random_complex(rng: &mut Pcg64Mcg) -> Complex64 {
-        Complex64::new(rng.sample(StandardNormal), rng.sample(StandardNormal))
-    }
 
     fn check_eig(mat: Matrix2<Complex64>) {
         let (eigvals, eigenvectors) = compute_2x2_eig(mat);
