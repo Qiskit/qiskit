@@ -1003,7 +1003,7 @@ pub fn synth_mcx_1_nzs24(
     let base_case_synths= BaseCaseSynths::new()?;
 
     let capacity = synth_mcx_1_nzs24_capacity(&base_case_synths, num_controls, clean);
-    let mut circuit = CircuitData::with_capacity(k + 2, 0, 0, Param::Float(0.0))?;
+    let mut circuit = CircuitData::with_capacity(k + 2, 0, capacity, Param::Float(0.0))?;
 
     let limit = controls.len() / 2 + 2;
     if !clean {
