@@ -43,8 +43,8 @@
 //! }
 //! ```
 //!
-//! which is immediately followed by an array of `num_nodes` node representations.
-//! Each node representation starts with a discriminant of a single `uint8_t` that
+//! which is immediately followed by an array of `num_nodes` node representations in
+//! BFS order. Each node representation starts with a discriminant of a single `uint8_t` that
 //! is valued either 0 or 1, where 0 represents a leaf or 1 represents a branch. If
 //! the value is 1 it is immediately followed by a `DATA_TREE_BRANCH` data.
 //!
@@ -121,7 +121,7 @@
 //! | v | Variance | `uint64_t` & `double` representing the axis and ddof |
 //! | L | Shot Loop | Data defined in [`SHOT_LOOP`](crate::serialization::format#shot_loop) |
 //! | E | Euler Angles ZYZ | `double` representing atol |
-//! | e | Entropy | `uint64_t` and then that many `uint64_t` which represent the shape |
+//! | e | Entropy | A char representing the PRNG used (currently always `0` to inidicate a Philo4x32 PRNG) followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | P | Split |  `uint64_t` and then that many `uint64_t` which represent the shape |
 //! | D | DotGeneral | 4 `uint64_t` representing the lengths of lhs and rhs batches, and lhs and rhs contracts`, followed by arrays of `uint64_t` in that order for the values |
 //! | u | Uniform | A char following the values in [`DTYPE`](crate::serialization::format#dtype) followed by a `uint64_t` and then that many `uint64_t` which represent the shape |
@@ -150,8 +150,10 @@
 //! where dtype follows the values in [`DTYPE`](crate::serialization::format#dtype). This struct is immediately followed by `shape_len`
 //! `uint64_t` values which represent the shape of the tensor. This is followed by a `uint64_t`
 //! which is the number of elements (it must always be equal to the product of all the shape
-//! values). This is then followed by `num_elems` values that match the dtype. The following
-//! table contains the value data type for each dtype value.
+//! values). This is then followed by `num_elems` values that match the dtype except in the case of
+//! `Bit` or `Pauli` types. Both are bit packed types storing the array of bits packed as eight bits
+//! to a byte. The `Pauli` data also stores two arrays of `num_elems` representing the packed x and z bits.
+//! The following table contains the value data type for each dtype value.
 //!
 //! | Dtype | Data |
 //! |-------|------|
@@ -167,8 +169,9 @@
 //! | u32 | uint32_t |
 //! | u16 | uint16_t |
 //! | u8 | uint8_t |
-//! | Bool | uint8_t |
+//! | Bit | uint8_t representing the packed bytes of the bit values |
 //! | Philox 4x32 Key | uint32_t |
+//! | Pauli | Two arrays of `num_elems` representing the packed bytes of x and z.
 //!
 //! #### `VALUE`
 //!
@@ -212,8 +215,9 @@
 //! | u | u32 |
 //! | L | u16 |
 //! | B | u8 |
-//! | n | bool |
+//! | n | Bit |
 //! | P | Philox 4x32 rng key |
+//! | p | Pauli |
 
 use std::io::Read;
 
