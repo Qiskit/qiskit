@@ -4,6 +4,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     groups:
       cargo:
         patterns: ['*']
@@ -35,6 +37,8 @@ updates:
           - "*"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     labels:
       - "theme: qa"
       - "dependencies"
@@ -53,6 +57,8 @@ updates:
           - "*"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
     labels:
       - "ci: test wheels"
       - "theme: qa"
