@@ -699,7 +699,7 @@ pub enum ControlledUDecomposerError {
     #[error("{0}")]
     InvalidEulerBasis(String),
     #[error(transparent)]
-    WeylDecompositionError(WeylDecompositionError),
+    WeylDecompositionError(#[from] WeylDecompositionError),
     #[error("Inconsistent scaling parameters in check.")]
     ScaleError,
     #[error("The provided gate is not equivalent to an RXX.")]
@@ -709,12 +709,6 @@ pub enum ControlledUDecomposerError {
     #[cfg(feature = "py")]
     #[error("{0}")]
     FromPython(#[from] PyErr),
-}
-
-impl From<WeylDecompositionError> for ControlledUDecomposerError {
-    fn from(err: WeylDecompositionError) -> Self {
-        Self::WeylDecompositionError(err)
-    }
 }
 
 impl From<RXXGateError> for ControlledUDecomposerError {
@@ -745,17 +739,11 @@ impl From<ControlledUDecomposerError> for PyErr {
 
 #[derive(Error, Debug)]
 pub enum RXXGateError {
-    #[error("{0}")]
-    WeylDecompositionError(WeylDecompositionError),
+    #[error(transparent)]
+    WeylDecompositionError(#[from] WeylDecompositionError),
     #[cfg(feature = "py")]
     #[error("{0}")]
     FromPython(#[from] PyErr),
-}
-
-impl From<WeylDecompositionError> for RXXGateError {
-    fn from(err: WeylDecompositionError) -> Self {
-        Self::WeylDecompositionError(err)
-    }
 }
 
 #[cfg(feature = "py")]
