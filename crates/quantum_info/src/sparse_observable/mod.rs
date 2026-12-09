@@ -22,8 +22,8 @@ use num_complex::Complex64;
 use num_traits::Zero;
 #[cfg(feature = "python")]
 use numpy::{
-    AllowTypeChange, Ix1, PyArray1, PyArray2, PyArrayDescr, PyArrayDescrMethods, PyArrayLike,
-    PyArrayLike1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+    PyArray1, PyArray2, PyArrayDescr, PyArrayDescrMethods, PyArrayLike1, PyArrayMethods,
+    PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
 };
 #[cfg(feature = "python")]
 use pyo3::{
@@ -3276,9 +3276,10 @@ impl PySparseObservable {
         let pauli_list_ob = op.getattr(intern!(py, "paulis"))?;
         let coeffs = op
             .getattr(intern!(py, "coeffs"))?
-            .extract::<PyArrayLike<Complex64, Ix1, AllowTypeChange>>()
-            .map_err(|_| PyValueError::new_err("only 'SparsePauliOp' with numeric coefficients can be converted to 'SparseObservable'"))?
-            .to_vec()?;
+            .extract::<PyReadonlyArray1<Complex64>>()
+            .map_err(|_| PyTypeError::new_err("only 'SparsePauliOp' with complex-typed coefficients can be converted to 'SparseObservable'"))?
+            .as_array()
+            .to_vec();
         let op_z = pauli_list_ob
             .getattr(intern!(py, "z"))?
             .extract::<PyReadonlyArray2<bool>>()?;

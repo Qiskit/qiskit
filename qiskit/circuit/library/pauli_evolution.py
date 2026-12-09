@@ -380,6 +380,7 @@ def _map_operator_one(operator):
         case SparseObservable():
             return operator
         case SparsePauliOp():
+            operator.coeffs = [complex(c) for c in operator.coeffs]
             return SparseObservable.from_sparse_pauli_op(operator)
         case Pauli():
             return SparseObservable.from_pauli(operator)
