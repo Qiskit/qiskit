@@ -72,10 +72,12 @@ pub enum CommutativeOptimizationError {
     DAGCircuit(#[from] DAGError),
     #[error(transparent)]
     Analysis(#[from] CommutationError),
+    #[cfg(feature = "py")]
     #[error(transparent)]
-    Python(PyErr),
+    PauliEvolution(PyErr),
 }
 
+#[cfg(feature = "py")]
 impl From<CommutativeOptimizationError> for PyErr {
     fn from(value: CommutativeOptimizationError) -> Self {
         match value {

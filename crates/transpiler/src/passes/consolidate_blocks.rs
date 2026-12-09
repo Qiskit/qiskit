@@ -71,6 +71,7 @@ use crate::TranspilerError;
 
 /// Threshold in number of blocks to run the pass multithreaded vs serially
 /// At smaller block counts the overhead of multithreading outweighs the speedup
+#[cfg(feature = "py")]
 const PARALLEL_THRESHOLD: usize = 50;
 
 /// Possible errors coming from the `ConsolidateBlocks` pass.
