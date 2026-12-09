@@ -207,7 +207,6 @@ lint = [
     "ruff==0.15.2",
     "reno>=4.1.0",  # duplicated with `doc`
     "black[jupyter]~=25.1",
-    "zizmor~=1.33",
 ]
 # Dependencies to run the test suite.  This group needs to be installable on all Python versions
 # that Qiskit supports.

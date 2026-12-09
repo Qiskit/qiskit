@@ -1070,8 +1070,8 @@ linting. Run `make ctidy` to trigger the check, which needs to pass without any 
 ### GitHub Actions lint
 
 Qiskit uses [zizmor](https://docs.zizmor.sh) to statically analyse its own GitHub Actions workflows,
-looking for security problems such as code injection via template expansion.  It is part of the
-`lint` dependency group, but it is not included in `tox -elint`.  It has its own environment:
+looking for security problems such as code injection via template expansion.  It is not part of
+`tox -elint`; it has its own environment, which pins the version of zizmor that we use:
 
 ```
 tox -e zizmor
