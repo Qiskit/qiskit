@@ -294,7 +294,7 @@ class SparsePauliOp(LinearOp):
         # This supports all slicing operations the underlying array supports.
         if isinstance(key, (int, np.integer)):
             key = [key]
-        return SparsePauliOp(self.paulis[key], self.coeffs[key])
+        return SparsePauliOp(self.paulis[key], self.coeffs[key], copy=True)
 
     def __setitem__(self, key, value):
         """Update SparsePauliOp."""
