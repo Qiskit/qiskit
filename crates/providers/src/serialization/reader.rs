@@ -15,7 +15,7 @@ use super::format::*;
 use crate::ops::*;
 use crate::tensor::{
     BitTensor, DType, Dim, KeyTensor, NewBitTensorError, PauliTensor, PrngKind, Tensor,
-    TensorError, TensorType,
+    TensorError, TensorType, packed_shape,
 };
 use crate::{FunctionError, FunctionId, ProgramError, ProgramFunction, QuantumProgram, Value};
 use ndarray::{ArcArrayD, ShapeError};
@@ -59,6 +59,8 @@ pub enum QuantumProgramReadError {
     BitTensorError(#[from] NewBitTensorError),
     #[error(transparent)]
     BinRwError(#[from] binrw::Error),
+    #[error("Tensor shape mismatched, shape expects {0} but data has {1} elements")]
+    MismatchedTensorSize(usize, u64),
 }
 
 pub fn read_program_pack(prog: ProgramHeader) -> Result<QuantumProgram, QuantumProgramReadError> {
@@ -140,6 +142,31 @@ fn build_functions(
                             ProgramOpPack::Constant(tensor) => {
                                 let tensor_shape: Vec<usize> =
                                     tensor.shape.into_iter().map(|x| x as usize).collect();
+                                match tensor.data {
+                                    TensorData::Pauli(_) | TensorData::Bit(_) => {
+                                        let packed_shape = packed_shape(&tensor_shape);
+                                        let tensor_shape_elements = packed_shape.iter().product();
+                                        if tensor_shape_elements != tensor.num_elems as usize {
+                                            return Err(
+                                                QuantumProgramReadError::MismatchedTensorSize(
+                                                    tensor_shape_elements,
+                                                    tensor.num_elems,
+                                                ),
+                                            );
+                                        }
+                                    }
+                                    _ => {
+                                        let tensor_shape_elements = tensor_shape.iter().product();
+                                        if tensor_shape_elements != tensor.num_elems as usize {
+                                            return Err(
+                                                QuantumProgramReadError::MismatchedTensorSize(
+                                                    tensor_shape_elements,
+                                                    tensor.num_elems,
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
                                 let tensor_out = match tensor.data {
                                     TensorData::C128(vec) => {
                                         let temp: Vec<Complex64> = vec
