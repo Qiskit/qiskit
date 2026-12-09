@@ -10,12 +10,15 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::operations::PauliBased;
 use smallvec::smallvec;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_8, PI};
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType, PyDAGCircuit};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{
     Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation, StandardGate,
@@ -24,6 +27,7 @@ use qiskit_circuit::operations::{
 use qiskit_circuit::{BlocksMode, Qubit, VarsMode};
 use qiskit_quantum_info::sparse_observable::BitTerm;
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 
 /// Possible errors during the `ConvertToPauliRotations` pass.
@@ -41,6 +45,7 @@ pub enum ConvertToPauliRotationsError {
     DAGCircuit(#[from] DAGError),
 }
 
+#[cfg(feature = "py")]
 impl From<ConvertToPauliRotationsError> for PyErr {
     fn from(value: ConvertToPauliRotationsError) -> Self {
         match value {
@@ -494,6 +499,7 @@ fn generate_pauli_product_rotation_gate(paulis: &[BitTerm], angle: Param) -> Pau
 /// and a global phase, as well as `PauliProductMeasurement` instructions.
 /// Raises a `TranspilerError`: if the circuit contains instructions not supported by
 /// the pass.
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "convert_to_pauli_rotations")]
 fn py_convert_to_pauli_rotations(py_dag: &PyDAGCircuit) -> PyResult<PyDAGCircuit> {
@@ -645,6 +651,7 @@ pub fn convert_to_pauli_rotations(
     Ok(new_dag)
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",

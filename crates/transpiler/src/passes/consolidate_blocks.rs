@@ -23,14 +23,19 @@ use nalgebra::U4;
 use ndarray::ArrayView2;
 use ndarray::aview2;
 use num_complex::Complex64;
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyIndexError;
+#[cfg(feature = "py")]
 use pyo3::intern;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::circuit_data::CircuitDataError;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
+#[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::{NodeType, PyDAGCircuit};
 use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
 use qiskit_circuit::gate_matrix::{
@@ -55,10 +60,13 @@ use smallvec::SmallVec;
 
 use super::common::{MINIMUM_TOL, average_gate_fidelity_below_tol};
 use super::unitary_synthesis::{PARAM_SET, TWO_QUBIT_BASIS_SET};
-use crate::target::{PyTarget, Qargs, Target};
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
+use crate::target::{Qargs, Target};
 use qiskit_circuit::PhysicalQubit;
 use qiskit_util::getenv_use_multiple_threads;
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 
 /// Threshold in number of blocks to run the pass multithreaded vs serially
@@ -79,10 +87,12 @@ pub enum ConsolidateBlocksError {
     #[error(transparent)]
     WeylDecomposition(#[from] WeylDecompositionError),
     // TODO: Replace with decomposer rust native error
+    #[cfg(feature = "py")]
     #[error(transparent)]
     PyMatrixError(PyErr),
 }
 
+#[cfg(feature = "py")]
 impl From<ConsolidateBlocksError> for PyErr {
     fn from(value: ConsolidateBlocksError) -> Self {
         match value {
@@ -113,6 +123,7 @@ pub enum DecomposerType {
 #[cfg(feature = "type_stubs")]
 use pyo3::type_hint_union;
 
+#[cfg(feature = "py")]
 impl<'a, 'py> pyo3::FromPyObject<'a, 'py> for DecomposerType {
     type Error = pyo3::CastError<'a, 'py>;
 
@@ -339,6 +350,8 @@ fn should_substitute(
             outside_basis = true;
         }
     }
+    // This is a commonly unsupported path from Rust so Python should be required.
+    #[cfg(feature = "py")]
     if block_qargs.len() > 2 {
         let mut qargs: Vec<Qubit> = block_qargs.iter().copied().collect();
         qargs.sort();
@@ -514,6 +527,7 @@ fn apply_consolidation(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[allow(clippy::too_many_arguments)]
 #[pyfunction]
 #[pyo3(name = "consolidate_blocks", signature = (dag, decomposer, basis_gate_name, force_consolidate, target=None, basis_gates=None, blocks=None, runs=None, qubit_map=None, approximation_degree=None))]
@@ -783,6 +797,7 @@ pub fn run_consolidate_blocks(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "consolidate_blocks")]
 pub mod consolidate_blocks_mod {
     #[pymodule_export]
