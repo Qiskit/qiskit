@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      default-days: 3
+      default-days: 7
     groups:
       cargo:
         patterns: ['*']
@@ -38,7 +38,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3
+      default-days: 7
     labels:
       - "theme: qa"
       - "dependencies"
@@ -58,7 +58,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 3
+      default-days: 7
     labels:
       - "ci: test wheels"
       - "theme: qa"
