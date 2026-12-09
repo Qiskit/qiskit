@@ -127,14 +127,7 @@ fn plan_ahead(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
 fn plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<MergePlan> {
     // There is no merge unless `next` is a collect too.
     as_collect(dag.dag()[next].unwrap_operation())?;
-    // Adjacent on every wire they share. Any content between them means the two are not one
-    // layer, which is what keeps a twirl's own pair apart.
-    let their_wires = wires_of(dag, next);
-    let adjacent = wires_of(dag, node)
-        .iter()
-        .filter(|wire| their_wires.contains(wire))
-        .all(|wire| next_on_wire(dag, node, *wire, Direction::Forward) == Some(next));
-    if !adjacent || would_reorder(dag, node, next) {
+    if !are_adjacent(dag, node, next) || would_reorder(dag, node, next) {
         return None;
     }
     let frame = union_wires(dag, node, next);
@@ -215,7 +208,7 @@ fn survivor_collect(
     Ok(survivor)
 }
 
-/// Swap both collects for the survivor the plan describes.
+/// Swap `node` and [`MergePlan::next`] for the survivor the plan describes.
 fn replace_with_survivor(
     dag: &mut DAGCircuit,
     node: NodeIndex,
@@ -257,11 +250,19 @@ fn replace_with_survivor(
     Ok(survivor)
 }
 
-/// Whether merging the two would have to move something across one of them.
+/// Whether the two collects meet on every wire they share.
 ///
-/// The two are adjacent on every wire they share, so a reordering path has to leave `node` on a
-/// wire of its own and arrive at `next` on a wire of its own. Without both there is nothing to
-/// search for, which is every merge a shared frame or a subset makes.
+/// Content between them on a shared wire means the two are not one layer, which is what keeps a
+/// twirl's own pair apart.
+fn are_adjacent(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
+    let theirs = wires_of(dag, next);
+    wires_of(dag, node)
+        .iter()
+        .filter(|wire| theirs.contains(wire))
+        .all(|wire| next_on_wire(dag, node, *wire, Direction::Forward) == Some(next))
+}
+
+/// Whether merging the two collects would have to move something across one of them.
 fn would_reorder(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
     let ours = wires_of(dag, node);
     let theirs = wires_of(dag, next);
@@ -655,6 +656,24 @@ pub(crate) mod tests {
             row([rzrx(), alt()]),
             2,
             "two collects named for different synths are not one layer"
+        );
+    }
+
+    #[test]
+    fn test_collects_blocked_on_one_shared_wire_do_not_merge() {
+        let mut dag = circuit(2, |b| {
+            put_collect(b, Arc::new(RzRx), singletons(2), &[0, 1]);
+            gate(b, StandardGate::H, 1);
+            put_collect(b, Arc::new(RzRx), singletons(2), &[0, 1]);
+        });
+        assert_eq!(collectors(&dag).count(), 2, "two collects to try");
+
+        merge_collects(&mut dag).expect("the collects merge");
+
+        assert_eq!(
+            collectors(&dag).count(),
+            2,
+            "a gate on one shared wire keeps the two apart though they meet on the other"
         );
     }
 
