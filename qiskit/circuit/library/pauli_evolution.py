@@ -136,28 +136,41 @@ class PauliEvolutionGate(Gate):
             synthesis: A synthesis strategy. If None, the default synthesis is the Lie-Trotter
                 product formula with a single repetition.
         """
-        operator = _map_operator(operator)
-        num_qubits = operator.num_qubits
+        self._target = _infer_target(operator)
 
-        self._inner = PauliEvolution(operator, time, label)
-        label = self._inner.label
-        super().__init__(name="PauliEvolution", num_qubits=num_qubits, params=[time], label=label)
+        if label is None:
+            label = _format_label(operator)
+
+        obs = _map_operator(operator)
+
+        if isinstance(obs, list):
+            self._inner = PauliEvolution.non_commuting(obs, time, label)
+            num_qubits = obs[0].num_qubits
+        else:
+            self._inner = PauliEvolution(obs, time, label)
+            num_qubits = obs.num_qubits
 
         if synthesis is None:
             from qiskit.synthesis.evolution import LieTrotter
-
             self.synthesis = LieTrotter()
         else:
             self.synthesis = synthesis
 
+        super().__init__(name="PauliEvolution", num_qubits=num_qubits, params=[time], label=label)
+
     @property
-    def operator(self) -> SparseObservable:
+    def operator(self) -> (
+            SparsePauliOp
+            | SparseObservable
+            | list[SparsePauliOp | SparseObservable]
+        ):
         """Return the operator.
 
         Returns:
             The operator.
         """
-        return self._inner.operator
+        return _map_observable(self._inner.operators, self._target)
+
 
     @operator.setter
     def operator(
@@ -177,7 +190,13 @@ class PauliEvolutionGate(Gate):
         Raises:
             ValueError: If ``operator`` has complex coefficients.
         """
-        self._inner.operator = _map_operator(operator)
+        self._target = _infer_target(operator)
+        obs = _map_operator(operator)
+
+        if not isinstance(obs, list):
+            obs = [obs]
+
+        self._inner.operators = obs
 
     @property
     def time(self) -> ParameterValueType:
@@ -209,7 +228,7 @@ class PauliEvolutionGate(Gate):
         Returns:
             The label
         """
-        return self._inner.label
+        return self._inner.label or ""
 
     @override
     @label.setter
@@ -235,7 +254,8 @@ class PauliEvolutionGate(Gate):
     def inverse(self, annotated: bool = False):
         """Return the inverse, which is obtained by flipping the sign of the evolution time."""
         _ = annotated
-        inverse = PauliEvolutionGate(self.operator, self.time, synthesis=self.synthesis)
+        operator = _map_observable(self._inner.operators, self._target)
+        inverse = PauliEvolutionGate(operator, self.time, synthesis=self.synthesis)
         inverse._inner.inverse()
         inverse._sync_params()
         return inverse
@@ -256,7 +276,8 @@ class PauliEvolutionGate(Gate):
             An operation implementing ``gate^exponent``.
         """
         _ = annotated
-        power = PauliEvolutionGate(self.operator, self.time, synthesis=self.synthesis)
+        operator = _map_observable(self._inner.operators, self._target)
+        power = PauliEvolutionGate(operator, self.time, synthesis=self.synthesis)
         power._inner.power(exponent)
         power._sync_params()
         return power
@@ -312,7 +333,11 @@ class PauliEvolutionGate(Gate):
         # circuit that only controls the central Pauli rotation. For example, calling
         # PauliEvolutionGate(Z).control(2) will produce PauliEvolutionGate(11Z).
         control_op = SparseObservable(ctrl_state)
-        operator = self.operator ^ control_op
+        operators = self._inner.operators
+        if isinstance(self._target, list):
+            operator = [op ^ control_op for op in operators]
+        else:
+            operator = operators[0] ^ control_op
 
         return PauliEvolutionGate(operator, self.time, label, synthesis=self.synthesis)
 
@@ -328,22 +353,29 @@ class PauliEvolutionGate(Gate):
         return super().validate_parameter(parameter)
 
     def _extract_sparse_observable(self) -> SparseObservable:
-        """Return the internal operator as single SparseObservable."""
-        return self.operator
+        """Return the internal operator as single SparseObservable.
+
+        This will sum all operators if given as a list of (potentially non-commuting)
+        operators.
+        """
+        operators = self._inner.operators
+        return sum(operators[1:], operators[0])
 
     def _sync_params(self):
         self.params[0] = self._inner.time
 
+def _infer_target(operator):
+    if isinstance(operator, list):
+        return [_infer_target_one(o) for o in operator]
+    else:
+        return _infer_target_one(operator)
 
-def _map_operator(operator):
-    match operator:
-        case list([first, *rest]):
-            total = _map_operator_one(first)
-            for o in rest:
-                total += _map_operator_one(o)
-            return total
-        case _:
-            return _map_operator_one(operator)
+
+def _infer_target_one(operator):
+    if isinstance(operator, Pauli):
+        return SparsePauliOp
+    else:
+        return type(operator)
 
 
 def _map_operator_one(operator):
@@ -355,7 +387,64 @@ def _map_operator_one(operator):
         case Pauli():
             return SparseObservable.from_pauli(operator)
         case _:
-            raise ValueError("unsupported operator type")
+            raise TypeError("unsupported operator type")
+
+
+def _map_operator(operator):
+    if isinstance(operator, list):
+        operators = []
+        for o in operator:
+            operators.append(_map_operator_one(o))
+        return operators
+    else:
+        return _map_operator_one(operator)
+
+
+def _map_observable_one(obs, target):
+    if target is SparseObservable:
+        return obs
+    elif target is SparsePauliOp:
+        return SparsePauliOp.from_sparse_observable(obs)
+    else:
+        raise TypeError("unsupported target operator type")
+
+
+def _map_observable(obs, target):
+    if isinstance(target, list):
+        operators = []
+        for o, t in zip(obs, target, strict=True):
+            operators.append(_map_observable_one(o, t))
+        return operators
+    else:
+        return _map_observable_one(obs[0], target)
+
+
+def _format_label(operator):
+    if isinstance(operator, list):
+        return "exp(-it [" + ", ".join(_format_paulis(op) for op in operator) + "])"
+    return f"exp(-it {_format_paulis(operator)})"
+
+
+def _format_paulis(operator):
+    if isinstance(operator, SparseObservable):
+        if len(operator) == 1:
+            return _format_sparse_label(operator[0])
+
+        return "(" + " + ".join(_format_sparse_label(term) for term in operator) + ")"
+
+    if isinstance(operator, Pauli):
+        return operator.to_label()
+
+    # else: is a SparsePauliOp
+    if len(operator.paulis) == 1:
+        return operator.paulis.to_labels()[0]
+    return "(" + " + ".join(operator.paulis.to_labels()) + ")"
+
+
+def _format_sparse_label(term) -> str:
+    labels = term.bit_labels()
+    indices = term.indices
+    return " ".join(f"{label}{idx}" for label, idx in zip(labels, indices))
 
 
 def _merge_two_pauli_evolutions(
@@ -371,10 +460,14 @@ def _merge_two_pauli_evolutions(
 
     This function is internal (used from within Rust code) and not a part of public API.
     """
-    if gate1.operator.simplify() == gate2.operator.simplify():
-        return PauliEvolutionGate(gate1.operator, gate1.time + gate2.time)
-    else:
-        return None
+    a = gate1._inner.operators
+    b = gate2._inner.operators
+
+    match (a, b):
+        case ([op1], [op2]) if op1.simplify() == op2.simplify():
+            return PauliEvolutionGate(op1, gate1.time + gate2.time)
+        case _:
+            return None
 
 
 def _pauli_rotation_trace_and_dim(gate: PauliEvolutionGate) -> tuple[complex, int] | None:
@@ -387,15 +480,15 @@ def _pauli_rotation_trace_and_dim(gate: PauliEvolutionGate) -> tuple[complex, in
     if gate.is_parameterized():
         return None
 
-    operator = gate.operator
+    operators = gate._inner.operators[0]
 
     # It should have a single term without projects.
-    if len(operator) == 1:
-        label = operator[0].bit_labels()
+    if len(operators) == 1:
+        label = operators[0].bit_labels()
         if any(c in label for c in ["+", "-", "0", "1", "l", "r"]):
             return None
         num_qubits = len(label)
-        angle = operator.coeffs[0].real * gate.time
+        angle = operators.coeffs[0].real * gate.time
     else:
         return None
 
@@ -408,4 +501,6 @@ def _pauli_rotation_trace_and_dim(gate: PauliEvolutionGate) -> tuple[complex, in
 
 def _contains_projectors(gate: PauliEvolutionGate) -> bool:
     """Return whether gate contains any projector terms."""
-    return gate.operator.contains_projectors()
+    operators = gate._inner.operators
+    return any(o.contains_projectors() for o in operators)
+

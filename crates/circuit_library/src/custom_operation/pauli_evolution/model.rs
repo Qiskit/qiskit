@@ -29,11 +29,11 @@ pub enum PauliEvolutionError {
     OperatorMismatch,
     #[error("operator has complex coefficients")]
     OperatorComplex,
-    #[error("time not set")]
-    TimeRequired,
-    #[error("time not float or parameter expression")]
+    #[error("time param is missing")]
+    TimeMissing,
+    #[error("time param not float or expression")]
     TimeInvalid,
-    #[error("time not evaluated")]
+    #[error("time param not evaluated")]
     TimeNotEvaluated,
     #[error("matrix error")]
     Matrix(#[from] MatrixError),
@@ -60,16 +60,16 @@ impl PauliEvolution {
         PauliEvolutionBuilder::default()
     }
 
-    /// Returns a reference to the `operator`.
+    /// Returns a reference to the list of operators.
     pub fn operators(&self) -> &[SparseObservable] {
         &self.operators
     }
 
-    /// Set the `operator`.
+    /// Set the list of non-commuting `operators`.
     ///
     /// # Errors
     ///
-    /// Returns an error if `operator` has complex coefficients.
+    /// Returns an error if an operator has complex coefficients.
     pub fn set_operators(
         &mut self,
         operators: impl IntoIterator<Item = SparseObservable>,
@@ -100,8 +100,8 @@ impl PauliEvolution {
         self.label.as_deref()
     }
 
-    pub fn set_label(&mut self, label: impl Into<String>) {
-        self.label = Some(label.into())
+    pub fn set_label(&mut self, label: Option<String>) {
+        self.label = label
     }
 
     /// Inverse the evolution by negating `time` parameter.
@@ -146,20 +146,19 @@ impl PauliEvolution {
     /// can't be expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
         if let Param::Float(time) = self.time() {
-            let sum = self
+            let first = self
                 .operators()
                 .first()
                 .expect("should have an operator")
                 .clone();
 
-            let matrix = self
+            let sum = self
                 .operators()
                 .iter()
                 .skip(1)
-                .fold(sum, |sum, o| sum + o)
-                .to_matrix()
-                .map_err(PauliEvolutionError::from)?;
+                .fold(first, |sum, o| sum + o);
 
+            let matrix = sum.to_matrix().map_err(PauliEvolutionError::from)?;
             let matrix = evolve_matrix(&matrix, *time);
             Ok(matrix)
         } else {
@@ -223,16 +222,18 @@ impl PauliEvolutionBuilder {
     pub fn build(self) -> Result<PauliEvolution> {
         validate_operators(&self.operators)?;
 
-        if let Some(time) = self.time {
-            validate_time(&time)?;
-            Ok(PauliEvolution {
-                operators: self.operators,
-                time: ComparableParam(time),
-                label: self.label,
-            })
-        } else {
-            Err(PauliEvolutionError::TimeRequired)
-        }
+        let Some(time) = self.time else {
+            return Err(PauliEvolutionError::TimeMissing);
+        };
+
+        validate_time(&time)?;
+        let time = ComparableParam(time);
+
+        Ok(PauliEvolution {
+            operators: self.operators,
+            time,
+            label: self.label,
+        })
     }
 }
 
@@ -249,7 +250,9 @@ fn validate_operators(operators: &[SparseObservable]) -> Result<()> {
 }
 
 fn has_mismatch(operators: &[SparseObservable]) -> bool {
-    operators.windows(2).any(|w| w[0] != w[1])
+    operators
+        .windows(2)
+        .any(|w| w[0].num_qubits() != w[1].num_qubits())
 }
 
 fn has_complex(operators: &[SparseObservable]) -> bool {

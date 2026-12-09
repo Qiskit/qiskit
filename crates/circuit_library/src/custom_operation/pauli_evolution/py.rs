@@ -19,7 +19,7 @@ use pyo3::{
     pyclass, pymethods,
 };
 use qiskit_circuit::operations::Param;
-use qiskit_quantum_info::sparse_observable::PySparseObservable;
+use qiskit_quantum_info::sparse_observable::{PySparseObservable, SparseObservable};
 
 use super::model::{PauliEvolution, PauliEvolutionError};
 
@@ -33,32 +33,62 @@ pub struct PyPauliEvolution {
     inner: PauliEvolution,
 }
 
+impl PyPauliEvolution {
+    pub fn inner(&self) -> &PauliEvolution {
+        &self.inner
+    }
+
+    pub fn into_inner(self) -> PauliEvolution {
+        self.inner
+    }
+}
+
 #[pymethods]
 impl PyPauliEvolution {
-    #[pyo3(signature = (operators, time, /, label = None))]
+    #[pyo3(signature = (operator, time, /, label = None))]
     #[new]
     pub fn new(
+        operator: Bound<'_, PySparseObservable>,
+        time: Param,
+        label: Option<String>,
+    ) -> PyResult<Self> {
+        let operator = extract_operator(operator)?;
+        let mut builder = PauliEvolution::builder().operator(operator).time(time);
+
+        if let Some(label) = label {
+            builder = builder.label(label);
+        }
+
+        Ok(Self {
+            inner: builder.build()?,
+        })
+    }
+
+    #[pyo3(signature = (operators, time, /, label = None))]
+    #[staticmethod]
+    pub fn non_commuting(
         operators: Vec<Bound<'_, PySparseObservable>>,
         time: Param,
         label: Option<String>,
     ) -> PyResult<Self> {
         let mut builder = PauliEvolution::builder().time(time);
 
-        for operator in operators.iter() {
-            let operator = operator.borrow().as_inner()?.clone();
-            builder = builder.operator(operator);
+        for operator in operators {
+            let operator = extract_operator(operator)?;
+            builder = builder.operator(operator.clone());
         }
 
         if let Some(label) = label {
             builder = builder.label(label);
         }
 
-        let inner = builder.build()?;
-        Ok(PyPauliEvolution { inner })
+        Ok(Self {
+            inner: builder.build()?,
+        })
     }
 
     #[getter]
-    pub fn operator(&self) -> Vec<PySparseObservable> {
+    pub fn operators(&self) -> Vec<PySparseObservable> {
         self.inner
             .operators()
             .iter()
@@ -68,9 +98,13 @@ impl PyPauliEvolution {
     }
 
     #[setter]
-    pub fn set_operator(&mut self, operator: &Bound<'_, PySparseObservable>) -> PyResult<()> {
-        let operator = operator.borrow().as_inner()?.clone();
-        self.inner.set_operators([operator])?;
+    pub fn set_operators(&mut self, operators: Vec<Bound<'_, PySparseObservable>>) -> PyResult<()> {
+        let operators: Vec<_> = operators
+            .into_iter()
+            .map(extract_operator)
+            .collect::<PyResult<_>>()?;
+
+        self.inner.set_operators(operators)?;
         Ok(())
     }
 
@@ -91,7 +125,8 @@ impl PyPauliEvolution {
     }
 
     #[setter]
-    pub fn set_label(&mut self, label: &str) {
+    pub fn set_label(&mut self, label: Option<&str>) {
+        let label = label.map(str::to_owned);
         self.inner.set_label(label);
     }
 
@@ -109,6 +144,12 @@ impl PyPauliEvolution {
     }
 }
 
+fn extract_operator(operator: Bound<'_, PySparseObservable>) -> PyResult<SparseObservable> {
+    let operator = operator.borrow();
+    let operator = operator.as_inner()?;
+    Ok(operator.clone())
+}
+
 impl From<PauliEvolutionError> for PyErr {
     fn from(error: PauliEvolutionError) -> Self {
         let message = compose_error(&error);
@@ -117,9 +158,8 @@ impl From<PauliEvolutionError> for PyErr {
             PauliEvolutionError::OperatorEmpty
             | PauliEvolutionError::OperatorComplex
             | PauliEvolutionError::OperatorMismatch
-            | PauliEvolutionError::TimeRequired
+            | PauliEvolutionError::TimeMissing
             | PauliEvolutionError::TimeInvalid
-            // By definition, this should be `RuntimeError`, but Python used `ValueError` instead.
             | PauliEvolutionError::TimeNotEvaluated => PyValueError::new_err(message),
         }
     }
