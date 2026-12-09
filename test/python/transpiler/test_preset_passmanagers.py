@@ -353,6 +353,34 @@ class TestPresetPassManager(QiskitTestCase):
         last = out_registers.pop()
         self.assertTrue(last.name.startswith("ancilla"))
 
+    @data(1, 2, 3)
+    def test_init_cancels_3q_self_inverse_gates_before_unroll(self, optimization_level):
+        """Test that adjacent 3q/4q self-inverse gates cancel before 3q unrolling."""
+        backend = GenericBackendV2(num_qubits=5, seed=42)
+        gate_cases = [
+            ("ccx", lambda qc: (qc.ccx(0, 1, 2), qc.ccx(0, 1, 2))),
+            ("ccz", lambda qc: (qc.ccz(0, 1, 2), qc.ccz(0, 1, 2))),
+            ("cswap", lambda qc: (qc.cswap(0, 1, 2), qc.cswap(0, 1, 2))),
+            (
+                "c3x",
+                lambda qc: (
+                    qc.append(lib.C3XGate(), [0, 1, 2, 3]),
+                    qc.append(lib.C3XGate(), [0, 1, 2, 3]),
+                ),
+            ),
+        ]
+        for name, build in gate_cases:
+            with self.subTest(gate=name):
+                qc = QuantumCircuit(4)
+                build(qc)
+                pm = generate_preset_pass_manager(
+                    optimization_level=optimization_level,
+                    backend=backend,
+                    seed_transpiler=42,
+                )
+                transpiled = pm.run(qc)
+                self.assertEqual(len(transpiled.data), 0)
+
 
 @ddt
 class TestTranspileLevels(QiskitTestCase):
