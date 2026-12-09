@@ -152,6 +152,7 @@ class PauliEvolutionGate(Gate):
 
         if synthesis is None:
             from qiskit.synthesis.evolution import LieTrotter
+
             self.synthesis = LieTrotter()
         else:
             self.synthesis = synthesis
@@ -159,18 +160,13 @@ class PauliEvolutionGate(Gate):
         super().__init__(name="PauliEvolution", num_qubits=num_qubits, params=[time], label=label)
 
     @property
-    def operator(self) -> (
-            SparsePauliOp
-            | SparseObservable
-            | list[SparsePauliOp | SparseObservable]
-        ):
+    def operator(self) -> SparsePauliOp | SparseObservable | list[SparsePauliOp | SparseObservable]:
         """Return the operator.
 
         Returns:
             The operator.
         """
         return _map_observable(self._inner.operators, self._target)
-
 
     @operator.setter
     def operator(
@@ -364,6 +360,7 @@ class PauliEvolutionGate(Gate):
     def _sync_params(self):
         self.params[0] = self._inner.time
 
+
 def _infer_target(operator):
     if isinstance(operator, list):
         return [_infer_target_one(o) for o in operator]
@@ -503,4 +500,3 @@ def _contains_projectors(gate: PauliEvolutionGate) -> bool:
     """Return whether gate contains any projector terms."""
     operators = gate._inner.operators
     return any(o.contains_projectors() for o in operators)
-

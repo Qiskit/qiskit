@@ -16,7 +16,7 @@ use numpy::{Complex64, PyArray2};
 use pyo3::{
     Bound, PyErr, PyResult, Python,
     exceptions::{PyRuntimeError, PyValueError},
-    pyclass, pymethods,
+    prelude::*,
 };
 use qiskit_circuit::operations::Param;
 use qiskit_quantum_info::sparse_observable::{PySparseObservable, SparseObservable};
