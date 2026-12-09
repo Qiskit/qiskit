@@ -2024,9 +2024,7 @@ dependencies = [
 name = "qiskit-accelerate"
 version = "2.7.0-dev"
 dependencies = [
- "approx",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
  "nalgebra 0.35.0",
  "ndarray",
  "num-bigint",
