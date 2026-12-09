@@ -144,6 +144,27 @@ impl mem_dbg::MemSize for dyn MirCustomOp {
 #[cfg(feature = "mem_dbg")]
 impl mem_dbg::MemDbgImpl for dyn MirCustomOp {}
 
+// Currently there is no support for serializing custom operation,
+// So serializing such instruction produces an error.
+#[cfg(feature = "serde")]
+impl serde::Serialize for dyn MirCustomOp {
+    fn serialize<S: serde::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+        Err(serde::ser::Error::custom(format!(
+            "Serialization for custom MIR instruction is not supported (operation: {:?})",
+            self.full_name()
+        )))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Box<dyn MirCustomOp> {
+    fn deserialize<D: serde::Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
+        Err(serde::de::Error::custom(
+            "Deserialization for custom MIR instruction is not supported",
+        ))
+    }
+}
+
 impl dyn MirCustomOp + 'static {
     /// Casts a reference to a CustomOperation to its original type if the correct
     /// type is specified.
@@ -158,6 +179,7 @@ impl dyn MirCustomOp + 'static {
 /// This is intended to be grouped by logical category of operations (e.g.,
 /// quantum, control flow, classical, etc).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub enum MirOp {
     // Quantum operations
@@ -451,5 +473,21 @@ pub(crate) mod test_custom_operations {
         assert_eq!(lowered[0].qids(), instruction.qids());
         assert_eq!(lowered[0].returns(), instruction.returns());
         assert!(lowered[0].verify(&resources, &symbols).is_ok());
+    }
+
+    #[test]
+    #[cfg(feature = "serde")]
+    fn custom_op_serde_returns_clean_error() {
+        let rotation = PauliRotation::new(PauliString::new(vec![Pauli::X]), AngleType::new(0.5));
+        let custom = CustomPauliRotation(rotation);
+        let op = MirOp::CustomOperation(Box::new(custom));
+
+        let ser_err = serde_json::to_string(&op).unwrap_err().to_string();
+        assert!(ser_err.contains("not supported"));
+
+        let de_err = serde_json::from_str::<MirOp>(r#"{"CustomOperation":null}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(de_err.contains("not supported"));
     }
 }

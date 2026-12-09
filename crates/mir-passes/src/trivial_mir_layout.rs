@@ -12,10 +12,8 @@
 
 //! Trivial layout pass of MIR to given physical qids.
 use hashbrown::HashMap;
-use qiskit_mir::{
-    mir::Mir,
-    qid::{Qid, QidSpace, ResourceTable},
-};
+use qiskit_mir::prelude::*;
+use qiskit_mir::qid::QidSpace;
 use qiskit_passmanager::{PassContext, StaticPass};
 
 /// Layout a Mir on physical qids with a trivial mapping of each virtual qid to physical qid with same value.
@@ -106,13 +104,8 @@ impl StaticPass<Mir> for TrivialMirLayout {
 mod test {
     use super::*;
     use qiskit_mir::{
-        instruction::MirInstruction,
-        ops::{
-            MirOp,
-            pbc::{AngleType, Pauli, PauliRotation, PauliString},
-        },
-        qid::{BitLayout, QidInfo, QidList},
-        symbol_table::SymbolIdList,
+        ops::pbc::{AngleType, Pauli, PauliRotation, PauliString},
+        qid::BitLayout,
     };
 
     /// Create resource table helper.
