@@ -10,10 +10,13 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use std::f64::consts::PI;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
 use qiskit_circuit::operations::{OperationRef, Param, StandardGate};
 use qiskit_circuit::packed_instruction::PackedInstruction;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
@@ -333,19 +336,20 @@ fn optimize_clifford_t_1q(
         .then_some((optimized_sequence, global_phase))
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "optimize_clifford_t", signature = (dag, basis_gates=None))]
 pub fn py_run_optimize_clifford_t(
     dag: &mut PyDAGCircuit,
     basis_gates: Option<Vec<StandardGate>>,
 ) -> PyResult<()> {
-    run_optimize_clifford_t(dag.try_write()?, basis_gates)
+    Ok(run_optimize_clifford_t(dag.try_write()?, basis_gates))
 }
 
 pub fn run_optimize_clifford_t(
     dag: &mut DAGCircuit,
     basis_gates: Option<Vec<StandardGate>>,
-) -> PyResult<()> {
+) -> Result<(), DAGError> {
     let filter = |inst: &PackedInstruction| -> bool {
         matches!(
             inst.op.view(),
@@ -386,6 +390,7 @@ pub fn run_optimize_clifford_t(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "optimize_clifford_t")]
 pub mod optimize_clifford_t_mod {
     #[pymodule_export]
