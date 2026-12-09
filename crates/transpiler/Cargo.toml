@@ -32,6 +32,7 @@ bytemuck.workspace = true
 fixedbitset.workspace = true
 anyhow.workspace = true
 thread_local = "1.1"
+qiskit-circuit-library.workspace = true
 
 [dependencies.uuid]
 workspace = true
@@ -72,6 +73,7 @@ py = [
     "dep:pyo3",
     "dep:numpy",
     "qiskit-circuit/py",
+    "qiskit-circuit-library/py",
     "qiskit-util/py",
     "qiskit-synthesis/py",
     "qiskit-quantum-info/python",
