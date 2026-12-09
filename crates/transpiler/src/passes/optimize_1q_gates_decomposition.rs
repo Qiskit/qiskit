@@ -18,8 +18,11 @@ use hashbrown::HashSet;
 use num_complex::Complex64;
 
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "type_stubs")]
+use pyo3::inspect::{PyStaticConstant, PyStaticExpr};
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 
 use ndarray::prelude::*;
 use rayon::prelude::*;
@@ -88,8 +91,23 @@ enum BasisGatesPerQubit {
     Gates(HashSet<String>),
 }
 
+#[cfg(feature = "type_stubs")]
+const ALL_TYPE_HINT: PyStaticExpr = pyo3::type_hint_subscript!(
+    pyo3::type_hint_identifier!("typing", "Literal"),
+    PyStaticExpr::Constant {
+        value: PyStaticConstant::Str("All")
+    }
+);
+
 impl<'a, 'py> FromPyObject<'a, 'py> for BasisGatesPerQubit {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = type_hint_union!(
+        ALL_TYPE_HINT,
+        <HashSet<String> as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
+
     fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         if let Ok(value) = obj.extract::<&str>() {
             if value == "All" {
@@ -113,6 +131,12 @@ impl<'py> IntoPyObject<'py> for BasisGatesPerQubit {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: PyStaticExpr = type_hint_union!(
+        ALL_TYPE_HINT,
+        <HashSet<String> as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match self {
@@ -610,8 +634,12 @@ pub fn matmul_1q_with_slice(operator: &mut [[Complex64; 2]; 2], other: &[[Comple
     ];
 }
 
-pub fn optimize_1q_gates_decomposition_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_optimize_1q_gates_decomposition))?;
-    m.add_class::<Optimize1qGatesDecompositionState>()?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "optimize_1q_gates_decomposition"
+)]
+pub mod optimize_1q_gates_decomposition_mod {
+    #[pymodule_export]
+    use super::{Optimize1qGatesDecompositionState, py_run_optimize_1q_gates_decomposition};
 }

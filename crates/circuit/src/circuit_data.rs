@@ -73,7 +73,7 @@ use pyo3::types::{IntoPyDict, PyDict, PyList, PyNone, PySet, PyTuple, PyType};
 #[cfg(feature = "py")]
 use pyo3::{PyTraverseError, PyVisit, import_exception, intern};
 
-use hashbrown::{HashMap, HashSet};
+use hashbrown::HashSet;
 use qiskit_util::IndexMap;
 use smallvec::SmallVec;
 use thiserror::Error;
@@ -1121,6 +1121,11 @@ impl CircuitData {
         self.param_table.iter_symbols()
     }
 
+    /// Look up the parameter object by name.
+    pub fn parameter_by_name(&self, name: &str) -> Option<&Symbol> {
+        self.param_table.parameter_by_name(name)
+    }
+
     /// Assigns parameters to circuit data based on a mapping of `ParameterUuid` : `Param`.
     /// This mapping assumes that the provided `ParameterUuid` keys are instances
     /// of `ParameterExpression`.
@@ -1304,12 +1309,11 @@ impl CircuitData {
          -> Result<Param, CircuitDataError> {
             let new_expr = match value {
                 Param::Float(f) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Real(*f))]);
+                    let map = [(symbol, Value::Real(*f))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
                 Param::ParameterExpression(e) => {
-                    let map: HashMap<Symbol, ParameterExpression> =
-                        HashMap::from([(symbol.clone(), e.as_ref().clone())]);
+                    let map = [(symbol.clone(), e.as_ref().clone())].into_iter().collect();
                     expr.subs(&map, false)?
                 }
                 #[cfg(feature = "py")]
@@ -1319,12 +1323,10 @@ impl CircuitData {
                         // passed in directly instead of a float. This will be handled when we add
                         // int to the param enum to support dt target.
                         if let Ok(int) = ob.extract::<i64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Int(int))]);
+                            let map = [(symbol, Value::Int(int))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else if let Ok(c) = ob.extract::<Complex64>(py) {
-                            let map: HashMap<&Symbol, Value> =
-                                HashMap::from([(symbol, Value::Complex(c))]);
+                            let map = [(symbol, Value::Complex(c))].into_iter().collect();
                             Ok(expr.bind(&map, false)?)
                         } else {
                             Err(PyTypeError::new_err(format!(
@@ -1335,7 +1337,7 @@ impl CircuitData {
                     })?
                 }
                 Param::Int(u) => {
-                    let map: HashMap<&Symbol, Value> = HashMap::from([(symbol, Value::Int(*u))]);
+                    let map = [(symbol, Value::Int(*u))].into_iter().collect();
                     expr.bind(&map, false)?
                 }
             };
@@ -1344,7 +1346,7 @@ impl CircuitData {
         };
 
         #[cfg(feature = "py")]
-        let mut user_operations = HashMap::new();
+        let mut user_operations = hashbrown::HashMap::new();
         let mut uuids = Vec::new();
         // Mark blocks that we've already edited.
         let mut seen_blocks = HashSet::new();
@@ -2324,6 +2326,12 @@ impl PyCircuitData {
     ///     clbits (Iterable[:class:`.Clbit] | None):
     ///         The clbit sequence which should replace the container's
     ///         existing qubits, or ``None`` to skip replacement.
+    ///     qregs (Iterable[:class:`.QuantumRegister`] | None):
+    ///         The quantum registers to use with the replacement ``qubits``.
+    ///         These only take effect when ``qubits`` is given.
+    ///     cregs (Iterable[:class:`.ClassicalRegister`] | None):
+    ///         The classical registers to use with the replacement ``clbits``.
+    ///         These only take effect when ``clbits`` is given.
     ///
     /// Raises:
     ///     ValueError: A replacement sequence is smaller than the bit list
@@ -2464,19 +2472,6 @@ impl PyCircuitData {
         self.inner.num_qubits()
     }
 
-    /// The list of registered :class:`.ClassicalRegisters` instances.
-    ///
-    /// .. warning::
-    ///
-    ///     Do not modify this list yourself.  It will invalidate/corrupt :attr:`.data` for this circuit.
-    ///
-    /// Returns:
-    ///     list[:class:`.ClassicalRegister`]: The current sequence of registered qubits.
-    #[getter("cregs")]
-    pub fn py_cregs<'py>(&'py self, py: Python<'py>) -> Bound<'py, PyList> {
-        self.inner.cregs.cached_list(py)
-    }
-
     /// A dict mapping Clbit instances to tuple comprised of 0) the corresponding index in
     /// circuit.clbits and 1) a list of Register-int pairs for each Register containing the Bit and
     /// its index within that register.
@@ -2601,7 +2596,9 @@ impl PyCircuitData {
     /// Registers a :class:`.QuantumRegister` instance.
     ///
     /// Args:
-    ///     bit (:class:`.QuantumRegister`): The register to add.
+    ///     register (:class:`.QuantumRegister`): The register to add.
+    ///     strict (bool): When set, raises an error if a register with the same name is already
+    ///         present.
     #[pyo3(signature = (register, *,strict = true))]
     pub fn add_qreg(&mut self, register: QuantumRegister, strict: bool) -> PyResult<()> {
         Ok(self.inner.add_qreg(register, strict)?)
@@ -2610,7 +2607,9 @@ impl PyCircuitData {
     /// Registers a :class:`.ClassicalRegister` instance.
     ///
     /// Args:
-    ///     bit (:class:`.ClassicalRegister`): The register to add.
+    ///     register (:class:`.ClassicalRegister`): The register to add.
+    ///     strict (bool): When set, raises an error if a register with the same name is already
+    ///         present.
     #[pyo3(signature = (register, *,strict = true))]
     pub fn add_creg(&mut self, register: ClassicalRegister, strict: bool) -> PyResult<()> {
         Ok(self.inner.add_creg(register, strict)?)
@@ -2972,7 +2971,7 @@ impl PyCircuitData {
             .blocks
             .items()
             .map(|(bid, block)| (bid, self.inner.add_block(block.clone())))
-            .collect::<HashMap<_, _>>();
+            .collect::<hashbrown::HashMap<_, _>>();
         self.inner.data.reserve(other.data.len());
         for inst in other.iter() {
             self.inner.push(PackedInstruction {
@@ -3402,6 +3401,14 @@ impl PyCircuitData {
         self.inner.qregs()
     }
 
+    /// The list of registered :class:`.ClassicalRegisters` instances.
+    ///
+    /// .. warning::
+    ///
+    ///     Do not modify this list yourself.  It will invalidate/corrupt :attr:`.data` for this circuit.
+    ///
+    /// Returns:
+    ///     list[:class:`.ClassicalRegister`]: The current sequence of registered qubits.
     #[getter]
     pub fn cregs(&self) -> &[ClassicalRegister] {
         self.inner.cregs()
