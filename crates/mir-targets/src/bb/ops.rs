@@ -14,11 +14,9 @@
 
 use std::fmt;
 
-use qiskit_mir::instruction::{InstructionVerificationError, MirInstruction};
-use qiskit_mir::ops::MirCustomOp;
+use qiskit_mir::instruction::InstructionVerificationError;
 use qiskit_mir::ops::pbc::PauliString;
-use qiskit_mir::qid::ResourceTable;
-use qiskit_mir::symbol_table::SymbolTable;
+use qiskit_mir::prelude::*;
 
 use super::gf2;
 use super::pauli::Pauli;
@@ -30,11 +28,32 @@ const MODULE_QUBITS: usize = 12;
 /// Number of distinct powers of each shift generator.
 const SHIFT_ORDER: u8 = 6;
 
+/// The shifts `(x, y)`, as powers of `A_x` and `A_y`, that are native operations of the bicycle
+/// architecture: the six basic shifts `x`, `y`, `x^3 y^-1`, `x y^3`, `x^3 y^-2`, `x^2 y^3` and
+/// their inverses (Appendix A.2 of arXiv:2506.03094, which gives the same set for both codes).
+/// Every other shift is a product of two of these.
+const NATIVE_SHIFTS: [(u8, u8); 12] = [
+    (1, 0),
+    (5, 0),
+    (0, 1),
+    (0, 5),
+    (3, 5),
+    (3, 1),
+    (1, 3),
+    (5, 3),
+    (3, 4),
+    (3, 2),
+    (2, 3),
+    (4, 3),
+];
+
 /// A shift automorphism `A_x^x * A_y^y` of a single gross-like code module.
 ///
 /// `A_x` and `A_y` are the two 6x6 binary matrices that generate the automorphisms of the given
 /// code config. The product matrix acts on the low six logical qubits of the module, and its
 /// transpose acts on the high six.
+/// Only twelve of the 36 shifts are native operations (see [`Self::is_native`]). The others are
+/// lowered to two native shifts by [`MirCustomOp::decompose`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Automorphism {
     config: GrossModuleConfig,
@@ -65,6 +84,17 @@ impl Automorphism {
     #[inline]
     pub const fn y(&self) -> u8 {
         self.y
+    }
+
+    /// True if this is the identity automorphism.
+    #[inline]
+    pub const fn is_identity(&self) -> bool {
+        self.x == 0 && self.y == 0
+    }
+
+    /// True if this shift is one of the twelve native operations of the bicycle architecture.
+    pub fn is_native(&self) -> bool {
+        NATIVE_SHIFTS.contains(&(self.x, self.y))
     }
 
     /// The inverse automorphism.
@@ -161,6 +191,47 @@ impl MirCustomOp for Automorphism {
         Some(self.transform_pauli(pauli)? == *pauli)
     }
 
+    /// Lowers a non-native shift to two native shifts acting on the same qids.
+    ///
+    /// The identity decomposes to no instructions, and native shifts return `None` since there is
+    /// nothing further to lower.  The shifts commute, so the order of the two parts does not
+    /// matter; the first matching pair in `NATIVE_SHIFTS` order is used.
+    fn decompose(
+        &self,
+        instruction: &MirInstruction,
+        _resources: &mut ResourceTable,
+        _symbols: &mut SymbolTable,
+    ) -> Option<Vec<MirInstruction>> {
+        if self.is_identity() {
+            return Some(Vec::new());
+        }
+        if self.is_native() {
+            return None;
+        }
+        let instruction_for = |(x, y): (u8, u8)| {
+            let op = Automorphism {
+                config: self.config,
+                x,
+                y,
+            };
+            MirInstruction::new(
+                MirOp::CustomOperation(Box::new(op)),
+                instruction.qids().clone(),
+                SymbolIdList::default(),
+                SymbolIdList::default(),
+            )
+        };
+        NATIVE_SHIFTS.iter().find_map(|&(x1, y1)| {
+            let rest = (
+                (self.x + SHIFT_ORDER - x1) % SHIFT_ORDER,
+                (self.y + SHIFT_ORDER - y1) % SHIFT_ORDER,
+            );
+            NATIVE_SHIFTS
+                .contains(&rest)
+                .then(|| vec![instruction_for((x1, y1)), instruction_for(rest)])
+        })
+    }
+
     fn fmt_op(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -195,6 +266,58 @@ mod tests {
             assert!(Automorphism::new(config, 5, 5).is_some());
             assert!(Automorphism::new(config, 6, 0).is_none());
             assert!(Automorphism::new(config, 0, 6).is_none());
+        }
+    }
+
+    fn instruction_for(op: Automorphism, qid: Qid) -> MirInstruction {
+        MirInstruction::new(
+            MirOp::CustomOperation(Box::new(op)),
+            QidList::new(vec![qid]),
+            SymbolIdList::default(),
+            SymbolIdList::default(),
+        )
+    }
+
+    fn automorphism_of(instruction: &MirInstruction) -> Automorphism {
+        let MirOp::CustomOperation(op) = instruction.op() else {
+            panic!("expected a custom operation");
+        };
+        *op.downcast_ref::<Automorphism>()
+            .expect("expected an automorphism")
+    }
+
+    /// Every shift is the identity, native, or the product of exactly two native shifts.
+    #[test]
+    fn decompose_into_native_shifts() {
+        let qid = Qid::phys(0);
+        let mut resources = ResourceTable::new(QidSpace::Virtual);
+        let mut symbols = SymbolTable::default();
+        for config in CONFIGS {
+            for x in 0..SHIFT_ORDER {
+                for y in 0..SHIFT_ORDER {
+                    let op = Automorphism::new(config, x, y).unwrap();
+                    let instruction = instruction_for(op, qid);
+                    let parts = op.decompose(&instruction, &mut resources, &mut symbols);
+                    if op.is_identity() {
+                        assert_eq!(parts.map(|p| p.len()), Some(0));
+                    } else if op.is_native() {
+                        assert!(parts.is_none());
+                    } else {
+                        let parts = parts.unwrap();
+                        assert_eq!(parts.len(), 2);
+                        let [first, second] = [&parts[0], &parts[1]].map(automorphism_of);
+                        for (part, auto) in parts.iter().zip([first, second]) {
+                            assert!(auto.is_native());
+                            assert_eq!(part.qids(), instruction.qids());
+                        }
+                        // The parts multiply back to the original matrix.
+                        assert_eq!(
+                            first.matrices()[0].matmul(second.matrices()[0]),
+                            op.matrices()[0]
+                        );
+                    }
+                }
+            }
         }
     }
 
