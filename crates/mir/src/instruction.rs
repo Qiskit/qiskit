@@ -187,30 +187,14 @@ impl MirInstruction {
         resource_table: &ResourceTable,
         symbol_table: &SymbolTable,
     ) -> Result<(), InstructionVerificationError> {
-        // 1. Verify the total Qid width matches op.qid_width()
-        let mut total_width = 0;
-        for q in self.qids().inner().iter() {
-            total_width += resource_table
-                .info(*q)
-                .ok_or(InstructionVerificationError::QidNotFound { qid: *q })?
-                .width()
-                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
-        }
-        if total_width != custom_op.qid_width() {
-            return Err(InstructionVerificationError::QidWidthMismatch {
-                len1: total_width,
-                len2: custom_op.qid_width(),
-            });
-        }
-
-        // 2. Verify all classical symbols (args and returns) exist in the SymbolTable
+        // 1. Verify all classical symbols (args and returns) exist in the SymbolTable
         for &sym_id in self.args.inner().iter().chain(self.returns.inner()) {
             symbol_table
                 .get(sym_id)
                 .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?;
         }
 
-        // 3. Delegate to op-specific verification
+        // 2. Delegate to op-specific verification (including any check on the total qid width)
         custom_op.verify(self, resource_table, symbol_table)?;
 
         Ok(())
