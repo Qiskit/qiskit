@@ -23,12 +23,7 @@ from ddt import ddt, data, unpack
 class TestInstructionDurationCheck(QiskitTestCase):
     """Test InstructionDurationCheck class"""
 
-    @data(
-        (16, 1, 100, True),
-        (16, 1, 112, False),
-        (1, 16, 100, True),
-        (48, 16, 32, True)
-    )
+    @data((16, 1, 100, True), (16, 1, 112, False), (1, 16, 100, True), (48, 16, 32, True))
     @unpack
     def test_instruction_duration_check_alignment(
         self, acquire_alignment, pulse_alignment, delay, expected
