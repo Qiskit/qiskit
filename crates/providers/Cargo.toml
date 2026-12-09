@@ -36,5 +36,10 @@ workspace = true
 workspace = true
 features = ["rayon", "approx"]
 
+[dependencies.pyo3]
+workspace = true
+optional = true
+
 [features]
 cache_pygates = ["qiskit-circuit/cache_pygates"]
+py = ["dep:pyo3"]
