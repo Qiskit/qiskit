@@ -43,7 +43,6 @@ use crate::QiskitError;
 #[cfg(feature = "py")]
 use crate::target::PyTarget;
 use crate::target::Target;
-use qiskit_circuit::bit::QuantumRegister;
 use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
@@ -1051,8 +1050,7 @@ where
                 FlipDirection::Yes => single_decomposition(decomposer, Direction2q::Backwards)
                     .map(|seq| (Direction2q::Backwards, seq)),
                 FlipDirection::Ensure(dir) => {
-                    let normal = single_decomposition(decomposer, Direction2q::Forwards)
-                        .map_err(UnitarySynthesisError::Decomposer2q)?;
+                    let normal = single_decomposition(decomposer, Direction2q::Forwards)?;
                     if normal
                         .gates()
                         .iter()
@@ -1070,7 +1068,6 @@ where
                     }
                 }
             }
-            .map_err(UnitarySynthesisError::Decomposer2q)
         });
 
     let Some(first) = sequences.next().transpose()? else {

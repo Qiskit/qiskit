@@ -33,6 +33,12 @@ pub struct InstructionProperties {
     pub error: Option<f64>,
 }
 
+impl InstructionProperties {
+    pub fn new(duration: Option<f64>, error: Option<f64>) -> Self {
+        Self { error, duration }
+    }
+}
+
 #[cfg(feature = "py")]
 #[pymethods]
 impl InstructionProperties {
@@ -46,7 +52,7 @@ impl InstructionProperties {
     #[new]
     #[pyo3(signature = (duration=None, error=None))]
     pub fn new(duration: Option<f64>, error: Option<f64>) -> Self {
-        Self { error, duration }
+        Self::new(duration, error)
     }
 
     fn __getstate__(&self) -> PyResult<(Option<f64>, Option<f64>)> {

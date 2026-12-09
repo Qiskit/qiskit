@@ -46,7 +46,7 @@ use crate::target::{Qargs, QargsRef, Target, TargetOperation};
 create_exception!(qiskit, MultiQEncountered, pyo3::exceptions::PyException);
 
 #[derive(Debug, Error)]
-#[error(transparent)]
+#[error("{0}")]
 pub struct MultiQubitEncountered(String);
 
 #[cfg(feature = "py")]
@@ -460,7 +460,7 @@ impl<T: Default> VirtualInteractions<T> {
                         self.graph.add_edge(node0, node1, weight);
                     }
                 }
-                _ => return Err(MultiQubitEncountered::new_err("")),
+                _ => return Err(MultiQubitEncountered(Default::default())),
             }
         }
         Ok(true)

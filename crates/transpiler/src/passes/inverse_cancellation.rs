@@ -10,13 +10,10 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use hashbrown::HashSet;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
-use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
-use qiskit_circuit::NoBlocks;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 #[cfg(feature = "py")]

@@ -65,7 +65,7 @@ pub enum TwoQubitUnitaryPeepholeError {
     #[error(transparent)]
     VersorFromGate(#[from] VersorFromGateError),
     #[error(transparent)]
-    DAG(#[from] DAGError),
+    Dag(#[from] DAGError),
     #[cfg(feature = "py")]
     #[error(transparent)]
     Python(PyErr),

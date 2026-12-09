@@ -69,7 +69,7 @@ pub fn gates_missing_from_target(dag: &DAGCircuit, target: &Target) -> bool {
                     .zip(block_qubits)
                     .map(|(outer, inner)| (inner, wire_map[outer]))
                     .collect();
-                if visit_circuit(target, block, &inner_wire_map)? {
+                if visit_circuit(target, block, &inner_wire_map) {
                     return true;
                 }
             }
@@ -87,7 +87,7 @@ pub fn gates_missing_from_target(dag: &DAGCircuit, target: &Target) -> bool {
                 continue;
             }
             let qargs = circuit.qargs_interner().get(gate.qubits);
-            if visit_gate(circuit, target, gate_node, qargs, wire_map)? {
+            if visit_gate(circuit, target, gate_node, qargs, wire_map) {
                 return true;
             }
         }

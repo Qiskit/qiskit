@@ -16,7 +16,6 @@ use qiskit_synthesis::two_qubit_decompose::WeylDecompositionError;
 use rayon::prelude::*;
 use thread_local::ThreadLocal;
 
-use super::optimize_1q_gates_decomposition::matmul_1q;
 use hashbrown::{HashMap, HashSet};
 use nalgebra::Matrix2;
 use nalgebra::U4;
@@ -41,6 +40,7 @@ use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
 use qiskit_circuit::gate_matrix::{
     CH_GATE, CX_GATE, CY_GATE, CZ_GATE, DCX_GATE, ECR_GATE, ISWAP_GATE,
 };
+#[cfg(feature = "py")]
 use qiskit_circuit::imports::QI_OPERATOR;
 use qiskit_circuit::interner::Interned;
 use qiskit_circuit::operations::StandardGate;
@@ -350,55 +350,56 @@ fn should_substitute(
             outside_basis = true;
         }
     }
-    // This is a commonly unsupported path from Rust so Python should be required.
-    #[cfg(feature = "py")]
     if block_qargs.len() > 2 {
-        let mut qargs: Vec<Qubit> = block_qargs.iter().copied().collect();
-        qargs.sort();
-        let block_index_map: HashMap<Qubit, usize> = qargs
-            .into_iter()
-            .enumerate()
-            .map(|(idx, qubit)| (qubit, idx))
-            .collect();
-        let circuit_data = CircuitData::from_packed_operations(
-            block_qargs.len() as u32,
-            0,
-            block.iter().map(|node| {
-                let inst = dag[*node].unwrap_operation();
+        #[cfg(feature = "py")]
+        {
+            let mut qargs: Vec<Qubit> = block_qargs.iter().copied().collect();
+            qargs.sort();
+            let block_index_map: HashMap<Qubit, usize> = qargs
+                .into_iter()
+                .enumerate()
+                .map(|(idx, qubit)| (qubit, idx))
+                .collect();
+            let circuit_data = CircuitData::from_packed_operations(
+                block_qargs.len() as u32,
+                0,
+                block.iter().map(|node| {
+                    let inst = dag[*node].unwrap_operation();
 
-                Ok((
-                    inst.op.clone(),
-                    inst.params_view().iter().cloned().collect(),
-                    dag.get_qargs(inst.qubits)
-                        .iter()
-                        .map(|x| Qubit::new(block_index_map[x]))
-                        .collect(),
-                    vec![],
-                ))
-            }),
-            Param::Float(0.),
-        )?;
-        let matrix = Python::attach(|py| -> PyResult<_> {
-            let circuit = circuit_data.into_py_quantum_circuit(py)?;
-            let matrix = QI_OPERATOR
-                .get_bound(py)
-                .call1((circuit,))?
-                .getattr(intern!(py, "data"))?
-                .extract::<PyReadonlyArray2<Complex64>>()?
-                .as_array()
-                .to_owned();
-            Ok(matrix)
-        })
-        .map_err(ConsolidateBlocksError::PyMatrixError)?;
-        let trace = matrix.diag().sum();
-        let dim = matrix.nrows() as f64;
-        if let Some(phase_update) = average_gate_fidelity_below_tol(trace / dim, dim, tol) {
-            return Ok(ConsolidateResult::Identity(phase_update));
-        } else {
-            let unitary_gate = UnitaryGate {
-                array: ArrayType::NDArray(matrix),
-            };
-            return Ok(ConsolidateResult::Matrix(block_index_map, unitary_gate));
+                    Ok((
+                        inst.op.clone(),
+                        inst.params_view().iter().cloned().collect(),
+                        dag.get_qargs(inst.qubits)
+                            .iter()
+                            .map(|x| Qubit::new(block_index_map[x]))
+                            .collect(),
+                        vec![],
+                    ))
+                }),
+                Param::Float(0.),
+            )?;
+            let matrix = Python::attach(|py| -> PyResult<_> {
+                let circuit = circuit_data.into_py_quantum_circuit(py)?;
+                let matrix = QI_OPERATOR
+                    .get_bound(py)
+                    .call1((circuit,))?
+                    .getattr(intern!(py, "data"))?
+                    .extract::<PyReadonlyArray2<Complex64>>()?
+                    .as_array()
+                    .to_owned();
+                Ok(matrix)
+            })
+            .map_err(ConsolidateBlocksError::PyMatrixError)?;
+            let trace = matrix.diag().sum();
+            let dim = matrix.nrows() as f64;
+            if let Some(phase_update) = average_gate_fidelity_below_tol(trace / dim, dim, tol) {
+                return Ok(ConsolidateResult::Identity(phase_update));
+            } else {
+                let unitary_gate = UnitaryGate {
+                    array: ArrayType::NDArray(matrix),
+                };
+                return Ok(ConsolidateResult::Matrix(block_index_map, unitary_gate));
+            }
         }
     } else {
         let block_index_map = [

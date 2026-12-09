@@ -665,9 +665,14 @@ pub fn run_litinski_transformation(
                     {
                         use qiskit_circuit_library::custom_operation::pauli_evolution::PauliEvolution;
                         let obs = sparse_obs_from_zx(&ppr.z, &ppr.x);
-                        let py_gate = PauliEvolution::new(obs, time.clone())
-                            .map_err(LitinskiTransformError::Python)?;
-                        (py_gate.into(), qubits, &[], Some(time))
+                        let gate = PauliEvolution::new(obs, time.clone())
+                            .map_err(LitinskiTransformError::PauliEvolution)?;
+                        (
+                            PackedOperation::from_custom_operation(Box::new(gate)),
+                            qubits,
+                            &[],
+                            Some(time),
+                        )
                     }
                 }
             }

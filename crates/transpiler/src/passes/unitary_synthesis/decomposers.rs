@@ -40,25 +40,28 @@ use pyo3::prelude::*;
 use pyo3::types::{IntoPyDict, PyDict};
 
 use super::{
-    Approximation, DecompositionDirection2q, NormalizedFidelity, QpuConstraint, QpuConstraintKind,
+    DecompositionDirection2q, NormalizedFidelity, QpuConstraint, QpuConstraintKind,
     UnitarySynthesisConfig, UsePulseOptimizer,
 };
 use crate::passes::optimize_clifford_t::CLIFFORD_T_GATE_NAMES;
 use crate::passes::unitary_synthesis::UnitarySynthesisError;
 use crate::target::{NormalOperation, Target, TargetOperation};
+use qiskit_circuit::PhysicalQubit;
 use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::PyCircuitData;
 use qiskit_circuit::instruction::Instruction;
 use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate};
-#[cfg(feature = "py")]
-use qiskit_circuit::operations::{PyInstruction, PyOpKind};
 use qiskit_circuit::packed_instruction::PackedOperation;
-use qiskit_circuit::{PhysicalQubit, imports};
+#[cfg(feature = "py")]
+use qiskit_circuit::{
+    imports,
+    operations::{PyInstruction, PyOpKind},
+};
 use qiskit_synthesis::discrete_basis::solovay_kitaev::SolovayKitaevSynthesis;
 use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet};
 use qiskit_synthesis::two_qubit_decompose::{
-    ControlledUDecomposerError, RXXEquivalent, TwoQubitBasisDecomposer, TwoQubitBasisError,
+    ControlledUDecomposerError, RXXEquivalent, TwoQubitBasisDecomposer,
     TwoQubitControlledUDecomposer, TwoQubitGateSequence, TwoQubitWeylDecomposition,
 };
 
@@ -81,6 +84,7 @@ impl PartialEq for ContinuousPauliConstructor {
         }
         match (&self.source, &other.source) {
             (RXXEquivalent::Standard(left), RXXEquivalent::Standard(right)) => left == right,
+            #[cfg(feature = "py")]
             (RXXEquivalent::CustomPython(left), RXXEquivalent::CustomPython(right)) => {
                 left.is(right)
             }
@@ -97,6 +101,7 @@ impl hash::Hash for ContinuousPauliConstructor {
         ::std::mem::discriminant(&self.source).hash(state);
         match &self.source {
             RXXEquivalent::Standard(standard) => standard.hash(state),
+            #[cfg(feature = "py")]
             RXXEquivalent::CustomPython(ob) => ob.as_ptr().hash(state),
         }
     }
@@ -191,6 +196,7 @@ impl StaticKakSource {
                     .collect::<Vec<_>>();
                 g.matrix(&params).map(CowArray::from)
             }
+            #[cfg(feature = "py")]
             OperationRef::PyCustom(i) => i.matrix().map(CowArray::from),
             OperationRef::Unitary(u) => Some(CowArray::from(u.matrix_view())),
             _ => None,
@@ -258,6 +264,7 @@ impl Decomposer2qConstructor {
     fn may_return_backwards_sequence(&self) -> bool {
         match self {
             Self::ContinuousPauli(_) => false,
+            #[cfg(feature = "py")]
             Self::DiscretePauli(_) => false,
             Self::StaticKak(kak) => kak.may_return_backwards_sequence(),
         }
@@ -757,6 +764,9 @@ fn get_2q_decomposers(
                 return Ok(decomposers.drain(..).collect());
             }
 
+            #[cfg(not(feature = "py"))]
+            return Ok(Default::default());
+
             // TODO: port XXDecomposer to Rust, so this catch can be removed.
             #[cfg(feature = "py")]
             if config.run_python_decomposers {
@@ -1059,7 +1069,7 @@ fn circuit_to_2q_sequence(circuit: &CircuitData) -> Option<TwoQubitGateSequence>
                 .iter()
                 .map(|q| q.index() as u8)
                 .collect();
-            Ok((inst.op.clone(), params, qubits))
+            Some((inst.op.clone(), params, qubits))
         })
         .collect::<Option<_>>()?;
     Some(TwoQubitGateSequence::from_sequence(gates, global_phase))
