@@ -1083,8 +1083,8 @@ and then run it from the repository root with
 zizmor .
 ```
 
-This picks up the repository's configuration from `zizmor.yml`, which lists only the audits whose
-defaults we deviate from.  Some audits query the GitHub API, and are skipped unless you give zizmor
+We run zizmor with its default settings, which among other things require every external action to
+be pinned by commit hash.  Some audits query the GitHub API, and are skipped unless you give zizmor
 a token:
 
 ```
