@@ -64,7 +64,7 @@ fn merge_in_scope(dag: &mut DAGCircuit) -> Result<()> {
         let Some(plan) = plan_ahead(dag, node) else {
             continue;
         };
-        let survivor = merge(dag, node, plan)?;
+        let survivor = replace_with_survivor(dag, node, plan)?;
         // The survivor may merge again, and so may a collect meeting it from behind, whose
         // refusal was against the narrower of the two collects the survivor replaces.
         wake(&mut pending, survivor);
@@ -138,7 +138,9 @@ fn plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Merge
         return None;
     }
     let frame = union_wires(dag, node, next);
-    let (synth, factorization) = survivor_synth(dag, node, next, &frame)?;
+    let synth = survivor_synth(dag, node, next)?;
+    let factorization = survivor_factorization(dag, node, next, &frame)?;
+    synth.num_params(factorization.uniform_size()?)?;
     Some(MergePlan {
         next,
         frame,
@@ -147,35 +149,14 @@ fn plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Merge
     })
 }
 
-/// What the survivor would synthesize with, or `None` if the two cannot be one layer.
-///
-/// The factorization is the union of the two rather than a retiling at the union width, since a
-/// factor boundary is not a merge's to move. Two synths are the same when they are named the same.
-///
-/// The merged factors still have to be one size the synth has a template for. That cannot fail
-/// today and is a guard rather than a rule. A wire the two share sits in a factor of each, and the
-/// union is only a partition if those two factors are equal, so sharing a wire already forces the
-/// two to agree on width.
-fn survivor_synth(
-    dag: &DAGCircuit,
-    node: NodeIndex,
-    next: NodeIndex,
-    frame: &[Qubit],
-) -> Option<(Arc<dyn Synth>, Partition<u32>)> {
+/// The synth both collects name, or `None` if they name different ones.
+fn survivor_synth(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Arc<dyn Synth>> {
     let ours = &collect_at(dag, node).synth;
     let theirs = &collect_at(dag, next).synth;
-    if SynthName::of(ours.as_ref()) != SynthName::of(theirs.as_ref()) {
-        return None;
-    }
-    let factorization = survivor_factorization(dag, node, next, frame)?;
-    ours.num_params(factorization.uniform_size()?)?;
-    Some((Arc::clone(ours), factorization))
+    (SynthName::of(ours.as_ref()) == SynthName::of(theirs.as_ref())).then(|| Arc::clone(ours))
 }
 
-/// The union of the two collects' factorizations, in the survivor's frame.
-///
-/// A factor both have is one factor of the merge. Anything else sharing a qubit is a disagreement
-/// and no merge.
+/// The union of two collects' factorizations, in the survivor's frame.
 fn survivor_factorization(
     dag: &DAGCircuit,
     node: NodeIndex,
@@ -184,17 +165,12 @@ fn survivor_factorization(
 ) -> Option<Partition<u32>> {
     let mut parts = factors_on_wires(dag, node)?;
     for part in factors_on_wires(dag, next)? {
-        // The same factor, within-part order included. Two collects wanting one pair of qubits
-        // in opposite orders want different factors, which the partition below reports rather than
-        // one of the two orders being imposed on both.
         if !parts.contains(&part) {
             parts.push(part);
         }
     }
     parts.sort_by_key(|part| part.iter().copied().min());
     let on_wires: Partition<Qubit> = Partition::new(parts).ok()?;
-    // The survivor is as wide as its factorization spans, so one that leaves a wire of the
-    // frame out is no merge.
     if on_wires.num_elements() != frame.len() {
         return None;
     }
@@ -209,56 +185,7 @@ fn survivor_factorization(
     Partition::new(local?).ok()
 }
 
-/// A collect's factors as the circuit wires each is on.
-///
-/// `None` if the factorization indexes past the collect's own wires.
-fn factors_on_wires(dag: &DAGCircuit, node: NodeIndex) -> Option<Vec<Vec<Qubit>>> {
-    let wires = wires_of(dag, node);
-    collect_at(dag, node)
-        .factorization()
-        .iter()
-        .map(|part| {
-            part.iter()
-                .map(|local| wires.get(*local as usize).copied())
-                .collect()
-        })
-        .collect()
-}
-
-/// Whether merging the two would have to move something across one of them.
-///
-/// The two are adjacent on every wire they share, so a reordering path has to leave `node` on a
-/// wire of its own and arrive at `next` on a wire of its own. Without both there is nothing to
-/// search for, which is every merge a shared frame or a subset makes.
-fn would_reorder(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
-    let ours = wires_of(dag, node);
-    let theirs = wires_of(dag, next);
-    let private = |wires: &[Qubit], others: &[Qubit]| wires.iter().any(|w| !others.contains(w));
-    if !private(ours, theirs) || !private(theirs, ours) {
-        return false;
-    }
-    dag.dag()
-        .neighbors_directed(node, PetDirection::Outgoing)
-        .filter(|successor| *successor != next)
-        .any(|successor| has_path_connecting(dag.dag(), successor, next, None))
-}
-
-/// The wires of both collects, in circuit order.
-fn union_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Vec<Qubit> {
-    let mut wires: Vec<Qubit> = wires_of(dag, node).to_vec();
-    for wire in wires_of(dag, next) {
-        if !wires.contains(wire) {
-            wires.push(*wire);
-        }
-    }
-    wires.sort_unstable_by_key(|wire| wire.0);
-    wires
-}
-
-/// The survivor holding both collects' gathered rows, in circuit order.
-///
-/// A gathered row records its own collect's qubits, so each is remapped into the survivor's frame.
-/// The earlier collect's rows come first.
+/// The survivor holding both collects' gathered gates, in circuit order.
 fn survivor_collect(
     dag: &DAGCircuit,
     node: NodeIndex,
@@ -288,8 +215,12 @@ fn survivor_collect(
     Ok(survivor)
 }
 
-/// Contract the two collects into one spanning the wires of both.
-fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeIndex> {
+/// Swap both collects for the survivor the plan describes.
+fn replace_with_survivor(
+    dag: &mut DAGCircuit,
+    node: NodeIndex,
+    plan: MergePlan,
+) -> Result<NodeIndex> {
     let MergePlan {
         next,
         frame,
@@ -324,6 +255,52 @@ fn merge(dag: &mut DAGCircuit, node: NodeIndex, plan: MergePlan) -> Result<NodeI
         "the survivor stands on the frame its factorization was built against"
     );
     Ok(survivor)
+}
+
+/// Whether merging the two would have to move something across one of them.
+///
+/// The two are adjacent on every wire they share, so a reordering path has to leave `node` on a
+/// wire of its own and arrive at `next` on a wire of its own. Without both there is nothing to
+/// search for, which is every merge a shared frame or a subset makes.
+fn would_reorder(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
+    let ours = wires_of(dag, node);
+    let theirs = wires_of(dag, next);
+    let private = |wires: &[Qubit], others: &[Qubit]| wires.iter().any(|w| !others.contains(w));
+    if !private(ours, theirs) || !private(theirs, ours) {
+        return false;
+    }
+    dag.dag()
+        .neighbors_directed(node, PetDirection::Outgoing)
+        .filter(|successor| *successor != next)
+        .any(|successor| has_path_connecting(dag.dag(), successor, next, None))
+}
+
+/// The wires of both collects, in circuit order.
+fn union_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Vec<Qubit> {
+    let mut wires: Vec<Qubit> = wires_of(dag, node).to_vec();
+    for wire in wires_of(dag, next) {
+        if !wires.contains(wire) {
+            wires.push(*wire);
+        }
+    }
+    wires.sort_unstable_by_key(|wire| wire.0);
+    wires
+}
+
+/// A collect's factors as the circuit wires each is on.
+///
+/// `None` if the factorization indexes past the collect's own wires.
+fn factors_on_wires(dag: &DAGCircuit, node: NodeIndex) -> Option<Vec<Vec<Qubit>>> {
+    let wires = wires_of(dag, node);
+    collect_at(dag, node)
+        .factorization()
+        .iter()
+        .map(|part| {
+            part.iter()
+                .map(|local| wires.get(*local as usize).copied())
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg(test)]
