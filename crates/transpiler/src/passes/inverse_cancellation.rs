@@ -11,17 +11,22 @@
 // that they have been altered from the originals.
 
 use hashbrown::HashSet;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
 use qiskit_circuit::NoBlocks;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
 use qiskit_circuit::instruction::Instruction;
 use qiskit_circuit::operations::{Operation, OperationRef, StandardGate};
 use qiskit_circuit::packed_instruction::PackedInstruction;
 
+#[cfg(feature = "py")]
 fn gate_eq(gate_a: &PackedInstruction, gate_b: &OperationFromPython<NoBlocks>) -> PyResult<bool> {
     if gate_a.op.name() != gate_b.operation.name() {
         return Ok(false);
@@ -41,6 +46,7 @@ fn gate_eq(gate_a: &PackedInstruction, gate_b: &OperationFromPython<NoBlocks>) -
     Ok(param_eq)
 }
 
+#[cfg(feature = "py")]
 fn run_on_self_inverse(
     dag: &mut DAGCircuit,
     op_counts: &IndexMap<String, usize>,
@@ -105,6 +111,8 @@ fn run_on_self_inverse(
     }
     Ok(())
 }
+
+#[cfg(feature = "py")]
 fn run_on_inverse_pairs(
     dag: &mut DAGCircuit,
     op_counts: &IndexMap<String, usize>,
@@ -314,6 +322,7 @@ fn std_inverse_pairs(dag: &mut DAGCircuit) {
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction(name = "run_inverse_cancellation_standard_gates")]
 pub fn py_run_inverse_cancellation_standard_gates(dag: &mut PyDAGCircuit) -> PyResult<()> {
     run_inverse_cancellation_standard_gates(dag.try_write()?);
@@ -325,6 +334,7 @@ pub fn run_inverse_cancellation_standard_gates(dag: &mut DAGCircuit) {
     std_inverse_pairs(dag);
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "inverse_cancellation")]
 pub fn py_run_inverse_cancellation(
@@ -353,6 +363,7 @@ pub fn py_run_inverse_cancellation(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",
