@@ -1204,6 +1204,17 @@ Instructions:
         # Check that the Target num_qubit attribute matches the length of qubit properties
         self.assertEqual(target.num_qubits, len(qubit_properties))
 
+    def test_target_num_qubits_qubit_properties_mismatch(self):
+        """Checks that a Target cannot be initialized with a number of qubits that does not
+        match the length of the qubit properties."""
+        with self.assertRaises(ValueError):
+            Target(num_qubits=2, qubit_properties=[QubitProperties()])
+
+    def test_target_zero_num_qubits_qubit_properties(self):
+        """Checks that ``num_qubits=0`` is inferred from the qubit properties."""
+        target = Target(num_qubits=0, qubit_properties=[QubitProperties(), QubitProperties()])
+        self.assertEqual(target.num_qubits, 2)
+
     def test_num_qubits_inference_with_globals(self):
         """If explicitly overriding `num_qubits` to be "any", it should persist."""
         target = Target(num_qubits=None)

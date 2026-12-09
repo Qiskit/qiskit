@@ -7754,6 +7754,7 @@ impl DAGCircuit {
     }
 
     /// Builds a [DAGCircuit] based on an instance of [CircuitData].
+    #[cfg_attr(not(feature = "py"), allow(clippy::only_used_in_recursion))]
     pub fn from_circuit_data(
         qc_data: &CircuitData,
         copy_op: bool,
