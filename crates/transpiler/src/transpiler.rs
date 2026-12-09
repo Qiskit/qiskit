@@ -261,7 +261,7 @@ pub fn routing_stage(
                 .expect("a layout pass was already called");
             let (out_dag, final_layout) = sabre::sabre_routing(
                 dag,
-                &routing_target,
+                routing_target.as_ref(),
                 sabre_heuristic,
                 initial_layout,
                 5,
@@ -329,7 +329,7 @@ pub fn translation_stage(
     }
     if !check_direction_target(dag, target) {
         fix_direction_target(dag, target)?;
-        if gates_missing_from_target(dag, target)?
+        if gates_missing_from_target(dag, target)
             && let Some(out_dag) =
                 run_basis_translator(dag, equiv_lib, 0, Some(target), None).unwrap()
         {
@@ -368,7 +368,7 @@ pub fn optimization_stage(
             size = new_size;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             run_inverse_cancellation_standard_gates(dag);
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             new_depth = Some(dag.depth(false)?);
@@ -397,7 +397,7 @@ pub fn optimization_stage(
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             new_depth = Some(dag.depth(false)?);
@@ -424,7 +424,7 @@ pub fn optimization_stage(
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             continue_loop = min_state.update_with(dag);
@@ -461,7 +461,7 @@ pub fn optimization_stage(
 
 #[inline]
 pub fn get_sabre_heuristic(target: &Target) -> Result<sabre::Heuristic> {
-    Ok(sabre::Heuristic::new(
+    sabre::Heuristic::new(
         None,
         None,
         None,
@@ -473,7 +473,8 @@ pub fn get_sabre_heuristic(target: &Target) -> Result<sabre::Heuristic> {
         vec![0.5 / target.num_qubits.unwrap_or(20) as f64],
         sabre::SetScaling::Constant,
     )
-    .with_decay(0.001, 5)?)
+    .with_decay(0.001, 5)
+    .ok_or_else(|| anyhow::anyhow!("decay reset interval cannot be zero"))
 }
 
 /// A transpilation function for Rust native circuits for use in the C API. This will not cover

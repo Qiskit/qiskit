@@ -32,6 +32,12 @@ pub struct QubitProperties {
     pub frequency: Option<f64>,
 }
 
+impl QubitProperties {
+    pub fn new(t1: Option<f64>, t2: Option<f64>, frequency: Option<f64>) -> Self {
+        Self { t1, t2, frequency }
+    }
+}
+
 #[cfg(feature = "py")]
 #[pymethods]
 impl QubitProperties {
@@ -43,8 +49,8 @@ impl QubitProperties {
     ///     frequency (Option<f64>): The resonance frequency of the qubit, in Hz.
     #[new]
     #[pyo3(signature = (t1=None, t2=None, frequency=None))]
-    pub fn new(t1: Option<f64>, t2: Option<f64>, frequency: Option<f64>) -> Self {
-        Self { t1, t2, frequency }
+    pub fn py_new(t1: Option<f64>, t2: Option<f64>, frequency: Option<f64>) -> Self {
+        Self::new(t1, t2, frequency)
     }
 
     fn __getstate__(&self) -> (Option<f64>, Option<f64>, Option<f64>) {

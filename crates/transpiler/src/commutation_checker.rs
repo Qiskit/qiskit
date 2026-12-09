@@ -35,12 +35,13 @@ use pyo3::{
     types::{PyBool, PyDict, PyTuple},
 };
 
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
+#[cfg(feature = "py")]
 use qiskit_circuit::dag_node::DAGOpNode;
 #[cfg(feature = "py")]
 use qiskit_circuit::imports::QI_OPERATOR;
-use qiskit_circuit::instruction::{Instruction, Parameters};
-use qiskit_circuit::object_registry::ObjectRegistry;
+use qiskit_circuit::instruction::Parameters;
 #[cfg(feature = "py")]
 use qiskit_circuit::operations::PyOpKind;
 use qiskit_circuit::operations::{

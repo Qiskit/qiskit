@@ -36,7 +36,7 @@ pub enum BasisTranslatorError {
     TargetMissingEquivalence { basis: String, expanded: String },
     #[error[
         "BasisTranslator did not map {0}"
-        ]]
+    ]]
     ApplyTranslationMappingError(String),
     #[error[
         "Translation num_params not equal to op num_params. \
@@ -63,6 +63,7 @@ pub enum BasisTranslatorError {
     #[error(transparent)]
     DAGCircuit(#[from] DAGError),
     #[error(transparent)]
+    #[cfg(feature = "py")]
     PyGateError(PyErr),
 }
 

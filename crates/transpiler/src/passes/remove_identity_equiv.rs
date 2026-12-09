@@ -27,7 +27,7 @@ use crate::target::Target;
 use qiskit_circuit::PhysicalQubit;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
 #[cfg(feature = "py")]
 use qiskit_circuit::imports;
 use qiskit_circuit::operations::Param;

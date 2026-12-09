@@ -17,7 +17,6 @@ use qiskit_circuit::dag_circuit::DAGCircuit;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::packed_instruction::PackedInstruction;
-use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
 #[cfg(feature = "py")]
 #[pyfunction]

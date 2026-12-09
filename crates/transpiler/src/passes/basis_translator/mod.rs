@@ -627,7 +627,9 @@ fn replace_node(
                 dag.add_global_phase(&param)
             }
             Param::Float(_) => dag.add_global_phase(target_dag.global_phase()),
-            Param::Obj(_) | Param::Int(_) => Ok(()),
+            Param::Int(_) => Ok(()),
+            #[cfg(feature = "py")]
+            Param::Obj(_) => Ok(()),
         }?
     }
 

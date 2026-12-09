@@ -226,6 +226,12 @@ impl Optimize1qGatesDecompositionState {
 
     #[new]
     #[pyo3(signature = (num_qubits=0))]
+    pub fn py_new(num_qubits: usize) -> Self {
+        Self::new(num_qubits)
+    }
+}
+
+impl Optimize1qGatesDecompositionState {
     pub fn new(num_qubits: usize) -> Self {
         Self {
             target_basis_per_qubit: vec![OnceLock::new(); num_qubits.max(1)],
@@ -233,9 +239,7 @@ impl Optimize1qGatesDecompositionState {
             global: num_qubits == 0,
         }
     }
-}
 
-impl Optimize1qGatesDecompositionState {
     fn get_basis_set(
         &self,
         qubit: PhysicalQubit,
@@ -336,7 +340,7 @@ impl Optimize1qGatesDecompositionState {
                     Some(bases) => {
                         for basis in bases.iter() {
                             target_basis_set.add_basis(
-                                EulerBasis::__new__(basis).expect("a valid basis string"),
+                                EulerBasis::from_str(basis).expect("a valid basis string"),
                             )
                         }
                     }
@@ -474,11 +478,8 @@ fn process_run(
     } else {
         (error, raw_run.len())
     };
-    let Some((sequence, new_error)) =
-        resynthesize_run_min_error(aview2(&operator), target_basis_set, qubit, target)
-    else {
-        return None;
-    };
+    let (sequence, new_error) =
+        resynthesize_run_min_error(aview2(&operator), target_basis_set, qubit, target)?;
 
     let mut outside_basis = false;
     if let BasisGatesPerQubit::Gates(basis) = basis_gates {
