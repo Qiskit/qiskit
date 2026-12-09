@@ -341,9 +341,8 @@ trait Element: LinalgScalar {
 
 /// Write the products of two stacks of 2x2 matrices into `out`.
 ///
-/// The matrices of `rhs` are transposed: `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`
-/// that is multiplied. The operands are read through the views, so they need not be contiguous. The
-/// caller checks that every product is 2x2.
+/// Each matrix of `rhs` is transposed so that `rhs[[t, j, l]]` is the entry `(l, j)` of the matrix `t`.
+/// The operands are read through the views, so they need not be contiguous.
 fn products_2x2<T: LinalgScalar>(
     lhs: ArrayView3<'_, T>,
     rhs: ArrayView3<'_, T>,
