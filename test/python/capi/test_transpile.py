@@ -228,11 +228,11 @@ class TestTranspile(QiskitTestCase):
         circuit = QuantumCircuit(2)
         circuit.append(custom_gate, [0])
         circuit.cx(0, 1)
-        
+
         target = capi.qk_target_new(2)
         capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(HGate._standard_gate)))
         capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(CXGate._standard_gate)))
-        
+
         self.addCleanup(capi.qk_target_free, target)
         result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
 
@@ -250,11 +250,11 @@ class TestTranspile(QiskitTestCase):
 
         circuit = QuantumCircuit(2)
         circuit.append(custom_gate, [0, 1])
-        
+
         target = capi.qk_target_new(2)
         capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(HGate._standard_gate)))
         capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(CXGate._standard_gate)))
-        
+
         self.addCleanup(capi.qk_target_free, target)
         result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
 
