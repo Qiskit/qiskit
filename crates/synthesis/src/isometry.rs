@@ -78,6 +78,9 @@ fn array2_to_matrix2(a: &Array2<Complex64>) -> Matrix2<Complex64> {
     Matrix2::new(a[[0, 0]], a[[0, 1]], a[[1, 0]], a[[1, 1]])
 }
 
+/// Finds the single-qubit gates for a `UCGate` that disentangles a qubit. We consider the
+/// `n`-qubit state `v[:, 0]` starting with `k` zeros (in the computational basis). The qubit with
+/// label `n - s - 1` is disentangled into the basis state `k_s(k, s)`.
 fn find_squs_for_disentangling(
     v: ArrayView2<Complex64>,
     k: usize,
@@ -107,7 +110,7 @@ fn find_squs_for_disentangling(
     output.append(&mut squs);
     output
 }
-
+/// Whether all gates equal the first one up to a common phase (within `epsilon`).
 fn ucg_is_identity_up_to_global_phase(
     single_qubit_gates: &[Array2<Complex64>],
     epsilon: f64,
@@ -182,6 +185,7 @@ fn append_mcg_up_to_diagonal(
     Ok(diag)
 }
 
+/// Returns `U' = diag * U` for each single-qubit gate `U`, where `diag[2i]`, `diag[2i + 1]` act on gate `i`.
 fn merge_ucgate_and_diag(
     single_qubit_gates: &[Array2<Complex64>],
     diag: &[Complex64],
@@ -245,6 +249,7 @@ fn construct_basis_states(
     [e1, e2]
 }
 
+/// Applies the uniformly controlled gate `single_qubit_gates` (target label `k`) to the matrix `m`.
 fn apply_ucg(
     mut m: Array2<Complex64>,
     k: usize,
@@ -267,7 +272,7 @@ fn apply_ucg(
     }
     m
 }
-
+/// Multiplies the rows of `m` by the diagonal `diag`, acting on the qubits `action_qubit_labels`.
 fn apply_diagonal_gate(
     mut m: Array2<Complex64>,
     action_qubit_labels: &[usize],
@@ -287,7 +292,7 @@ fn apply_diagonal_gate(
     }
     m
 }
-
+/// Same as `apply_diagonal_gate` for a matrix stored as its diagonal only.
 fn apply_diagonal_gate_to_diag(
     mut m_diagonal: Vec<Complex64>,
     action_qubit_labels: &[usize],
@@ -310,6 +315,7 @@ fn apply_diagonal_gate_to_diag(
     m_diagonal
 }
 
+/// Whether all entries equal the first one up to a common phase (within `epsilon`).
 fn diag_is_identity_up_to_global_phase(diag: &[Complex64], epsilon: f64) -> bool {
     let global_phase: Complex64 = if diag[0].abs() >= epsilon {
         diag[0].finv()
@@ -324,6 +330,7 @@ fn diag_is_identity_up_to_global_phase(diag: &[Complex64], epsilon: f64) -> bool
     true
 }
 
+/// Applies the single-qubit `gate` on `target_label`, controlled by `control_labels`, to `m`.
 fn apply_multi_controlled_gate(
     mut m: Array2<Complex64>,
     control_labels: &[usize],
