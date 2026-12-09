@@ -3823,6 +3823,33 @@ c_0: ══════╩═
 
         assert_eq!(vis_matrix.qubit_map, [None, Some(1), None, Some(0)]);
         assert_eq!(vis_matrix.clbit_map, [Some(3), Some(2), None]);
+
+        let result = draw_circuit(
+            &circuit,
+            false,
+            false,
+            Some(80),
+            0,
+            false,
+            false,
+            Some(&[2, 3, 0, 1]),
+            Some(&[2, 1, 0]),
+        )
+        .unwrap();
+        let expected = "
+     ┌─┐
+q_3: ┤M├───
+     └╥┘
+      ║ ┌─┐
+q_1: ─╫─┤M├
+      ║ └╥┘
+      ║  ║
+c_1: ═╩══╬═
+         ║
+         ║
+c_0: ════╩═
+";
+        assert_eq!(result, expected.trim_start_matches("\n"));
     }
 
     #[test]
