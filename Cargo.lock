@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "ahash"
-version = "0.8.14"
+version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54dae3d1d7b8956f3506c4e999a74e77f932a59153ccf38ab8cf96db74bb9dc0"
+checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
  "getrandom 0.4.3",
@@ -1823,6 +1823,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "indexmap",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]
@@ -2177,11 +2178,14 @@ dependencies = [
  "hashbrown 0.17.1",
  "itertools 0.15.0",
  "mem_dbg",
+ "petgraph 0.8.3",
  "pyo3",
  "qiskit-passmanager",
  "qiskit-util",
  "rayon",
  "rustworkx-core",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2195,6 +2199,8 @@ dependencies = [
  "qiskit-circuit",
  "qiskit-mir",
  "qiskit-passmanager",
+ "qiskit-util",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2202,9 +2208,11 @@ name = "qiskit-mir-targets"
 version = "2.7.0-dev"
 dependencies = [
  "fixedbitset 0.5.9",
+ "hashbrown 0.17.1",
  "qiskit-mir",
  "qiskit-util",
  "rayon",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2230,6 +2238,7 @@ dependencies = [
  "ndarray",
  "num-complex",
  "num-traits",
+ "pyo3",
  "qiskit-circuit",
  "qiskit-util",
  "rand 0.10.4",
@@ -2254,6 +2263,7 @@ dependencies = [
  "qiskit-mir",
  "qiskit-mir-passes",
  "qiskit-passmanager",
+ "qiskit-providers",
  "qiskit-qasm2",
  "qiskit-qasm3",
  "qiskit-qpy",

@@ -19,6 +19,7 @@ mod bits;
 mod broadcast;
 mod dtype;
 mod error;
+mod pauli;
 mod rng;
 mod tensor_type;
 mod value;
@@ -27,6 +28,7 @@ pub use bits::BitTensor;
 pub use broadcast::broadcast_shape;
 pub use dtype::{DType, promotion};
 pub use error::TensorError;
+pub use pauli::PauliTensor;
 pub use rng::{KeyTensor, PrngKind};
 pub use tensor_type::{
     Dim, TensorType, broadcast_dims, broadcast_dims_to, dim_shape, require_static,

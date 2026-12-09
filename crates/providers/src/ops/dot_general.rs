@@ -12,7 +12,7 @@
 
 //! General tensor contraction, following StableHLO `dot_general`.
 
-use ndarray::{ArcArrayD, Array2, Array3, ArrayView2, Axis, IxDyn, LinalgScalar};
+use ndarray::{ArcArrayD, Array3, ArrayView3, Axis, IxDyn, LinalgScalar};
 use num_complex::{Complex32, Complex64};
 
 use super::error::{MathOpError, check_axis};
@@ -104,7 +104,7 @@ impl DotDims {
     /// contract, its batch axes are stretched to the batch sizes of the result, and each group of axes
     /// is merged into one. That gives `(B, M, K)` for the left operand and `(B, N, K)` for the right
     /// one. Each matrix of the result is `lhs[t]` times the transpose of `rhs[t]`, computed by
-    /// [`Element::product`].
+    /// [`Element::products`].
     ///
     /// `out_shape` must be what [`DotDims::output_shape`] gives for the two operands, so its first axes
     /// are the batch axes.
@@ -151,12 +151,8 @@ impl DotDims {
             .into_shape_with_order((b, r.rows, r.columns))
             .expect("the group sizes multiply to the element count");
 
-        let mut out = Array3::<T>::zeros((b, l.rows, r.rows));
-        for t in 0..b {
-            let product = T::product(lhs.index_axis(Axis(0), t), rhs.index_axis(Axis(0), t));
-            out.index_axis_mut(Axis(0), t).assign(&product);
-        }
-        out.into_shape_with_order(IxDyn(out_shape))
+        T::products(lhs, rhs)
+            .into_shape_with_order(IxDyn(out_shape))
             .expect("the result has B * M * N elements")
             .into_shared()
     }
@@ -337,19 +333,54 @@ fn numeric(dtype: DType) -> bool {
     )
 }
 
-/// An element type that the op computes in, with the product of two matrices that it uses.
+/// An element type that the op computes in, with the products of stacks of matrices that it uses.
 trait Element: LinalgScalar {
-    /// Return `lhs` times the transpose of `rhs`, where `lhs` is `(M, K)` and `rhs` is `(N, K)`.
-    fn product(lhs: ArrayView2<'_, Self>, rhs: ArrayView2<'_, Self>) -> Array2<Self>;
+    /// Return `lhs[t]` times the transpose of `rhs[t]` for each `t`, where
+    /// `lhs` is `(B, M, K)` and `rhs` is `(B, N, K)`. The result is `(B, M, N)`.
+    fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self>;
 }
 
-/// Floating point and complex numbers use the matrix product of `ndarray`.
+/// Write the products of two stacks of 2x2 matrices into `out`.
+///
+/// Each matrix is 4 numbers in row-major order, and the matrices of `rhs` are transposed
+/// so that `rhs[2 * j + l]` is the entry `(l, j)` of the matrix that is multiplied.
+fn products_2x2<T: LinalgScalar>(lhs: &[T], rhs: &[T], out: &mut [T]) {
+    for ((a, b), o) in lhs
+        .chunks_exact(4)
+        .zip(rhs.chunks_exact(4))
+        .zip(out.chunks_exact_mut(4))
+    {
+        o[0] = a[0] * b[0] + a[1] * b[1];
+        o[1] = a[0] * b[2] + a[1] * b[3];
+        o[2] = a[2] * b[0] + a[3] * b[1];
+        o[3] = a[2] * b[2] + a[3] * b[3];
+    }
+}
+
+/// Macro for implementing dot.
+///
+/// Floating point and complex numbers use the matrix product of `ndarray`, while stacks of 2x2
+/// matrices use a loop over buffers.
 macro_rules! impl_element_with_dot {
     ($($t:ty),*) => {
         $(
             impl Element for $t {
-                fn product(lhs: ArrayView2<'_, Self>, rhs: ArrayView2<'_, Self>) -> Array2<Self> {
-                    lhs.dot(&rhs.t())
+                fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self> {
+                    let (b, m, k) = lhs.dim();
+                    let n = rhs.dim().1;
+                    let mut out = Array3::<Self>::zeros((b, m, n));
+                    if (m, k, n) == (2, 2, 2)
+                        && let (Some(l), Some(r), Some(o)) =
+                            (lhs.as_slice(), rhs.as_slice(), out.as_slice_mut())
+                    {
+                        products_2x2(l, r, o);
+                        return out;
+                    }
+                    for t in 0..b {
+                        let product = lhs.index_axis(Axis(0), t).dot(&rhs.index_axis(Axis(0), t).t());
+                        out.index_axis_mut(Axis(0), t).assign(&product);
+                    }
+                    out
                 }
             }
         )*
@@ -360,21 +391,27 @@ impl_element_with_dot!(f32, f64, Complex32, Complex64);
 /// Integers add up the products with wrapping arithmetic, so that a result that does not fit wraps around,
 /// as in the elementwise integer ops. The matrix product of `ndarray` would panic on overflow in a debug
 /// build.
+///
+/// Each product is written straight into the result array. As there is no
+/// 2x2 kernel for integers, a stack of 2x2 integer matrices is slower than one of floating point
+/// numbers.
 macro_rules! impl_element_wrapping {
     ($($t:ty),*) => {
         $(
             impl Element for $t {
-                fn product(lhs: ArrayView2<'_, Self>, rhs: ArrayView2<'_, Self>) -> Array2<Self> {
-                    let (m, k) = lhs.dim();
-                    let n = rhs.dim().0;
-                    let mut out = Array2::<Self>::zeros((m, n));
-                    for i in 0..m {
-                        for j in 0..n {
-                            let mut sum: $t = 0;
-                            for l in 0..k {
-                                sum = sum.wrapping_add(lhs[[i, l]].wrapping_mul(rhs[[j, l]]));
+                fn products(lhs: ArrayView3<'_, Self>, rhs: ArrayView3<'_, Self>) -> Array3<Self> {
+                    let (b, m, k) = lhs.dim();
+                    let n = rhs.dim().1;
+                    let mut out = Array3::<Self>::zeros((b, m, n));
+                    for t in 0..b {
+                        for i in 0..m {
+                            for j in 0..n {
+                                let mut sum: $t = 0;
+                                for l in 0..k {
+                                    sum = sum.wrapping_add(lhs[[t, i, l]].wrapping_mul(rhs[[t, j, l]]));
+                                }
+                                out[[t, i, j]] = sum;
                             }
-                            out[[i, j]] = sum;
                         }
                     }
                     out
@@ -1102,5 +1139,101 @@ mod test {
         });
         let b = g.add_parameter(ty(DType::F64, &[5, 2, 2]));
         assert!(g.add_op(DotGeneral(pairwise), &[a, b]).is_err());
+    }
+
+    #[test]
+    fn test_stacks_of_2x2_matrices() {
+        let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
+        let values = |count: usize, seed: usize| -> Vec<f64> {
+            (0..count)
+                .map(|i| ((i * 7 + seed * 5) % 11) as f64 - 5.0)
+                .collect()
+        };
+        // `left` and `right` are the numbers of matrices; each is equal, or one of them is 1.
+        for (left, right) in [(0, 0), (1, 1), (5, 5), (5, 1), (1, 5)] {
+            let (a, b) = (values(left * 4, 1), values(right * 4, 2));
+            let mut expected = Vec::new();
+            for t in 0..left.max(right) {
+                let (t_left, t_right) = (
+                    if left == 1 { 0 } else { t },
+                    if right == 1 { 0 } else { t },
+                );
+                for i in 0..2 {
+                    for j in 0..2 {
+                        let sum: f64 = (0..2)
+                            .map(|k| a[t_left * 4 + i * 2 + k] * b[t_right * 4 + k * 2 + j])
+                            .sum();
+                        expected.push(sum);
+                    }
+                }
+            }
+            let result = pairwise
+                .eval(&[f64s(&[left, 2, 2], &a), f64s(&[right, 2, 2], &b)])
+                .unwrap();
+            assert_eq!(
+                result,
+                vec![f64s(&[left.max(right), 2, 2], &expected)],
+                "{left} and {right} matrices"
+            );
+        }
+
+        // Two batch axes, one stretched on each side: `(2, 1)` with `(1, 3)` pairs every left
+        // matrix with every right one.
+        let two_batch_axes = DotGeneral(dims(&[3], &[2], &[0, 1], &[0, 1]));
+        let (a, b) = (values(2 * 4, 3), values(3 * 4, 4));
+        let mut expected = Vec::new();
+        for s in 0..2 {
+            for t in 0..3 {
+                for i in 0..2 {
+                    for j in 0..2 {
+                        let sum: f64 = (0..2)
+                            .map(|k| a[s * 4 + i * 2 + k] * b[t * 4 + k * 2 + j])
+                            .sum();
+                        expected.push(sum);
+                    }
+                }
+            }
+        }
+        let result = two_batch_axes
+            .eval(&[f64s(&[2, 1, 2, 2], &a), f64s(&[1, 3, 2, 2], &b)])
+            .unwrap();
+        assert_eq!(result, vec![f64s(&[2, 3, 2, 2], &expected)]);
+    }
+
+    /// The same for complex numbers, whose products are not conjugated: the 2x2 path serves them
+    /// too.
+    #[test]
+    fn test_stacks_of_2x2_complex_matrices() {
+        let pairwise = DotGeneral(dims(&[2], &[1], &[0], &[0]));
+        let count = 3;
+        let values = |seed: usize| -> Vec<Complex64> {
+            (0..count * 4)
+                .map(|i| {
+                    let re = ((i * 7 + seed * 5) % 11) as f64 - 5.0;
+                    let im = ((i * 5 + seed * 3) % 7) as f64 - 3.0;
+                    Complex64::new(re, im)
+                })
+                .collect()
+        };
+        let (a, b) = (values(1), values(2));
+        let mut expected = Vec::new();
+        for t in 0..count {
+            for i in 0..2 {
+                for j in 0..2 {
+                    expected.push(
+                        (0..2)
+                            .map(|k| a[t * 4 + i * 2 + k] * b[t * 4 + k * 2 + j])
+                            .sum::<Complex64>(),
+                    );
+                }
+            }
+        }
+        let result = pairwise
+            .eval(&[
+                Tensor::C128(array(&[count, 2, 2], &a)),
+                Tensor::C128(array(&[count, 2, 2], &b)),
+            ])
+            .unwrap();
+        assert_eq!(result, vec![Tensor::C128(array(&[count, 2, 2], &expected))]);
     }
 }

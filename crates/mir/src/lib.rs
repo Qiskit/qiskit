@@ -30,3 +30,30 @@ pub mod symbol_table;
 
 #[cfg(feature = "py")]
 pub mod py;
+
+/// A prelude module intended to be used as `use qiskit_mir::prelude::*;` as an import shortcut.
+///
+/// The criteria for being in this prelude are:
+///
+/// * it's a `struct` or `enum` that is almost always necessary when dealing with `Mir` (e.g. `Mir`,
+///   `Qid`), or
+///
+/// * it's a `trait` providing methods that users will almost always want access to, or to implement
+///   (e.g.  `MirCustomOp`), or
+///
+/// * it's a module with a MIR-specific name that grants access to less commonly used names (e.g.
+///   `qid` for `qid::BitLayout`), or
+///
+/// * it's a `struct` or `enum` that's relatively commonly but not always necessary, and its name
+///   is highly MIR-specific and unlikely to collide with anything (e.g. `QidSpace`).
+///
+/// Mostly, each name has to be somewhere reasonable on the Pareto frontier between "extremely
+/// common" and "extremely MIR-specific name".
+pub mod prelude {
+    pub use super::instruction::MirInstruction;
+    pub use super::line_graph::Index;
+    pub use super::mir::{self, Mir};
+    pub use super::ops::{MirCustomOp, MirOp};
+    pub use super::qid::{self, Qid, QidInfo, QidList, QidSpace, ResourceTable};
+    pub use super::symbol_table::{Symbol, SymbolId, SymbolIdList, SymbolTable, SymbolType};
+}

@@ -400,7 +400,6 @@ pub struct TwoQubitWeylDecomposition {
     pub(super) K2l: Matrix2<Complex64>,
     pub(super) K1r: Matrix2<Complex64>,
     pub(super) K2r: Matrix2<Complex64>,
-    #[pyo3(get)]
     pub specialization: Specialization,
     default_euler_basis: EulerBasis,
     #[pyo3(get)]
@@ -1036,6 +1035,13 @@ impl TwoQubitWeylDecomposition {
         _specialization: Option<Specialization>,
     ) -> PyResult<Self> {
         TwoQubitWeylDecomposition::new_inner(unitary_matrix.as_array(), fidelity, _specialization)
+    }
+
+    // We use an explicit getter rather than `#[pyo3(get)]` because otherwise PyO3 will
+    // not forward the type hint properly.
+    #[getter(specialization)]
+    fn py_specialization(&self) -> Specialization {
+        self.specialization
     }
 
     #[allow(non_snake_case)]

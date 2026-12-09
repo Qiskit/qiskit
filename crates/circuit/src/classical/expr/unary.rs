@@ -92,6 +92,10 @@ impl<'py> IntoPyObject<'py> for UnaryOp {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit.classical.expr.expr", "_UnaryOp");
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         imports::UNARY_OP.get_bound(py).call1((self as usize,))
     }
@@ -100,6 +104,10 @@ impl<'py> IntoPyObject<'py> for UnaryOp {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for UnaryOp {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit.classical.expr.expr", "_UnaryOp");
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = ob.getattr(intern!(ob.py(), "value"))?;
