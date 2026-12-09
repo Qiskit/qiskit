@@ -28,9 +28,9 @@ jobs:
           python-version: ${{ inputs.python-version }}
 
       - name: Install dependencies
-        run: python -m pip install --group lint
+        run: python -m pip install --upgrade tox
 
       - name: Run zizmor
-        run: zizmor --format=github .
+        run: tox -e zizmor -- --format=github
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

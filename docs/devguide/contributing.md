@@ -1071,31 +1071,29 @@ linting. Run `make ctidy` to trigger the check, which needs to pass without any 
 
 Qiskit uses [zizmor](https://docs.zizmor.sh) to statically analyse its own GitHub Actions workflows,
 looking for security problems such as code injection via template expansion.  It is part of the
-`lint` dependency group, but it is not included in `tox -elint`.  Install it with
+`lint` dependency group, but it is not included in `tox -elint`.  It has its own environment:
 
 ```
-pip install --group lint
+tox -e zizmor
 ```
 
-and then run it from the repository root with
+This environment owns the flags that CI uses: `--persona=pedantic`, which reports code smells as
+well as directly actionable findings, and `--min-severity=high`, which keeps the check to the
+findings that are worth blocking a pull request over.  Note that the severity floor applies to
+every finding, not only to the pedantic ones.
+
+The configuration comes from `zizmor.yml` in the root, which lists only the audits whose defaults we
+deviate from; by default, every external action must be pinned by commit hash.  Some audits query
+the GitHub API, and are skipped unless you give zizmor a token:
 
 ```
-zizmor .
+GH_TOKEN=$(gh auth token) tox -e zizmor
 ```
 
-We run zizmor with its default settings, which among other things require every external action to
-be pinned by commit hash.  Some audits query the GitHub API, and are skipped unless you give zizmor
-a token:
-
-```
-GH_TOKEN=$(gh auth token) zizmor .
-```
-
-CI runs the same check with `--format=github`, so that findings are reported as annotations on the
-pull request.  It needs to pass without any findings for CI to pass.  A finding that is a false
-positive can be ignored case-by-case with a `# zizmor: ignore[rulename]` comment placed within the
-span that the finding points at; see
-[ignoring results](https://docs.zizmor.sh/usage/#ignoring-results).
+CI runs the same environment, adding `--format=github` so that findings are reported as annotations
+on the pull request.  It needs to pass without any findings for CI to pass.  A finding that is a
+false positive, or one that we deliberately accept, should be waived in `zizmor.yml` with a comment
+explaining why; see [configuration](https://docs.zizmor.sh/configuration/).
 
 ## Building API docs locally
 

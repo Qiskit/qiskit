@@ -11,13 +11,15 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # comments on PRs for coverage reports
 
 jobs:
   coverage:
     if: github.repository_owner == 'Qiskit'
     name: Coverage
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # comments on PRs for coverage reports
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

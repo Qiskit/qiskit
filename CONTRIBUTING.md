@@ -62,8 +62,8 @@ C, and we use various static-analysis tools.
   -e lint`, and the C lints with `make ctidy`.
 
 - **GitHub Action audit**: We use `zizmor` to audit our CI workflows (see the `lint`
-  dependency-group in `pyproject.toml`).  Run `zizmor .` from the repository root; it is not part of
-  `tox -e lint`.
+  dependency-group in `pyproject.toml`).  Run it with `tox -e zizmor`; it is not part of `tox -e
+  lint`.
 
 ### Making pull requests
 
