@@ -381,12 +381,10 @@ pub fn program_writer(
                                                         HashMap::new(),
                                                         AnnotationHandler::Native {
                                                             namespaces: Vec::new(),
-                                                            serializers: NativeSerializers(
-                                                                HashMap::new(),
+                                                            serializers: NativeSerializers::default(
                                                             ),
-                                                            deserializers: NativeDeserializers(
-                                                                HashMap::new(),
-                                                            ),
+                                                            deserializers:
+                                                                NativeDeserializers::default(),
                                                         },
                                                     );
                                                 ProgramOpPack::BindParameter {

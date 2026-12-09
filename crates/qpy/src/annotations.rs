@@ -32,7 +32,7 @@ pub type NativeDeserializer = fn(&str, &str) -> Option<Arc<dyn Annotation>>;
 ///
 /// This structure contains a bank of deserializers keyed by namespace.
 #[derive(Debug, Default, Clone)]
-pub struct NativeDeserializers(pub HashMap<String, NativeDeserializer>);
+pub struct NativeDeserializers(HashMap<String, NativeDeserializer>);
 
 impl NativeDeserializers {
     /// Insert a native deserializer for the given namespace.
@@ -65,7 +65,7 @@ pub type NativeSerializer = fn(annotation: &Arc<dyn Annotation>) -> Option<Strin
 ///
 /// This structure contains a bank of serializers keyed by namespace.
 #[derive(Debug, Default, Clone)]
-pub struct NativeSerializers(pub HashMap<String, NativeSerializer>);
+pub struct NativeSerializers(HashMap<String, NativeSerializer>);
 
 impl NativeSerializers {
     /// Insert a native serializer for the given namespace.

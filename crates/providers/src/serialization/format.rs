@@ -218,8 +218,7 @@
 use std::io::Read;
 
 use binrw::{BinRead, BinResult, BinWrite, binrw};
-use qiskit_qpy::Bytes;
-use qiskit_qpy::formats::{ParameterExpressionPack, ParameterSymbolPack};
+use qiskit_qpy::{Bytes, ParameterExpressionPack, ParameterSymbolPack};
 
 #[binrw]
 #[brw(big)]

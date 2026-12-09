@@ -307,8 +307,8 @@ impl QPYReadData {
             parameter_vectors: Vec::new(),
             annotation_handler: AnnotationHandler::Native {
                 namespaces: Vec::new(),
-                serializers: NativeSerializers(HashMap::new()),
-                deserializers: NativeDeserializers(HashMap::new()),
+                serializers: NativeSerializers::default(),
+                deserializers: NativeDeserializers::default(),
             },
             remaining_depth: NATIVE_QPY_RECURSION_DEPTH,
         })

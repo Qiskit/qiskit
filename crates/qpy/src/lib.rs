@@ -24,7 +24,7 @@ mod circuit_writer;
 mod consts;
 mod error;
 mod expr;
-pub mod formats;
+mod formats;
 mod interface;
 mod params;
 mod py_methods;
@@ -33,6 +33,7 @@ mod value;
 pub use bytes::Bytes;
 
 pub use annotations::{AnnotationHandler, NativeDeserializers, NativeSerializers};
+pub use formats::{ParameterExpressionPack, ParameterSymbolPack};
 pub use interface::{native_dump_qpy, native_load_qpy};
 pub use params::{
     pack_parameter_expression, pack_symbol, unpack_parameter_expression, unpack_symbol,
