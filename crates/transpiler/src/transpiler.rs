@@ -15,7 +15,7 @@ use anyhow::Result;
 use crate::commutation_checker::CommutationChecker;
 use crate::commutation_checker::get_standard_commutation_checker;
 use crate::equivalence::EquivalenceLibrary;
-use crate::passes::sabre::route::PyRoutingTarget;
+use crate::passes::sabre::route::RoutingTarget;
 use crate::passes::unitary_synthesis;
 use crate::passes::*;
 use crate::standard_equivalence_library::generate_standard_equivalence_library;
@@ -248,7 +248,7 @@ pub fn routing_stage(
     layout_source: LayoutSource,
 ) -> Result<()> {
     if optimization_level == OptimizationLevel::Level0 {
-        let routing_target = PyRoutingTarget::from_target(target)?;
+        let routing_target = RoutingTarget::from_target(target)?;
         // run_check_map returns Some((gate, qargs)) if the circuit violates the connectivity
         // constraints in the target and returns None if the circuit conforms to the undirected
         // connectivity constraints
@@ -492,6 +492,7 @@ pub fn transpile(
         approximation: unitary_synthesis::Approximation::from_py_approximation_degree(
             approximation_degree,
         ),
+        #[cfg(feature = "py")]
         run_python_decomposers: false,
         ..Default::default()
     });

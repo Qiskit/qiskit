@@ -10,14 +10,19 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::DAGError;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
+#[cfg(feature = "py")]
 use crate::QiskitError;
+#[cfg(feature = "py")]
 use crate::target::PyTarget;
 use crate::target::Target;
-use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
+use qiskit_circuit::dag_circuit::DAGCircuit;
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::operations::Operation;
 use thiserror::Error;
 
@@ -29,6 +34,7 @@ pub enum Unroll3qError {
     SubstitutionError(#[from] DAGError),
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "unroll_3q_or_more")]
 pub fn py_unroll_3q_or_more(dag: &mut PyDAGCircuit, target: Option<&PyTarget>) -> PyResult<()> {
@@ -83,6 +89,7 @@ pub fn run_unroll_3q_or_more(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "unroll_3q_or_more")]
 pub mod unroll_3q_or_more_mod {
     #[pymodule_export]
