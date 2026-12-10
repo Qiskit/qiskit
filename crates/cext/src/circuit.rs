@@ -128,7 +128,7 @@ pub unsafe extern "C" fn qk_quantum_register_new(
     let name = unsafe { CStr::from_ptr(name) };
 
     if let Ok(name) = name.to_str() {
-        QuantumRegister::new_owning(name, num_qubits).into_leaked()
+        QuantumRegister::new_owning(name, num_qubits as u32).into_leaked()
     } else {
         ptr::null_mut()
     }
