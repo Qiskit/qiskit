@@ -13,7 +13,6 @@
 """A gate to implement time-evolution of operators."""
 
 from __future__ import annotations
-from qiskit.circuit import Parameter
 from typing_extensions import override
 
 from typing import TYPE_CHECKING
@@ -23,7 +22,6 @@ from qiskit.circuit.gate import Gate
 from qiskit.circuit.quantumcircuit import ParameterValueType
 from qiskit.quantum_info import Pauli, SparsePauliOp, SparseObservable
 from qiskit._accelerate.circuit_library import PauliEvolution
-import qiskit.quantum_info
 
 if TYPE_CHECKING:
     from qiskit.synthesis.evolution import EvolutionSynthesis
@@ -115,10 +113,10 @@ class PauliEvolutionGate(Gate):
     def __init__(
         self,
         operator: (
-            qiskit.quantum_info.Pauli
+            Pauli
             | SparsePauliOp
             | SparseObservable
-            | list[qiskit.quantum_info.Pauli | SparsePauliOp | SparseObservable]
+            | list[Pauli | SparsePauliOp | SparseObservable]
         ),
         time: ParameterValueType = 1.0,
         label: str | None = None,
@@ -137,23 +135,18 @@ class PauliEvolutionGate(Gate):
             synthesis: A synthesis strategy. If None, the default synthesis is the Lie-Trotter
                 product formula with a single repetition.
         """
-        self._target = _infer_target(operator)
+        from qiskit.synthesis.evolution import LieTrotter
 
         if label is None:
             label = _format_label(operator)
 
-        obs = _map_operator(operator)
+        self._operator_types = _get_operator_list_types(operator)
+        ops = _map_operator_list_in(operator)
 
-        if isinstance(obs, list):
-            self._inner = PauliEvolution.non_commuting(obs, time, label)
-            num_qubits = obs[0].num_qubits
-        else:
-            self._inner = PauliEvolution(obs, time, label)
-            num_qubits = obs.num_qubits
+        self._inner = PauliEvolution(ops, time, label)
+        num_qubits = ops[0].num_qubits
 
         if synthesis is None:
-            from qiskit.synthesis.evolution import LieTrotter
-
             self.synthesis = LieTrotter()
         else:
             self.synthesis = synthesis
@@ -167,16 +160,16 @@ class PauliEvolutionGate(Gate):
         Returns:
             The operator.
         """
-        return _map_observable(self._inner.operators, self._target)
+        return _map_operator_list_out(self._inner.operators, self._operator_types)
 
     @operator.setter
     def operator(
         self,
         operator: (
-            qiskit.quantum_info.Pauli
+            Pauli
             | SparsePauliOp
             | SparseObservable
-            | list[qiskit.quantum_info.Pauli | SparsePauliOp | SparseObservable]
+            | list[Pauli | SparsePauliOp | SparseObservable]
         ),
     ) -> None:
         """Set the evolution operator.
@@ -187,13 +180,8 @@ class PauliEvolutionGate(Gate):
         Raises:
             ValueError: If ``operator`` has complex coefficients.
         """
-        self._target = _infer_target(operator)
-        obs = _map_operator(operator)
-
-        if not isinstance(obs, list):
-            obs = [obs]
-
-        self._inner.operators = obs
+        self._operator_types = _get_operator_list_types(operator)
+        self._inner.operators = _map_operator_list_in(operator)
 
     @property
     def time(self) -> ParameterValueType:
@@ -214,8 +202,8 @@ class PauliEvolutionGate(Gate):
         Raises:
             ValueError: If ``time`` isn't a float or expression.
         """
+        self.params[0] = time
         self._inner.time = time
-        self._sync_params()
 
     @override
     @property
@@ -252,11 +240,15 @@ class PauliEvolutionGate(Gate):
     def inverse(self, annotated: bool = False):
         """Return the inverse, which is obtained by flipping the sign of the evolution time."""
         _ = annotated
-        operator = _map_observable(self._inner.operators, self._target)
-        inverse = PauliEvolutionGate(operator, self.time, synthesis=self.synthesis)
-        inverse._inner.inverse()
-        inverse._sync_params()
-        return inverse
+
+        self._inner.time = self.params[0]
+
+        ops = _map_operator_list_out(self._inner.operators, self._operator_types)
+        inv = PauliEvolutionGate(ops, self.time, synthesis=self.synthesis)
+        inv._inner.inverse()
+
+        inv.params[0] = inv._inner.time
+        return inv
 
     def power(self, exponent: float, annotated: bool = False) -> Gate:
         """Raise this gate to the power of ``exponent``.
@@ -274,11 +266,14 @@ class PauliEvolutionGate(Gate):
             An operation implementing ``gate^exponent``.
         """
         _ = annotated
-        operator = _map_observable(self._inner.operators, self._target)
-        power = PauliEvolutionGate(operator, self.time, synthesis=self.synthesis)
-        power._inner.power(exponent)
-        power._sync_params()
-        return power
+
+        self._inner.time = self.params[0]
+        ops = _map_operator_list_out(self._inner.operators, self._operator_types)
+        pow = PauliEvolutionGate(ops, self.time, synthesis=self.synthesis)
+        pow._inner.power(exponent)
+
+        pow.params[0] = pow._inner.time
+        return pow
 
     def control(
         self,
@@ -312,6 +307,8 @@ class PauliEvolutionGate(Gate):
         """
         _ = annotated
 
+        self._inner.time = self.params[0]
+
         if ctrl_state is None:
             ctrl_state = "1" * num_ctrl_qubits
         elif isinstance(ctrl_state, int):
@@ -332,7 +329,7 @@ class PauliEvolutionGate(Gate):
         # PauliEvolutionGate(Z).control(2) will produce PauliEvolutionGate(11Z).
         control_op = SparseObservable(ctrl_state)
         operators = self._inner.operators
-        if isinstance(self._target, list):
+        if isinstance(self._operator_types, list):
             operator = [op ^ control_op for op in operators]
         else:
             operator = operators[0] ^ control_op
@@ -359,25 +356,32 @@ class PauliEvolutionGate(Gate):
         operators = self._inner.operators
         return sum(operators[1:], operators[0])
 
-    def _sync_params(self):
-        self.params[0] = self._inner.time
 
-
-def _infer_target(operator):
+def _get_operator_list_types(operator):
     if isinstance(operator, list):
-        return [_infer_target_one(o) for o in operator]
+        return [_get_operator_type(o) for o in operator]
     else:
-        return _infer_target_one(operator)
+        return _get_operator_type(operator)
 
 
-def _infer_target_one(operator):
+def _get_operator_type(operator):
     if isinstance(operator, Pauli):
         return SparsePauliOp
     else:
         return type(operator)
 
 
-def _map_operator_one(operator):
+def _map_operator_list_in(operator):
+    if isinstance(operator, list):
+        ops = []
+        for o in operator:
+            ops.append(_map_operator_in(o))
+        return ops
+    else:
+        return [_map_operator_in(operator)]
+
+
+def _map_operator_in(operator):
     match operator:
         case SparseObservable():
             return operator
@@ -385,41 +389,31 @@ def _map_operator_one(operator):
             try:
                 operator.coeffs = [complex(c) for c in operator.coeffs]
             except TypeError:
-                raise ValueError("operator has non-numeric coeffs")
+                raise ValueError("operator coeffs are parameterized")
             return SparseObservable.from_sparse_pauli_op(operator)
         case Pauli():
             return SparseObservable.from_pauli(operator)
         case _:
-            raise TypeError("unsupported operator type")
+            raise TypeError("operator type is invalid")
 
 
-def _map_operator(operator):
-    if isinstance(operator, list):
-        operators = []
-        for o in operator:
-            operators.append(_map_operator_one(o))
-        return operators
-    else:
-        return _map_operator_one(operator)
-
-
-def _map_observable_one(obs, target):
-    if target is SparseObservable:
-        return obs
-    elif target is SparsePauliOp:
-        return SparsePauliOp.from_sparse_observable(obs)
-    else:
-        raise TypeError("unsupported target operator type")
-
-
-def _map_observable(obs, target):
+def _map_operator_list_out(operator, target):
     if isinstance(target, list):
-        operators = []
-        for o, t in zip(obs, target, strict=True):
-            operators.append(_map_observable_one(o, t))
-        return operators
+        ops = []
+        for o, t in zip(operator, target, strict=True):
+            ops.append(_map_operator_out(o, t))
+        return ops
     else:
-        return _map_observable_one(obs[0], target)
+        return _map_operator_out(operator[0], target)
+
+
+def _map_operator_out(operator, target):
+    if target is SparseObservable:
+        return operator
+    elif target is SparsePauliOp:
+        return SparsePauliOp.from_sparse_observable(operator)
+    else:
+        raise TypeError("operator type is invalid")
 
 
 def _format_label(operator):

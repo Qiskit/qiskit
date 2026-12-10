@@ -45,28 +45,9 @@ impl PyPauliEvolution {
 
 #[pymethods]
 impl PyPauliEvolution {
-    #[pyo3(signature = (operator, time, /, label = None))]
     #[new]
-    pub fn new(
-        operator: Bound<'_, PySparseObservable>,
-        time: Param,
-        label: Option<String>,
-    ) -> PyResult<Self> {
-        let operator = extract_operator(operator)?;
-        let mut builder = PauliEvolution::builder().operator(operator).time(time);
-
-        if let Some(label) = label {
-            builder = builder.label(label);
-        }
-
-        Ok(Self {
-            inner: builder.build()?,
-        })
-    }
-
     #[pyo3(signature = (operators, time, /, label = None))]
-    #[staticmethod]
-    pub fn non_commuting(
+    pub fn new(
         operators: Vec<Bound<'_, PySparseObservable>>,
         time: Param,
         label: Option<String>,
@@ -75,7 +56,7 @@ impl PyPauliEvolution {
 
         for operator in operators {
             let operator = extract_operator(operator)?;
-            builder = builder.operator(operator.clone());
+            builder = builder.operator(operator);
         }
 
         if let Some(label) = label {

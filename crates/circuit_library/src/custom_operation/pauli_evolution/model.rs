@@ -168,12 +168,13 @@ impl PauliEvolution {
         let mut matrix = operators
             .next()
             .expect("should have an operator")
-            .to_matrix()?;
+            .to_matrix()
+            .map(|m| evolve_matrix(&m, time))?;
 
         for operator in operators {
             let next = operator.to_matrix()?;
             let next = evolve_matrix(&next, time);
-            matrix = matrix.dot(&next);
+            matrix = next.dot(&matrix);
         }
 
         Ok(matrix)
