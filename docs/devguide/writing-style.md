@@ -212,7 +212,8 @@ notes](contributing.md#release-notes).
 
 Release notes are records of changes. In a release note, "now" and "no longer" are correct when they
 contrast the new behavior with the old behavior. Describe a fix in the past tense, such as "Fixed a
-race condition in ...". Use the same Sphinx roles as in docstrings.
+race condition in ...". Use the same Sphinx roles as in docstrings. Do not put example snippets into
+release notes, instead put them into the documentation if they are helpful.
 
 
 ## Commit messages and pull requests
