@@ -1383,10 +1383,11 @@ class TestGeneratePresetPassManagers(QiskitTestCase):
         qc = QuantumCircuit(3)
         qc.cx(0, 2)
         pm = generate_preset_pass_manager(
-            optimization_level=1,
+            optimization_level=0,
             target=target,
             seed_transpiler=1,
             coupling_map=CouplingMap.from_full(3),
+            initial_layout=[0, 1, 2],
         )
         out = pm.run(qc)
         for inst in out.data:
