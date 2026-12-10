@@ -621,6 +621,38 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn test_pauli_op_operand_counts() {
+        // MirInstruction::verify() should enforce PauliRotation and PauliMeasure
+        // have no args, and either no returns or at most one return for PauliMeasure.
+        let mut resource_table = ResourceTable::new(QidSpace::Virtual);
+        let mut symbol_table = SymbolTable::default();
+        let qid = resource_table.add_qid(QidInfo::base(1)).unwrap();
+        let sym = symbol_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+        let rotation = create_pauli_rotation_op(Pauli::X, 1, 0.5);
+        let measure = MirOp::PauliMeasure(PauliMeasure::new(PauliString::new(vec![Pauli::Z])));
+
+        for (op, args, returns) in [
+            (&rotation, 1, 0),
+            (&rotation, 0, 1),
+            (&measure, 1, 0),
+            (&measure, 0, 2),
+        ] {
+            let instr = MirInstruction {
+                op: op.clone(),
+                qids: QidList::new(vec![qid]),
+                args: SymbolIdList::new(vec![sym; args]),
+                returns: SymbolIdList::new(vec![sym; returns]),
+            };
+            assert!(matches!(
+                instr.verify(&resource_table, &symbol_table),
+                Err(InstructionVerificationError::OperandCountMismatch { .. })
+            ));
+        }
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn test_replace_whole_qids_list() {
