@@ -416,6 +416,7 @@ impl PyTarget {
     fn get_description(&self) -> Option<&str> {
         self.inner.description.as_deref()
     }
+
     #[getter]
     fn get_num_qubits(&self) -> Option<u32> {
         self.inner.num_qubits
@@ -444,6 +445,49 @@ impl PyTarget {
     #[getter]
     fn get_concurrent_measurements(&self) -> Option<Vec<Vec<PhysicalQubit>>> {
         self.inner.concurrent_measurements.clone()
+    }
+
+    #[setter]
+    fn set_description(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.description = obj.extract()?;
+        Ok(())
+    }
+
+    #[setter]
+    fn set_num_qubits(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.num_qubits = obj.extract()?;
+        Ok(())
+    }
+
+    #[setter]
+    fn set_granularity(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.granularity = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_min_length(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.min_length = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_pulse_alignment(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.pulse_alignment = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_acquire_alignment(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.acquire_alignment = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_qubit_properties(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.qubit_properties = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_concurrent_measurements(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.concurrent_measurements = obj.extract()?;
+        Ok(())
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.
