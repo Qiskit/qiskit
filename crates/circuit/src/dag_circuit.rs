@@ -1856,23 +1856,7 @@ impl PyDAGCircuit {
     }
 
     fn __eq__(&self, other: &PyDAGCircuit) -> PyResult<bool> {
-        if self.num_qubits() != other.num_qubits() || self.num_clbits() != other.num_clbits() {
-            return Ok(false);
-        }
-        let slf_qubit_map: HashMap<Qubit, Qubit> = (0..self.num_qubits())
-            .map(|i| (Qubit::new(i), Qubit::new(i)))
-            .collect();
-        let slf_clbit_map: HashMap<Clbit, Clbit> = (0..self.num_clbits())
-            .map(|i| (Clbit::new(i), Clbit::new(i)))
-            .collect();
-        Ok(eq_inner(
-            &self.inner,
-            &slf_qubit_map,
-            &slf_clbit_map,
-            &other.inner,
-            &slf_qubit_map,
-            &slf_clbit_map,
-        )?)
+        Ok(self.inner.try_eq(&other.inner)?)
     }
 
     /// Are these two DAGs structurally equal?
@@ -8009,6 +7993,26 @@ impl DAGCircuit {
                 None => self.is_wire_idle(*wire),
             })
     }
+
+    fn try_eq(&self, other: &Self) -> Result<bool, EqError> {
+        if self.num_qubits() != other.num_qubits() || self.num_clbits() != other.num_clbits() {
+            return Ok(false);
+        }
+        let slf_qubit_map: HashMap<Qubit, Qubit> = (0..self.num_qubits())
+            .map(|i| (Qubit::new(i), Qubit::new(i)))
+            .collect();
+        let slf_clbit_map: HashMap<Clbit, Clbit> = (0..self.num_clbits())
+            .map(|i| (Clbit::new(i), Clbit::new(i)))
+            .collect();
+        eq_inner(
+            self,
+            &slf_qubit_map,
+            &slf_clbit_map,
+            other,
+            &slf_qubit_map,
+            &slf_clbit_map,
+        )
+    }
 }
 
 #[derive(Error, Debug)]
@@ -8723,24 +8727,7 @@ fn eq_inner(
 
 impl PartialEq for DAGCircuit {
     fn eq(&self, other: &DAGCircuit) -> bool {
-        if self.num_qubits() != other.num_qubits() || self.num_clbits() != other.num_clbits() {
-            return false;
-        }
-        let slf_qubit_map: HashMap<Qubit, Qubit> = (0..self.num_qubits())
-            .map(|i| (Qubit::new(i), Qubit::new(i)))
-            .collect();
-        let slf_clbit_map: HashMap<Clbit, Clbit> = (0..self.num_clbits())
-            .map(|i| (Clbit::new(i), Clbit::new(i)))
-            .collect();
-        eq_inner(
-            self,
-            &slf_qubit_map,
-            &slf_clbit_map,
-            other,
-            &slf_qubit_map,
-            &slf_clbit_map,
-        )
-        .unwrap_or(false)
+        self.try_eq(other).unwrap_or(false)
     }
 }
 
