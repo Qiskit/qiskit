@@ -51,7 +51,7 @@ use qiskit_circuit::instruction::{Instruction, Parameters};
 /// The global qubits are numbered by consecutive integers starting at `0`,
 /// and the states are distinguished into clean (:math:`|0\rangle`)
 /// and dirty (unknown).
-#[pyclass(skip_from_py_object)]
+#[pyclass]
 #[derive(Clone, Debug)]
 struct QubitTracker {
     /// The total number of global qubits
@@ -277,10 +277,7 @@ impl QubitTracker {
 }
 
 /// Internal class that encapsulates immutable data required by the HighLevelSynthesis transpiler pass.
-#[pyclass(
-    module = "qiskit._accelerate.high_level_synthesis",
-    skip_from_py_object
-)]
+#[pyclass(module = "qiskit._accelerate.high_level_synthesis")]
 #[derive(Clone, Debug)]
 pub struct HighLevelSynthesisData {
     // The high-level-synthesis config that specifies the synthesis methods
@@ -1115,12 +1112,15 @@ pub fn run_high_level_synthesis(
     }
 }
 
-pub fn high_level_synthesis_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(run_high_level_synthesis))?;
-    m.add_wrapped(wrap_pyfunction!(py_synthesize_operation))?;
-    m.add_wrapped(wrap_pyfunction!(py_synthesize_circuit))?;
-
-    m.add_class::<QubitTracker>()?;
-    m.add_class::<HighLevelSynthesisData>()?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "high_level_synthesis"
+)]
+pub mod high_level_synthesis_mod {
+    #[pymodule_export]
+    use super::{
+        HighLevelSynthesisData, QubitTracker, py_synthesize_circuit, py_synthesize_operation,
+        run_high_level_synthesis,
+    };
 }

@@ -18,7 +18,7 @@ use super::{ProgramOp, QISKIT};
 use crate::tensor::{DType, Tensor, TensorType};
 
 /// Cast a tensor to a target dtype, keeping its shape.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Cast {
     target: DType,
 }
@@ -27,6 +27,11 @@ impl Cast {
     /// Construct a `Cast` op producing `target`.
     pub fn new(target: DType) -> Self {
         Self { target }
+    }
+
+    /// Return the dtype this op casts to.
+    pub fn target(&self) -> DType {
+        self.target
     }
 }
 
@@ -38,6 +43,9 @@ impl ProgramOp for Cast {
     }
     fn namespace(&self) -> &str {
         QISKIT
+    }
+    fn describe(&self) -> Option<String> {
+        Some(format!("target={}", self.target))
     }
     fn arity(&self) -> usize {
         1
@@ -59,7 +67,7 @@ impl ProgramOp for Cast {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::tensor::Dim;
+    use crate::tensor::{BitTensor, Dim};
     use num_complex::Complex64;
 
     /// Return the type of a 1-D tensor of `len` elements.
@@ -75,6 +83,7 @@ mod test {
         let op = Cast::new(DType::F64);
         assert_eq!(op.full_name(), "qiskit.cast");
         assert_eq!(op.arity(), 1);
+        assert_eq!(op.target(), DType::F64);
         assert!(op.has_builtin_eval());
     }
 
@@ -137,7 +146,7 @@ mod test {
                 .eval(&[Tensor::from([0.0_f64, 2.5, -1.0])])
                 .unwrap(),
             vec![Tensor::Bit(
-                ndarray::arr1(&[0u8, 1, 1]).into_dyn().into_shared()
+                BitTensor::from_bools([false, true, true], &[3]).unwrap()
             )]
         );
     }

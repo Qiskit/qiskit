@@ -26,6 +26,7 @@ Quantum information:
    :maxdepth: 1
 
    quantum_info
+   quantum_info_random
 
 Transpilation:
 
@@ -53,6 +54,7 @@ Primitives and providers:
    providers
    providers_basic_provider
    providers_fake_provider
+   quantum_program
 
 Results and visualizations:
 

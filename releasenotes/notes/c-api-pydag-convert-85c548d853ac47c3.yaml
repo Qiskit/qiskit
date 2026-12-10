@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :c:func:`qk_dag_convert_from_python` producing an invalid pointer for some compilations of
+    Qiskit.  :c:func:`qk_dag_borrow_from_python` was unaffected.

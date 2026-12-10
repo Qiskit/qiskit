@@ -10,13 +10,10 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use pyo3::{
-    Python, intern,
-    types::{PyNone, PyString},
-};
+use crate::multi_controlled::{synth_mcp_noaux_default, synth_mcrz_noaux};
 use qiskit_circuit::{
-    Clbit, NoBlocks, Qubit,
-    circuit_instruction::OperationFromPython,
+    Clbit, Qubit,
+    circuit_data::CircuitData,
     operations::{Param, StandardGate, multiply_param},
     packed_instruction::PackedOperation,
 };
@@ -30,6 +27,54 @@ pub type Instruction = (
     Vec<Clbit>,
 );
 
+/// The shape of the CX network used to propagate the parity of the active qubits onto the
+/// qubit carrying the rotation.
+///
+/// All variants implement the same parity computation and differ only in the resulting
+/// circuit's depth and connectivity requirements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CXStructure {
+    /// A chain of CX gates in between neighboring qubits. Uses a linear number of CX gates in
+    /// linear depth.
+    #[default]
+    Chain,
+    /// A "fountain" of CX gates all targeting the top qubit. Uses a linear number of CX gates in
+    /// linear depth.
+    Fountain,
+    /// A balanced binary tree ("cascade") of CX gates. Uses a linear number of CX gates in
+    /// logarithmic depth.
+    Cascade,
+}
+
+impl std::str::FromStr for CXStructure {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "chain" => Ok(CXStructure::Chain),
+            "fountain" => Ok(CXStructure::Fountain),
+            "cascade" => Ok(CXStructure::Cascade),
+            _ => Err(format!(
+                "Unsupported CX structure: '{s}'. Expected one of 'chain', 'fountain' or 'cascade'."
+            )),
+        }
+    }
+}
+
+enum BasePhaseGate {
+    RZ,
+    Phase,
+}
+
+impl From<BasePhaseGate> for StandardGate {
+    fn from(gate: BasePhaseGate) -> Self {
+        match gate {
+            BasePhaseGate::RZ => StandardGate::RZ,
+            BasePhaseGate::Phase => StandardGate::Phase,
+        }
+    }
+}
+
 /// Return instructions to implement evolution of Pauli terms and projectors.
 ///
 /// Args:
@@ -41,9 +86,8 @@ pub type Instruction = (
 ///         that this function can remain Rust-only).
 ///     phase_gate_for_paulis: If ``true``, use the [StandardGate::Phase] instead of
 ///         [StandardGate::RZ] single-qubit Pauli rotations.
-///     do_fountain: If ``true``, implement the CX propagation as "fountain" shape, where each
-///         CX uses the top qubit as target. If ``false``, uses a "chain" shape, where CX in between
-///         neighboring qubits are used.
+///     cx_structure: The shape of the CX network propagating the parity of the active qubits,
+///         see [CXStructure].
 ///
 /// Returns:
 ///     A pointer to an iterator over standard instructions.
@@ -52,7 +96,7 @@ pub fn sparse_term_evolution(
     indices: Vec<u32>,
     time: Param,
     phase_gate_for_paulis: bool,
-    do_fountain: bool,
+    cx_structure: CXStructure,
 ) -> Box<dyn Iterator<Item = Instruction>> {
     // ensure the Pauli has no identity terms
     let binding = pauli.to_lowercase(); // lowercase for convenience
@@ -72,7 +116,7 @@ pub fn sparse_term_evolution(
             &indices,
             time,
             phase_gate_for_paulis,
-            do_fountain,
+            cx_structure,
         )),
     }
 }
@@ -113,7 +157,7 @@ fn single_qubit_evolution(
             &[index],
             time,
             false,
-            false,
+            CXStructure::default(),
         )),
     }
 }
@@ -166,9 +210,15 @@ fn two_qubit_evolution<'a>(
             qubits,
             vec![],
         ))),
-        // Note: the CX modes (do_fountain=true/false) give the same circuit for a 2-qubit
-        // Pauli, so we just set it to false here
-        _ => Box::new(multi_qubit_evolution(pauli, indices, time, false, false)),
+        // Note: all CX structures give the same circuit for a 2-qubit Pauli, so we just
+        // use the default here.
+        _ => Box::new(multi_qubit_evolution(
+            pauli,
+            indices,
+            time,
+            false,
+            CXStructure::default(),
+        )),
     }
 }
 
@@ -178,7 +228,7 @@ fn multi_qubit_evolution(
     indices: &[u32],
     time: Param,
     phase_gate_for_paulis: bool,
-    do_fountain: bool,
+    cx_structure: CXStructure,
 ) -> impl Iterator<Item = Instruction> + use<> {
     let mut control_qubits: Vec<Qubit> = Vec::new(); // indices of projectors
     let mut control_states: Vec<bool> = Vec::new(); // +1 projector (true) or -1 projector (false)
@@ -239,16 +289,15 @@ fn multi_qubit_evolution(
         .collect();
 
     // for the Pauli evolution get the CX propagation up to the first qubit, and down
-    let (chain_up, chain_down) = match do_fountain {
-        true => (
-            cx_fountain(pauli_qubits.clone()),
-            cx_fountain(pauli_qubits.clone()).rev(),
-        ),
-        false => (
-            cx_chain(pauli_qubits.clone()),
-            cx_chain(pauli_qubits.clone()).rev(),
-        ),
+    let cx_network = match cx_structure {
+        CXStructure::Chain => cx_chain,
+        CXStructure::Fountain => cx_fountain,
+        CXStructure::Cascade => cx_cascade,
     };
+    let (chain_up, chain_down) = (
+        cx_network(pauli_qubits.clone()),
+        cx_network(pauli_qubits.clone()).rev(),
+    );
 
     // Get the Z/phase rotation. If we have more than a single rotation qubit, each projector
     // is implemented as open/closed control of the rotation.
@@ -257,52 +306,31 @@ fn multi_qubit_evolution(
         // per default (unless the user specified otherwise)
         let params: SmallVec<[Param; 3]> = smallvec![time];
         let base_gate = if phase_gate_for_paulis {
-            StandardGate::Phase
+            BasePhaseGate::Phase
         } else {
-            StandardGate::RZ
+            BasePhaseGate::RZ
         };
 
-        let (packed, qubits) = if control_qubits.is_empty() {
+        if control_qubits.is_empty() {
             // simple case: no projectors, so we're done
-            let gate: PackedOperation = base_gate.into();
-            (gate, vec![pauli_qubits[0]])
+            let gate: PackedOperation = StandardGate::from(base_gate).into();
+            vec![(gate, params, vec![pauli_qubits[0]], empty_clbits.clone())]
         } else {
-            // if we have projectors, add controls to the target rotation
-            let controlled = add_control(base_gate, &params, &control_states);
-
-            // in our control convention the
-            control_qubits.reverse();
+            // if we have projectors, add controls to the target rotation.
             control_qubits.push(pauli_qubits[0]);
-            (controlled, control_qubits)
-        };
-        vec![(packed, params, qubits, empty_clbits.clone())]
+            add_open_control(base_gate, params, &control_qubits, &control_states)
+        }
     } else {
         // Here we purely have projectors, meaning the target rotation is a phase gate. Remember
         // we have to adjust the rotation angle to account for the different conventions;
         // RZ(t) = exp(-i t/2 Z) vs. P(t) = diag(1, exp(i t)).
         let params: SmallVec<[Param; 3]> = smallvec![multiply_param(&time, -0.5)];
-        let (packed, qubits) = if control_qubits.len() == 1 {
-            let gate: PackedOperation = StandardGate::Phase.into();
-            (gate, vec![control_qubits[0]])
-        } else {
-            let controlled = add_control(StandardGate::Phase, &params, &control_states[1..]);
-            control_qubits.reverse();
-            (controlled, control_qubits)
-        };
-        let inst: Instruction = (packed, params, qubits.clone(), empty_clbits.clone());
-
-        if control_states[0] {
-            // sandwich in X gates for the correct projector
-            let x: Instruction = (
-                StandardGate::X.into(),
-                smallvec![],
-                vec![*qubits.last().unwrap()],
-                empty_clbits.clone(),
-            );
-            vec![x.clone(), inst, x]
-        } else {
-            vec![inst]
-        }
+        add_open_control(
+            BasePhaseGate::Phase,
+            params,
+            &control_qubits,
+            &control_states,
+        )
     };
 
     // and finally chain everything together
@@ -378,34 +406,131 @@ fn cx_fountain(qubits: Vec<Qubit>) -> Box<dyn DoubleEndedIterator<Item = Instruc
     }))
 }
 
-/// Add controls to a standard gate with a specified control state.
-fn add_control(gate: StandardGate, params: &[Param], control_state: &[bool]) -> PackedOperation {
-    // This function does not return a PyResult to keep the evolution functions free from PyO3.
-    // We know that all calls here should be valid and unwrap eagerly.
-    Python::attach(|py| {
-        let pygate = gate
-            .create_py_op(py, Some(params.iter().cloned().collect()), None)
-            .expect("Failed to create Py version of standard gate.");
-        let num_controls = control_state.len();
-        let py_control_state = PyString::new(
-            py,
-            control_state
-                .iter()
-                .map(|is_open| is_open.then(|| '0').unwrap_or('1'))
-                .collect::<String>()
-                .as_str(),
-        );
-        let label = PyNone::get(py);
-        let controlled_gate = pygate
-            .call_method1(
-                py,
-                intern!(py, "control"),
-                (num_controls, label, py_control_state, false),
-            )
-            .expect("Failed to call .control()")
-            .extract::<OperationFromPython<NoBlocks>>(py)
-            .expect("The control state should be valid and match the number of controls.");
+/// Build a CX cascade over the active qubits: a balanced binary tree reducing the parity of all
+/// active qubits onto the first one in logarithmic depth. E.g. for 8 active qubits, the parity is
+/// accumulated on the top qubit using three layers
+///
+///          ┌───┐          ┌───┐     ┌───┐
+///    q_0: ─┤ X ├──────────┤ X ├─────┤ X ├
+///          └─┬─┘          └─┬─┘     └─┬─┘
+///    q_1: ───■──────────────┼─────────┼──
+///               ┌───┐       │         │
+///    q_2: ──────┤ X ├───────■─────────┼──
+///               └─┬─┘                 │
+///    q_3: ────────■───────────────────┼──
+///                    ┌───┐     ┌───┐  │
+///    q_4: ───────────┤ X ├─────┤ X ├──■──
+///                    └─┬─┘     └─┬─┘
+///    q_5: ─────────────■─────────┼───────
+///                         ┌───┐  │
+///    q_6: ────────────────┤ X ├──■───────
+///                         └─┬─┘
+///    q_7: ──────────────────■────────────
+///
+fn cx_cascade(qubits: Vec<Qubit>) -> Box<dyn DoubleEndedIterator<Item = Instruction>> {
+    let num_terms = qubits.len();
+    if num_terms < 2 {
+        return Box::new(std::iter::empty());
+    }
 
-        controlled_gate.operation
-    })
+    // Reduce the parity onto qubits[0] in ceil(log2(num_terms)) layers. In the layer with a given
+    // `stride`, the qubit at index `i + stride` is accumulated into the one at index `i`, for
+    // every index `i` that is still "alive", i.e. a multiple of `2 * stride`.
+    let mut layers: Vec<Vec<Instruction>> = Vec::new();
+    let mut stride = 1;
+    while stride < num_terms {
+        layers.push(
+            (0..num_terms - stride)
+                .step_by(2 * stride)
+                .map(|i| {
+                    (
+                        StandardGate::CX.into(),
+                        smallvec![],
+                        vec![qubits[i + stride], qubits[i]],
+                        vec![],
+                    )
+                })
+                .collect(),
+        );
+        stride *= 2;
+    }
+
+    let gates: Vec<Instruction> = layers.into_iter().rev().flatten().collect();
+    Box::new(gates.into_iter())
+}
+
+/// Add controls to a standard gate, either Phase or RZ, returning the synthesized [`CircuitData`] directly.
+fn add_control_phase_rz(
+    num_ctrl_qubits: usize,
+    gate: BasePhaseGate,
+    params: &[Param],
+) -> CircuitData {
+    let [phase] = params else {
+        unreachable!("RZ and Phase gates always have exactly one parameter")
+    };
+
+    match gate {
+        BasePhaseGate::RZ => synth_mcrz_noaux(num_ctrl_qubits, phase.clone()),
+        BasePhaseGate::Phase => synth_mcp_noaux_default(num_ctrl_qubits, phase.clone()),
+    }
+    .expect("synth_mcrz_noaux / synth_mcp_noaux_default only fail on circuit construction errors.")
+}
+
+/// Flatten a synthesized [`CircuitData`] into a [`Vec`] of [`Instruction`] tuples.
+/// Since this function only handles MCPhase and MCRZ gates, it asserts that the global_phase is 0.
+///
+/// # Panics
+///
+/// Panics if `circuit` carries a non-zero global phase.
+fn circuit_to_instructions(circuit: CircuitData, global_qubits: &[Qubit]) -> Vec<Instruction> {
+    assert!(
+        matches!(circuit.global_phase(), Param::Float(p) if *p == 0.0),
+        "circuit_to_instructions: circuit has a non-zero global phase ({:?})",
+        circuit.global_phase(),
+    );
+    circuit
+        .iter()
+        .map(|inst| {
+            let op = inst.op.clone();
+            let params: SmallVec<[Param; 3]> = inst.params_view().iter().cloned().collect();
+            let qubits: Vec<Qubit> = circuit
+                .get_qargs(inst.qubits)
+                .iter()
+                .map(|local_q| global_qubits[local_q.index()])
+                .collect();
+            (op, params, qubits, vec![])
+        })
+        .collect()
+}
+
+/// Add open multi-controls to either Phase or RZ standard gate,
+/// by sandwitching a layer of X gates.
+fn add_open_control(
+    gate: BasePhaseGate,
+    params: SmallVec<[Param; 3]>,
+    controls: &[Qubit],
+    control_states: &[bool],
+) -> Vec<Instruction> {
+    let circuit = add_control_phase_rz(controls.len() - 1, gate, &params);
+    let insts = circuit_to_instructions(circuit, controls);
+    let x_gates: Vec<Instruction> = (0..control_states.len())
+        .filter(|&i| control_states[i])
+        .map(|i| {
+            (
+                StandardGate::X.into(),
+                smallvec![],
+                vec![controls[i]],
+                vec![],
+            )
+        })
+        .collect();
+
+    if x_gates.is_empty() {
+        insts
+    } else {
+        let mut sandwiched = x_gates.clone();
+        sandwiched.extend(insts);
+        sandwiched.extend(x_gates);
+        sandwiched
+    }
 }

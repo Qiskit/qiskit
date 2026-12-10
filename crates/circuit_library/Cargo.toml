@@ -29,6 +29,7 @@ thiserror.workspace = true
 
 [dependencies.pyo3]
 workspace = true
+optional = true
 features = ["hashbrown", "indexmap", "num-complex", "num-bigint", "smallvec", "py-clone"]
 
 [dependencies.ndarray]
@@ -45,4 +46,11 @@ features = ["union", "const_generics"]
 
 [dependencies.numpy]
 workspace = true
+optional = true
 features = ["nalgebra"]
+
+[dev-dependencies]
+approx = { workspace = true, features = ["num-complex"] }
+
+[features]
+py = ["qiskit-circuit/py", "dep:pyo3", "dep:numpy"]
