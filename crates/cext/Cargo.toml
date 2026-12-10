@@ -21,7 +21,8 @@ qiskit-quantum-info.workspace = true
 qiskit-circuit  = { workspace = true, features = ["passmanager"] }
 qiskit-circuit-library.workspace = true
 qiskit-passmanager.workspace = true
-qiskit-transpiler.workspace = true
+# Temporary measure until qpy allows for a py flag
+qiskit-transpiler = { workspace = true, features = ["py"] }
 qiskit-qpy.workspace = true
 pyo3 = { workspace = true, optional = true }
 qiskit-util.workspace = true
