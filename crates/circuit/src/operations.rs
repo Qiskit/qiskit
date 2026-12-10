@@ -1528,7 +1528,7 @@ impl PyOpKind {
 /// something is probably not right; there is likely either something missing from Rust space, or
 /// the Rust-space code is too tightly coupled to a custom Python object.
 #[cfg(feature = "py")]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[repr(align(8))] // This is a `PackedOperation` packed pointer, so needs a fixed alignment.
 pub struct PyInstruction {
     /// What Python-space subclass the operation is associated with.  This field represents the same
@@ -1539,6 +1539,20 @@ pub struct PyInstruction {
     pub params: u32,
     pub op_name: String,
     pub ob: Py<PyAny>,
+}
+
+#[cfg(feature = "py")]
+impl Clone for PyInstruction {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind,
+            qubits: self.qubits,
+            clbits: self.clbits,
+            params: self.params,
+            op_name: self.op_name.clone(),
+            ob: Python::attach(|py| self.ob.clone_ref(py)),
+        }
+    }
 }
 
 #[cfg(feature = "py")]
