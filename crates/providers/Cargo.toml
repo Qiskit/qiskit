@@ -42,4 +42,4 @@ optional = true
 
 [features]
 cache_pygates = ["qiskit-circuit/cache_pygates"]
-py = ["dep:pyo3"]
+py = ["dep:pyo3", "qiskit-circuit/py", "qiskit-util/py"]
