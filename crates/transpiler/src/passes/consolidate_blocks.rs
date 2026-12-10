@@ -70,8 +70,17 @@ pub enum DecomposerType {
 // `TwoQubitControlledUDecomposer`; that clone is usually a mistake.  Using a reference type within
 // this code would require a greater refactor so that the Python-space method
 // `py_run_consolidate_blocks` is not the actual worker function.
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
+
 impl<'a, 'py> pyo3::FromPyObject<'a, 'py> for DecomposerType {
     type Error = pyo3::CastError<'a, 'py>;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <TwoQubitBasisDecomposer as pyo3::PyTypeInfo>::TYPE_HINT,
+        <TwoQubitControlledUDecomposer as pyo3::PyTypeInfo>::TYPE_HINT
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(ob) = ob.cast::<TwoQubitBasisDecomposer>() {

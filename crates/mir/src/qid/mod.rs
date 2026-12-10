@@ -43,6 +43,7 @@ pub use table::{OverlapChecker, ResourceTable};
 /// rule is checked by the verification logic; it is an error for a complete MIR transformation to
 /// leave reachable instructions in place that violate the overlap rules.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, bytemuck::Zeroable)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(transparent)]
 #[cfg_attr(
     feature = "mem_dbg",
@@ -114,6 +115,12 @@ impl Qid {
         Self::from_parts_checked(QidSpace::Physical, val)
     }
 
+    /// Shorthand creation of a [`QidBit`].
+    #[inline]
+    pub const fn bit(self, bit: u32) -> QidBit {
+        QidBit::new(self, bit)
+    }
+
     /// Get the integer "value" of the [`Qid`], stripping off the [`space`](Self::space) component.
     #[inline]
     pub const fn value(self) -> u32 {
@@ -169,6 +176,7 @@ impl fmt::Display for Qid {
 ///
 /// The semantics of the [`Qid`] in a complete program varies based on what space it is in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, bytemuck::Zeroable, bytemuck::Contiguous)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
@@ -207,6 +215,7 @@ impl QidSpace {
 /// Logically this is just a two-tuple of `(Qid, u32)`, but with an internal trick to make
 /// `Option<QidBit>` the same size as `QidBit`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
@@ -282,6 +291,7 @@ impl fmt::Display for QidBit {
 /// it refers to.  You can construct a [`BitLayout`] that does not follow the rules, but
 /// [`ResourceTable`] methods will reject them.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub enum BitLayout {
     /// A [`Qid`] that has undefined size.
@@ -341,6 +351,7 @@ impl fmt::Display for BitLayout {
 /// suitable; the API split between "abstractly described in MIR" and "concretely described by
 /// custom backend target descriptors" is not clear yet.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct QidInfo {
     layout: BitLayout,
@@ -350,6 +361,24 @@ impl QidInfo {
     #[inline]
     pub const fn new(layout: BitLayout) -> Self {
         Self { layout }
+    }
+
+    /// Helper to create a new leaf qid with a given width.
+    #[inline]
+    pub const fn base(width: u32) -> Self {
+        Self {
+            layout: BitLayout::Base(width),
+        }
+    }
+
+    /// Helper to create a new abstract widthless qid.
+    ///
+    /// This corresponds to [`BitLayout::Abstract`] (but `abstract` is an unused keyword in Rust).
+    #[inline]
+    pub const fn widthless() -> Self {
+        Self {
+            layout: BitLayout::Abstract,
+        }
     }
 
     /// Get the bit width (if defined) of this qid.
@@ -364,7 +393,8 @@ impl QidInfo {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct QidList(Vec<Qid>);
 
@@ -372,7 +402,7 @@ impl QidList {
     pub fn new(qids: Vec<Qid>) -> Self {
         QidList(qids)
     }
-    pub fn inner(&self) -> &Vec<Qid> {
+    pub fn inner(&self) -> &[Qid] {
         &self.0
     }
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Qid> {
@@ -400,20 +430,57 @@ mod tests {
     fn qid_bit_order() {
         // We use a non-standard storage form and custom `Ord`.
         let mut weird = [
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 1),
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(1), 0),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(1).bit(0),
         ];
         weird.sort();
         let expected = [
-            QidBit::new(Qid::phys(0), 0),
-            QidBit::new(Qid::phys(0), 1),
-            QidBit::new(Qid::phys(0), 2),
-            QidBit::new(Qid::phys(1), 0),
-            QidBit::new(Qid::phys(1), 1),
+            Qid::phys(0).bit(0),
+            Qid::phys(0).bit(1),
+            Qid::phys(0).bit(2),
+            Qid::phys(1).bit(0),
+            Qid::phys(1).bit(1),
         ];
         assert_eq!(weird, expected);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn qid_serde_round_trips() {
+        for qid in [Qid::virt(3), Qid::phys(4)] {
+            let json_dump = serde_json::to_string(&qid).unwrap();
+            let restored: Qid = serde_json::from_str(&json_dump).unwrap();
+
+            assert_eq!(restored, qid);
+            assert_eq!(restored.space(), qid.space());
+            assert_eq!(restored.value(), qid.value());
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn qid_bit_serde_round_trips() {
+        let bit = QidBit::new(Qid::phys(5), 12);
+        let json_dump = serde_json::to_string(&bit).unwrap();
+        let restored: QidBit = serde_json::from_str(&json_dump).unwrap();
+
+        assert_eq!(restored, bit);
+        assert_eq!(restored.qid(), bit.qid());
+        assert_eq!(restored.bit(), bit.bit());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn qid_info_alias_serde_round_trip() {
+        let info = QidInfo::new(BitLayout::Alias(
+            vec![Some(QidBit::new(Qid::virt(0), 0)), None].into_boxed_slice(),
+        ));
+        let json_dump = serde_json::to_string(&info).unwrap();
+        let restored: QidInfo = serde_json::from_str(&json_dump).unwrap();
+
+        assert_eq!(restored, info);
     }
 }

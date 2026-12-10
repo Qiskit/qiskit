@@ -13,7 +13,7 @@
 use pyo3::prelude::*;
 
 mod basis_decomposer;
-mod common;
+pub(crate) mod common;
 mod controlled_u_decomposer;
 mod gate_sequence;
 mod weyl_decomposition;

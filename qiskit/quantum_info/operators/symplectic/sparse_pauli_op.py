@@ -290,12 +290,11 @@ class SparsePauliOp(LinearOp):
         self._coeffs[:] = value
 
     def __getitem__(self, key):
-        """Return a view of the SparsePauliOp."""
-        # Returns a view of specified rows of the PauliList
+        """Return a copy of the SparsePauliOp."""
         # This supports all slicing operations the underlying array supports.
         if isinstance(key, (int, np.integer)):
             key = [key]
-        return SparsePauliOp(self.paulis[key], self.coeffs[key])
+        return SparsePauliOp(self.paulis[key], self.coeffs[key], copy=True)
 
     def __setitem__(self, key, value):
         """Update SparsePauliOp."""
@@ -1062,7 +1061,7 @@ class SparsePauliOp(LinearOp):
                 array (the default).
             force_serial: if ``True``, use an unthreaded implementation, regardless of the state of
                 the `Qiskit threading-control environment variables
-                <https://quantum.cloud.ibm.com/docs/guides/configure-qiskit-local#environment-variables>`__.
+                <https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local#environment-variables>`__.
                 By default, this will use threaded parallelism over the available CPUs.
 
         Returns:

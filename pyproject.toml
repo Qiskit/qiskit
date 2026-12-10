@@ -327,18 +327,25 @@ test-command = [
     "cp -r {project}/test .",
     "stestr --test-path test/python run --abbreviate",
 ]
-test-environment = { QISKIT_PARALLEL = "FALSE" }
 test-groups = ["test"]
 test-skip = ["*ppc64le", "*s390x"]
 # We need to use pre-built versions of Numpy and Scipy in the tests; we don't configure
 # the CI machines to succeed at a source build, but the latest versions of these packages
 # don't support the same range of Python versions as we do.
 before-test = "pip install --only-binary=numpy,scipy numpy scipy -c constraints.txt"
+
 # Some jobs locally override the before-build and environment configuration if a
 # specific job override is needed. For example tier 1 platforms locally override
 # the before-build and environment configuration to enable PGO,
 # see: .github/workflows/wheels.yml for the jobs where this is done
-environment = { RUSTUP_TOOLCHAIN = "stable", QISKIT_BUILD_WITH_MIMALLOC = 1 }
+[tool.cibuildwheel.environment]
+RUSTUP_TOOLCHAIN = "stable"
+QISKIT_BUILD_WITH_MIMALLOC = 1
+PYTHONHASHSEED = "20261201"  # Any fixed value.
+
+[tool.cibuildwheel.test-environment]
+QISKIT_PARALLEL = "FALSE"
+PYTHONHASHSEED = "20261201"  # Any fixed value.
 
 [tool.cibuildwheel.linux]
 before-all = [
