@@ -25,7 +25,9 @@ use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardGate};
 use qiskit_circuit::packed_instruction::PackedOperation;
 use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::Symbol;
-use qiskit_transpiler::target::{InstructionProperties, PyTarget, Qargs, Target, TargetOperation};
+#[cfg(feature = "python_binding")]
+use qiskit_transpiler::target::PyTarget;
+use qiskit_transpiler::target::{InstructionProperties, Qargs, Target, TargetOperation};
 use qiskit_util::IndexMap;
 use smallvec::{SmallVec, smallvec};
 
