@@ -19,12 +19,8 @@
 //! QISKIT_DEBUG_DIR=/tmp/mir_debug cargo test -p qiskit-mir-passes --test constructs
 //! ```
 
-use qiskit_mir::instruction::MirInstruction;
-use qiskit_mir::mir::{Mir, MirDisplayOptions};
-use qiskit_mir::ops::MirOp;
 use qiskit_mir::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
-use qiskit_mir::qid::{BitLayout, Qid, QidInfo, QidList};
-use qiskit_mir::symbol_table::{Symbol, SymbolId, SymbolIdList, SymbolType};
+use qiskit_mir::prelude::*;
 
 fn rotation(paulis: &[Pauli], angle: f64, qids: &[Qid]) -> MirInstruction {
     MirInstruction::new(
@@ -58,7 +54,7 @@ fn bool_not(src: SymbolId, dest: SymbolId) -> MirInstruction {
 
 fn add_base(mir: &mut Mir, width: u32) -> Qid {
     mir.resource_table_mut()
-        .add_qid(QidInfo::new(BitLayout::Base(width)))
+        .add_qid(QidInfo::new(qid::BitLayout::Base(width)))
         .unwrap()
 }
 
@@ -83,14 +79,14 @@ fn build_constructs_mir() -> Mir {
     // An alias of the (complete) bits of two other qids.
     let v4 = mir
         .resource_table_mut()
-        .add_qid(QidInfo::new(BitLayout::Alias(
+        .add_qid(QidInfo::new(qid::BitLayout::Alias(
             vec![Some(v0.bit(0)), Some(v1.bit(0))].into_boxed_slice(),
         )))
         .unwrap();
     // An alias where one of the bits does not alias anything.
     let v5 = mir
         .resource_table_mut()
-        .add_qid(QidInfo::new(BitLayout::Alias(
+        .add_qid(QidInfo::new(qid::BitLayout::Alias(
             vec![Some(v0.bit(0)), None].into_boxed_slice(),
         )))
         .unwrap();
@@ -166,7 +162,7 @@ fn constructs_display_full() {
     mir.verify().unwrap();
 
     // A custom header, with every section enabled.
-    let options = MirDisplayOptions {
+    let options = mir::MirDisplayOptions {
         header: Some("mir, @constructs_circuit".to_string()),
         ..Default::default()
     };
@@ -182,7 +178,7 @@ fn constructs_display_instructions() {
     let mir = build_constructs_mir();
 
     // Only the instructions are printed.
-    let options = MirDisplayOptions {
+    let options = mir::MirDisplayOptions {
         header: None,
         resource_table: false,
         symbol_table: false,
