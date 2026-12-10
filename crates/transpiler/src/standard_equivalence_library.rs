@@ -13,8 +13,6 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-#[cfg(feature = "py")]
-use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::bit::QuantumRegister;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};

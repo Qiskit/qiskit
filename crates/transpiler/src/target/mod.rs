@@ -29,6 +29,9 @@ pub use qubit_properties::QubitProperties;
 
 use std::ops::Index;
 #[cfg(feature = "py")]
+use std::sync::OnceLock;
+
+#[cfg(feature = "py")]
 use std::ops::{Deref, DerefMut};
 
 use hashbrown::HashMap as _HashMap;

@@ -77,6 +77,8 @@ pub use commutation_analysis::commutation_analysis_mod;
 pub use commutation_cancellation::cancel_commutations;
 #[cfg(feature = "py")]
 pub use commutation_cancellation::commutation_cancellation_mod;
+#[cfg(feature = "py")]
+pub use commutative_optimization::commutative_optimization_mod;
 pub use commutative_optimization::run_commutative_optimization;
 #[cfg(feature = "py")]
 pub use consolidate_blocks::consolidate_blocks_mod;

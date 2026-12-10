@@ -51,7 +51,7 @@ impl InstructionProperties {
     ///         set of qubits.
     #[new]
     #[pyo3(signature = (duration=None, error=None))]
-    pub fn new(duration: Option<f64>, error: Option<f64>) -> Self {
+    pub fn py_new(duration: Option<f64>, error: Option<f64>) -> Self {
         Self::new(duration, error)
     }
 

@@ -1,5 +1,3 @@
-use std::convert::Infallible;
-
 // This code is part of Qiskit.
 //
 // (C) Copyright IBM 2024
@@ -11,12 +9,15 @@ use std::convert::Infallible;
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
+
 use num_complex::Complex64;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::NodeIndexable;
+#[cfg(not(feature = "py"))]
+use std::convert::Infallible;
 
 use crate::commutation_checker::try_matrix_with_definition;
 use crate::gate_metrics::rotation_trace_and_dim;
@@ -192,8 +193,7 @@ where
                 .call1((py_gate.ob.clone_ref(py),))?
                 .extract()?;
             Ok(result)
-        })
-        .map_err(DAGError::Python)?;
+        })?;
 
         if let Some((tr_over_dim, dim)) = result {
             return Ok(average_gate_fidelity_below_tol(

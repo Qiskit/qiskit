@@ -16,15 +16,23 @@ use itertools::Itertools;
 #[cfg(feature = "py")]
 use pyo3::exceptions::PyTypeError;
 use qiskit_circuit::parameter::symbol_expr::Symbol;
+#[cfg(feature = "py")]
 use qiskit_circuit::parameter_table::ParameterUuid;
+#[cfg(feature = "py")]
 use rustworkx_core::petgraph::csr::IndexType;
 use rustworkx_core::petgraph::stable_graph::StableDiGraph;
 #[cfg(feature = "py")]
 use rustworkx_core::petgraph::visit::IntoEdgeReferences;
 
 use smallvec::SmallVec;
+#[cfg(feature = "py")]
+use smallvec::smallvec;
+#[cfg(feature = "py")]
+use std::collections::hash_map::DefaultHasher;
 use std::fmt::Display;
 use std::hash::Hash;
+#[cfg(feature = "py")]
+use std::hash::Hasher;
 use thiserror::Error;
 
 #[cfg(feature = "py")]
@@ -44,17 +52,24 @@ use rustworkx_core::petgraph::{
 };
 
 #[cfg(feature = "py")]
+use qiskit_circuit::NoBlocks;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::PyCircuitData;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 #[cfg(feature = "py")]
 use qiskit_circuit::imports::QUANTUM_CIRCUIT;
+#[cfg(feature = "py")]
+use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::Param;
 use qiskit_circuit::operations::{Operation, OperationRef};
 use qiskit_circuit::packed_instruction::PackedOperation;
 #[cfg(feature = "py")]
 use qiskit_util::py::ImportOnceCell;
+
+#[cfg(feature = "py")]
+use crate::standard_equivalence_library::generate_standard_equivalence_library;
 
 #[cfg(feature = "py")]
 mod exceptions {
@@ -156,7 +171,6 @@ impl Display for Key {
 )]
 #[derive(Debug, Clone)]
 pub struct Equivalence {
-    #[cfg_attr(feature = "py", pyo3(get))]
     pub params: SmallVec<[Param; 3]>,
     pub circuit: CircuitData,
 }
@@ -187,6 +201,11 @@ impl Equivalence {
     #[getter]
     fn get_circuit(&self) -> CircuitFromPython {
         CircuitFromPython(self.circuit.clone())
+    }
+
+    #[getter]
+    fn get_params(&self) -> SmallVec<[Param; 3]> {
+        self.params.clone()
     }
 
     fn __getnewargs__<'py>(

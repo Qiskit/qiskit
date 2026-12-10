@@ -46,6 +46,8 @@ use super::vec_map::VecMap;
 #[cfg(feature = "py")]
 use crate::TranspilerError;
 use crate::neighbors::Neighbors;
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::{Target, TargetCouplingError};
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
@@ -427,7 +429,10 @@ impl PyRoutingTarget {
 #[cfg(feature = "py")]
 impl PyRoutingTarget {
     pub(crate) fn from_target(target: &Target) -> PyResult<Self> {
-        Ok(PyRoutingTarget(RoutingTarget::from_target(target)?))
+        Ok(PyRoutingTarget(
+            RoutingTarget::from_target(target)
+                .map_err(|err| TranspilerError::new_err(err.to_string()))?,
+        ))
     }
 }
 
@@ -1005,7 +1010,7 @@ pub fn py_sabre_routing(
 ) -> PyResult<(PyDAGCircuit, NLayout)> {
     sabre_routing(
         dag.try_read()?,
-        target,
+        target.0.as_ref(),
         heuristic,
         initial_layout,
         num_trials,

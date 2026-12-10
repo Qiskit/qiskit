@@ -35,7 +35,11 @@ pub fn py_run_wrap_angles(
     target: &PyTarget,
     bounds_registry: &PyWrapAngleRegistry,
 ) -> PyResult<()> {
-    run_wrap_angles(dag.try_write()?, target, bounds_registry.get_inner())
+    Ok(run_wrap_angles(
+        dag.try_write()?,
+        target,
+        bounds_registry.get_inner(),
+    )?)
 }
 
 pub fn run_wrap_angles(
@@ -75,8 +79,9 @@ pub fn run_wrap_angles(
                 .map(|x| PhysicalQubit(x.0))
                 .collect();
             #[cfg(feature = "py")]
-            let new_dag =
-                bounds_registry.substitute_angle_bounds(inst.op.name(), &params, &qargs)?;
+            let new_dag = bounds_registry
+                .substitute_angle_bounds(inst.op.name(), &params, &qargs)
+                .map_err(DAGError::Python)?;
             #[cfg(not(feature = "py"))]
             let Ok(new_dag) =
                 bounds_registry.substitute_angle_bounds(inst.op.name(), &params, &qargs);

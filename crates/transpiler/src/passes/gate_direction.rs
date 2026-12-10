@@ -18,10 +18,10 @@ use crate::target::Target;
 use hashbrown::HashSet;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
-#[cfg(feature = "py")]
-use qiskit_circuit::PyDAGCircuit;
 use qiskit_circuit::bit::{QuantumRegister, Register};
 use qiskit_circuit::dag_circuit::DAGError;
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{OperationRef, StandardGate};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};

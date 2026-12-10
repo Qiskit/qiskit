@@ -13,7 +13,7 @@
 #[cfg(feature = "py")]
 use crate::TranspilerError;
 #[cfg(feature = "py")]
-use crate::passes::schedule_analysis::PyNodeDurations;
+use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations};
 #[cfg(feature = "py")]
 use crate::target::PyTarget;
 use crate::target::Target;
