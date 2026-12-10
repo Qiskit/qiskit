@@ -10,13 +10,13 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 
-"""Tests for the public surface of qiskit.quantum_program."""
+"""Tests for the public surface of qiskit.program."""
 
 from collections import namedtuple
 
 import numpy as np
 
-from qiskit.quantum_program import DataTree
+from qiskit.program import DataTree
 from test import QiskitTestCase  # pylint: disable=wrong-import-order
 
 

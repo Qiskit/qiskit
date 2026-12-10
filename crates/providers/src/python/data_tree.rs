@@ -72,7 +72,7 @@ pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 ///     TypeError: If a key of a :class:`dict` is not a string, or if a ``__datatree__()`` method
 ///         does not return a :class:`.DataTree`.
 ///     ValueError: If a name is not valid.
-#[pyclass(name = "DataTree", module = "qiskit.quantum_program", frozen, mapping)]
+#[pyclass(name = "DataTree", module = "qiskit.program", frozen, mapping)]
 pub struct PyDataTree {
     /// The whole tree, shared by every view read from it. Nothing can change it, so a path into it
     /// stays valid for as long as the tree lives.
