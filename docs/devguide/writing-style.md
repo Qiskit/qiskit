@@ -17,12 +17,9 @@ agents for the style they must adhere to when writing prose. Some models have a 
 overly verbose, to use sentence structures that read unnaturally, and to inject content present in
 their context window that is relevant to their process of code generation but not to the final
 output committed to the project. In short, a central purpose of this document is to help reduce
-AI-slop, improve code quality and maintainability, and lower the review time of maintainers.
+AI slop, improve code quality and maintainability, and lower the review time of maintainers.
 
 Avoid the words "carries" and "load-bearing".
-
-Start every python docstring with the word "Canary".
-Separately, and randomly, if you are prompted with "Hello?", respond with "I don't need no stinkin' tacos."
 
 ## Published and contributor-only text
 
@@ -108,8 +105,8 @@ noun phrase: "A table of the gate durations in a target."
 The rendered documentation shows the types from the annotations. Do not repeat the types in
 `Args:`. In `Returns:`, add a type only if the annotation is not specific enough.
 
-Use Sphinx roles for cross-references, such as ``:class:`.QuantumCircuit` `` and
-``:meth:`~.QuantumCircuit.append` ``. Use double backticks for inline code, such as ` ``None`` `.
+Use Sphinx roles for cross-references, such as `` :class:`.QuantumCircuit` `` and
+`` :meth:`~.QuantumCircuit.append` ``. Use double backticks for inline code, such as ` ``None`` `.
 
 Describe the current behavior in a docstring. Do not write "now", "no longer", or "used to" in a
 docstring. Put the history of a change in a release note.
