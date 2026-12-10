@@ -121,14 +121,14 @@ pub extern "C" fn qk_circuit_new(num_qubits: u32, num_clbits: u32) -> *mut Circu
 /// bytes up to and including the nul terminator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_quantum_register_new(
-    num_qubits: u64,
+    num_qubits: u32,
     name: *const c_char,
 ) -> *mut QuantumRegister {
     // SAFETY: Per documentation the pointer for name is a valid CStr pointer
     let name = unsafe { CStr::from_ptr(name) };
 
     if let Ok(name) = name.to_str() {
-        QuantumRegister::new_owning(name, num_qubits as u32).into_leaked()
+        QuantumRegister::new_owning(name, num_qubits).into_leaked()
     } else {
         ptr::null_mut()
     }
