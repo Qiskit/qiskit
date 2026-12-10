@@ -10,7 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{ops::Deref, result, sync::Arc};
+use std::{result, sync::Arc};
 
 use nalgebra::DMatrix;
 use ndarray::Array2;
@@ -162,6 +162,7 @@ impl PauliEvolution {
     /// Returns an error if `time` isn't evaluated or the `operator` can't be
     /// expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
+        dbg!(&self.time);
         let time = evaluate_time(self.time())?;
 
         let first = self
@@ -321,6 +322,7 @@ fn evaluate_time(time: &Param) -> Result<f64> {
 fn evaluate_time_expr(time: &ParameterExpression) -> Result<f64> {
     match time.try_to_value(false) {
         Ok(Value::Real(time)) => Ok(time),
+        Ok(Value::Int(time)) => Ok(time as f64),
         _ => Err(PauliEvolutionError::TimeNotEvaluated),
     }
 }
