@@ -113,10 +113,10 @@ impl MirInstruction {
         // Perform op-specific verification
         match &self.op {
             PauliRotation(pauli_rotation) => {
-                self.verify_pauli_op(pauli_rotation.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_rotation.paulis(), resource_table, 0)?;
             }
             PauliMeasure(pauli_measure) => {
-                self.verify_pauli_op(pauli_measure.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_measure.paulis(), resource_table, 1)?;
             }
             MirOp::CustomOperation(custom_op) => {
                 self.verify_custom_op(custom_op.as_ref(), resource_table, symbol_table)?;
@@ -139,10 +139,15 @@ impl MirInstruction {
     /// operation. This also prevents any [`Qid`] from having an
     /// [`BitLayout::Abstract`] layout (i.e., the [`Qid`] must have a known
     /// width).
+    ///
+    /// Pauli operations must have no arguments.
+    /// [PauliRotation](crate::ops::pbc::PauliRotation) must have no returns, while
+    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) may have at most one return.
     fn verify_pauli_op(
         &self,
         paulis: &PauliString,
         resource_table: &ResourceTable,
+        max_returns: u32,
     ) -> Result<(), InstructionVerificationError> {
         // Walk the QidList and check all Qids exist in the ResourceTable, are
         // not Abstract, and collect the total number.
@@ -160,6 +165,16 @@ impl MirInstruction {
             return Err(InstructionVerificationError::QidWidthMismatch {
                 len1: total_qids,
                 len2: paulis.len() as u32,
+            });
+        }
+
+        // Ensure args is empty and returns is at most max_returns
+        if !self.args().is_empty() || self.returns().len() as u32 > max_returns {
+            return Err(InstructionVerificationError::OperandCountMismatch {
+                expected_args: 0,
+                expected_returns: max_returns,
+                found_args: self.args().len() as u32,
+                found_returns: self.returns().len() as u32,
             });
         }
 
