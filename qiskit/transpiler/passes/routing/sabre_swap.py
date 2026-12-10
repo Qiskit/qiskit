@@ -232,7 +232,7 @@ class SabreSwap(TransformationPass):
 
         initial_layout = NLayout.generate_trivial_layout(num_dag_qubits)
         sabre_start = time.perf_counter()
-        dag, final_layout = sabre_routing(
+        routed_dag, final_layout = sabre_routing(
             dag, self._routing_target, heuristic, initial_layout, self.trials, self.seed
         )
         sabre_stop = time.perf_counter()
@@ -251,4 +251,6 @@ class SabreSwap(TransformationPass):
             # the previous one, then those "come from" the one we've just added.
             else prev.compose(layout, dag.qubits)
         )
-        return dag
+        if self.fake_run:
+            return dag
+        return routed_dag

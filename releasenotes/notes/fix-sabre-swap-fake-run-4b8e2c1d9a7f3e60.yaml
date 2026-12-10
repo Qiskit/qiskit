@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    :class:`.SabreSwap` now respects ``fake_run=True`` again.  Previously, the pass inserted SWAP
+    gates into the output circuit even when ``fake_run`` was set.  The pass now returns the input
+    circuit unchanged and only sets the ``final_layout`` property.
+    Fixed `#17759 <https://github.com/Qiskit/qiskit/issues/17759>`__.
