@@ -21,6 +21,7 @@ use smallvec::SmallVec;
 pub(crate) struct AngleBound(SmallVec<[Option<[f64; 2]>; 3]>);
 
 impl AngleBound {
+    #[cfg(feature = "py")]
     pub fn bounds(&self) -> &[Option<[f64; 2]>] {
         &self.0
     }

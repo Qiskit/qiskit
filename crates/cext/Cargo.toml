@@ -21,7 +21,8 @@ qiskit-quantum-info.workspace = true
 qiskit-circuit  = { workspace = true, features = ["passmanager"] }
 qiskit-circuit-library.workspace = true
 qiskit-passmanager.workspace = true
-qiskit-transpiler.workspace = true
+# Temporary measure until qpy allows for a py flag
+qiskit-transpiler = { workspace = true, features = ["py"] }
 qiskit-qpy.workspace = true
 pyo3 = { workspace = true, optional = true }
 qiskit-util.workspace = true
@@ -38,9 +39,17 @@ num-traits.workspace = true
 bytemuck.workspace = true
 
 [features]
-python_binding = ["dep:pyo3"]
+python_binding = [
+    "dep:pyo3",
+    "qiskit-circuit/py",
+    "qiskit-transpiler/py",
+    "qiskit-util/py",
+    "qiskit-circuit-library/py",
+    "qiskit-quantum-info/python",
+]
 cache_pygates = [
     "qiskit-circuit/cache_pygates",
     "qiskit-transpiler/cache_pygates",
+    "qiskit-qpy/cache_pygates",
 ]
 global_mimalloc = ["qiskit-util/global_mimalloc"]

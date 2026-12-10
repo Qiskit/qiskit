@@ -15,10 +15,15 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::num::NonZero;
 
+#[cfg(feature = "py")]
 use numpy::{PyArray2, ToPyArray};
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::PyDict;
 
 use hashbrown::HashSet;
@@ -38,10 +43,15 @@ use super::dag::{InteractionKind, SabreDAG};
 use super::heuristic::{BasicHeuristic, DecayHeuristic, Heuristic, SetScaling};
 use super::layer::Layers;
 use super::vec_map::VecMap;
+#[cfg(feature = "py")]
 use crate::TranspilerError;
 use crate::neighbors::Neighbors;
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::{Target, TargetCouplingError};
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGCircuitBuilder, NodeType, PyDAGCircuit, Wire};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGCircuitBuilder, DAGError, NodeType, Wire};
 use qiskit_circuit::nlayout::NLayout;
 use qiskit_circuit::operations::{ControlFlow, StandardGate};
 use qiskit_circuit::packed_instruction::PackedInstruction;
@@ -176,7 +186,7 @@ impl RoutingResult<'_> {
     /// This is the correct method to call if the [RoutingTarget] represented the entirety of the
     /// device.  If the device was subset (such as for disjoint handling), use [rebuild_onto] with
     /// suitable mappings back to the full-width [PhysicalQubit] instances instead.
-    pub fn rebuild(&self) -> PyResult<DAGCircuit> {
+    pub fn rebuild(&self) -> Result<DAGCircuit, DAGError> {
         let num_swaps = self.order.swap_count();
         let dag = self.problem.dag.physical_empty_like_with_capacity(
             self.num_qubits(),
@@ -200,25 +210,25 @@ impl RoutingResult<'_> {
         &self,
         dag: DAGCircuit,
         map_fn: impl Fn(PhysicalQubit) -> PhysicalQubit,
-    ) -> PyResult<DAGCircuit> {
+    ) -> Result<DAGCircuit, DAGError> {
         let apply_swap = |swap: &[PhysicalQubit; 2],
                           layout: &mut NLayout,
                           dag: &mut DAGCircuitBuilder|
-         -> PyResult<NodeIndex> {
+         -> Result<NodeIndex, DAGError> {
             layout.swap_physical(swap[0], swap[1]);
             let swap = PackedInstruction::from_standard_gate(
                 StandardGate::Swap,
                 None,
                 dag.insert_qargs(&[Qubit(map_fn(swap[1]).0), Qubit(map_fn(swap[0]).0)]),
             );
-            dag.push_back(swap).map_err(Into::into)
+            dag.push_back(swap)
         };
         // The size here is pretty arbitrary, providing it can fit at least 2q operations in.
         let mut apply_scratch = Vec::with_capacity(4);
         let mut apply_op = |inst: &PackedInstruction,
                             layout: &NLayout,
                             dag: &mut DAGCircuitBuilder|
-         -> PyResult<NodeIndex> {
+         -> Result<NodeIndex, DAGError> {
             apply_scratch.clear();
             for qubit in self.problem.dag.get_qargs(inst.qubits) {
                 apply_scratch.push(Qubit(map_fn(VirtualQubit(qubit.0).to_phys(layout)).0));
@@ -227,7 +237,7 @@ impl RoutingResult<'_> {
                 qubits: dag.insert_qargs(&apply_scratch),
                 ..inst.clone()
             };
-            dag.push_back(new_inst).map_err(Into::into)
+            dag.push_back(new_inst)
         };
 
         let mut dag = dag.into_builder();
@@ -353,9 +363,10 @@ impl RoutingTarget {
 ///
 /// Contains `None` when the target had all-to-all connectivity (in which case the two property
 /// methods [coupling_list] and [distance_matrix] also return `None`).
-#[pyclass]
-#[pyo3(name = "RoutingTarget", module = "qiskit._accelerate.sabre")]
+#[cfg(feature = "py")]
+#[pyclass(name = "RoutingTarget", module = "qiskit._accelerate.sabre")]
 pub struct PyRoutingTarget(pub Option<RoutingTarget>);
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyRoutingTarget {
     #[new]
@@ -394,17 +405,9 @@ impl PyRoutingTarget {
     }
 
     #[staticmethod]
-    pub(crate) fn from_target(target: &Target) -> PyResult<Self> {
-        let coupling = match target.coupling_graph() {
-            Ok(coupling) => coupling,
-            Err(TargetCouplingError::AllToAll) => return Ok(Self(None)),
-            Err(e @ TargetCouplingError::MultiQ(_)) => {
-                return Err(TranspilerError::new_err(e.to_string()));
-            }
-        };
-        Ok(Self(Some(RoutingTarget::from_neighbors(
-            Neighbors::from_coupling(&coupling),
-        ))))
+    #[pyo3(name = "from_target")]
+    pub(crate) fn from_py_target(target: &PyTarget) -> PyResult<Self> {
+        Self::from_target(target)
     }
 
     fn coupling_list(&self) -> Option<Vec<[PhysicalQubit; 2]>> {
@@ -420,6 +423,31 @@ impl PyRoutingTarget {
 
     fn distance_matrix<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyArray2<f64>>> {
         self.0.as_ref().map(|target| target.distance.to_pyarray(py))
+    }
+}
+
+#[cfg(feature = "py")]
+impl PyRoutingTarget {
+    pub(crate) fn from_target(target: &Target) -> PyResult<Self> {
+        Ok(PyRoutingTarget(
+            RoutingTarget::from_target(target)
+                .map_err(|err| TranspilerError::new_err(err.to_string()))?,
+        ))
+    }
+}
+
+impl RoutingTarget {
+    pub(crate) fn from_target(target: &Target) -> Result<Option<Self>, TargetCouplingError> {
+        let coupling = match target.coupling_graph() {
+            Ok(coupling) => coupling,
+            Err(TargetCouplingError::AllToAll) => return Ok(None),
+            Err(e @ TargetCouplingError::MultiQ(_)) => {
+                return Err(e);
+            }
+        };
+        Ok(Some(Self::from_neighbors(Neighbors::from_coupling(
+            &coupling,
+        ))))
     }
 }
 
@@ -968,6 +996,7 @@ impl State {
 /// Returns:
 ///     A two-tuple of the newly routed :class:`.DAGCircuit`, and the layout that maps virtual
 ///     qubits to their assigned physical qubits at the *end* of the circuit execution.
+#[cfg(feature = "py")]
 #[pyfunction(name = "sabre_routing")]
 #[pyo3(signature=(dag, target, heuristic, initial_layout, num_trials, seed=None, run_in_parallel=None))]
 pub fn py_sabre_routing(
@@ -981,7 +1010,7 @@ pub fn py_sabre_routing(
 ) -> PyResult<(PyDAGCircuit, NLayout)> {
     sabre_routing(
         dag.try_read()?,
-        target,
+        target.0.as_ref(),
         heuristic,
         initial_layout,
         num_trials,
@@ -995,18 +1024,19 @@ pub fn py_sabre_routing(
             layout,
         )
     })
+    .map_err(Into::into)
 }
 
 pub fn sabre_routing(
     dag: &DAGCircuit,
-    target: &PyRoutingTarget,
+    target: Option<&RoutingTarget>,
     heuristic: &Heuristic,
     initial_layout: &NLayout,
     num_trials: usize,
     seed: Option<u64>,
     run_in_parallel: Option<bool>,
-) -> PyResult<(DAGCircuit, NLayout)> {
-    let Some(target) = target.0.as_ref() else {
+) -> Result<(DAGCircuit, NLayout), DAGError> {
+    let Some(target) = target else {
         // All-to-all coupling.
         return Ok((dag.clone(), initial_layout.clone()));
     };

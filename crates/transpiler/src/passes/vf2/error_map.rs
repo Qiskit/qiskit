@@ -10,8 +10,11 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::IntoPyObjectExt;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyIndexError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use qiskit_circuit::PhysicalQubit;
@@ -34,16 +37,16 @@ use hashbrown::HashMap;
 /// error rates, you should assign both elements of the key to the same
 /// qubit index. If an edge or qubit is ideal and has no error rate, you can
 /// either set it to ``0.0`` explicitly or as ``NaN``.
-#[pyclass(mapping, module = "qiskit._accelerate.error_map")]
+#[cfg_attr(
+    feature = "py",
+    pyclass(mapping, module = "qiskit._accelerate.error_map")
+)]
 #[derive(Clone, Debug)]
 pub struct ErrorMap {
     pub error_map: HashMap<[PhysicalQubit; 2], f64>,
 }
 
-#[pymethods]
 impl ErrorMap {
-    #[new]
-    #[pyo3(signature=(size=None))]
     pub fn new(size: Option<usize>) -> Self {
         match size {
             Some(size) => ErrorMap {
@@ -53,6 +56,16 @@ impl ErrorMap {
                 error_map: HashMap::new(),
             },
         }
+    }
+}
+
+#[cfg(feature = "py")]
+#[pymethods]
+impl ErrorMap {
+    #[new]
+    #[pyo3(signature=(size=None))]
+    pub fn py_new(size: Option<usize>) -> Self {
+        Self::new(size)
     }
 
     /// Initialize a new :class:`~.ErrorMap` instance from an input dictionary
@@ -118,6 +131,7 @@ impl ErrorMap {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "error_map")]
 pub mod error_map_mod {
     #[pymodule_export]

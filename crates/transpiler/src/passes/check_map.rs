@@ -10,19 +10,27 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
+use qiskit_circuit::PhysicalQubit;
+#[cfg(feature = "py")]
+use qiskit_circuit::Qubit;
+use qiskit_circuit::dag_circuit::DAGCircuit;
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::operations::Operation;
-use qiskit_circuit::{PhysicalQubit, Qubit};
 
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::Target;
 
+#[cfg(feature = "py")]
 fn recurse(
     dag: &DAGCircuit,
     target: &Target,
     wire_map: Option<&[Qubit]>,
-) -> PyResult<Option<(String, [u32; 2])>> {
+) -> Option<(String, [u32; 2])> {
     let check_qubits = |qubits: &[Qubit]| -> bool {
         match wire_map {
             Some(wire_map) => {
@@ -55,30 +63,28 @@ fn recurse(
                     })
                     .collect::<Vec<_>>();
 
-                let res = recurse(block, target, Some(&wire_map))?;
+                let res = recurse(block, target, Some(&wire_map));
                 if res.is_some() {
-                    return Ok(res);
+                    return res;
                 }
             }
         } else if qubits.len() == 2 && !check_qubits(qubits) {
-            return Ok(Some((
-                inst.op.name().to_string(),
-                [qubits[0].0, qubits[1].0],
-            )));
+            return Some((inst.op.name().to_string(), [qubits[0].0, qubits[1].0]));
         }
     }
-    Ok(None)
+    None
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "check_map")]
 pub fn py_run_check_map(
     py_dag: &PyDAGCircuit,
-    target: &Target,
+    target: &PyTarget,
 ) -> PyResult<Option<(String, [u32; 2])>> {
     let dag = py_dag.try_read()?;
     if dag.has_control_flow() {
-        recurse(dag, target, None)
+        Ok(recurse(dag, target, None))
     } else {
         Ok(run_check_map(dag, target)
             .map(|(name, qubits)| (name.to_string(), [qubits[0].0, qubits[1].0])))
@@ -106,6 +112,7 @@ pub fn run_check_map<'a>(
         })
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "check_map")]
 pub mod check_map_mod {
     #[pymodule_export]

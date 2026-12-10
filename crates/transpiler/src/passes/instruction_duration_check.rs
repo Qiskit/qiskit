@@ -10,10 +10,15 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
-use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
+use qiskit_circuit::dag_circuit::DAGCircuit;
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::operations::Param;
 use qiskit_circuit::operations::{DelayUnit, OperationRef, StandardInstruction};
 
@@ -28,6 +33,7 @@ pub enum InstructionDurationCheckError {
     NonIntegerDuration,
 }
 
+#[cfg(feature = "py")]
 impl From<InstructionDurationCheckError> for PyErr {
     fn from(value: InstructionDurationCheckError) -> Self {
         match value {
@@ -53,6 +59,7 @@ impl From<InstructionDurationCheckError> for PyErr {
 /// Returns:
 ///     True if rescheduling is required, False otherwise.
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "run_instruction_duration_check", signature=(dag, acquire_align, pulse_align))]
 pub fn py_run_instruction_duration_check(
@@ -110,6 +117,7 @@ pub fn run_instruction_duration_check(
     Ok(false)
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",

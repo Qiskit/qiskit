@@ -15,7 +15,7 @@ use anyhow::Result;
 use crate::commutation_checker::CommutationChecker;
 use crate::commutation_checker::get_standard_commutation_checker;
 use crate::equivalence::EquivalenceLibrary;
-use crate::passes::sabre::route::PyRoutingTarget;
+use crate::passes::sabre::route::RoutingTarget;
 use crate::passes::unitary_synthesis;
 use crate::passes::*;
 use crate::standard_equivalence_library::generate_standard_equivalence_library;
@@ -248,7 +248,7 @@ pub fn routing_stage(
     layout_source: LayoutSource,
 ) -> Result<()> {
     if optimization_level == OptimizationLevel::Level0 {
-        let routing_target = PyRoutingTarget::from_target(target)?;
+        let routing_target = RoutingTarget::from_target(target)?;
         // run_check_map returns Some((gate, qargs)) if the circuit violates the connectivity
         // constraints in the target and returns None if the circuit conforms to the undirected
         // connectivity constraints
@@ -258,7 +258,7 @@ pub fn routing_stage(
                 .expect("a layout pass was already called");
             let (out_dag, final_layout) = sabre::sabre_routing(
                 dag,
-                &routing_target,
+                routing_target.as_ref(),
                 sabre_heuristic,
                 initial_layout,
                 5,
@@ -326,7 +326,7 @@ pub fn translation_stage(
     }
     if !check_direction_target(dag, target) {
         fix_direction_target(dag, target)?;
-        if gates_missing_from_target(dag, target)?
+        if gates_missing_from_target(dag, target)
             && let Some(out_dag) =
                 run_basis_translator(dag, equiv_lib, 0, Some(target), None).unwrap()
         {
@@ -365,7 +365,7 @@ pub fn optimization_stage(
             size = new_size;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             run_inverse_cancellation_standard_gates(dag);
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             new_depth = Some(dag.depth(false)?);
@@ -394,7 +394,7 @@ pub fn optimization_stage(
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             new_depth = Some(dag.depth(false)?);
@@ -421,7 +421,7 @@ pub fn optimization_stage(
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
-            if gates_missing_from_target(dag, target)? {
+            if gates_missing_from_target(dag, target) {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
             continue_loop = min_state.update_with(dag);
@@ -458,7 +458,7 @@ pub fn optimization_stage(
 
 #[inline]
 pub fn get_sabre_heuristic(target: &Target) -> Result<sabre::Heuristic> {
-    Ok(sabre::Heuristic::new(
+    sabre::Heuristic::new(
         None,
         None,
         None,
@@ -470,7 +470,8 @@ pub fn get_sabre_heuristic(target: &Target) -> Result<sabre::Heuristic> {
         vec![0.5 / target.num_qubits.unwrap_or(20) as f64],
         sabre::SetScaling::Constant,
     )
-    .with_decay(0.001, 5)?)
+    .with_decay(0.001, 5)
+    .ok_or_else(|| anyhow::anyhow!("decay reset interval cannot be zero"))
 }
 
 /// A transpilation function for Rust native circuits for use in the C API. This will not cover
@@ -492,6 +493,7 @@ pub fn transpile(
         approximation: unitary_synthesis::Approximation::from_py_approximation_degree(
             approximation_degree,
         ),
+        #[cfg(feature = "py")]
         run_python_decomposers: false,
         ..Default::default()
     });
