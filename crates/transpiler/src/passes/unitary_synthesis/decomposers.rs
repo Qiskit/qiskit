@@ -39,6 +39,8 @@ use pyo3::prelude::*;
 #[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict};
 
+#[cfg(feature = "py")]
+use super::Approximation;
 use super::{
     DecompositionDirection2q, NormalizedFidelity, QpuConstraint, QpuConstraintKind,
     UnitarySynthesisConfig, UsePulseOptimizer,
@@ -117,10 +119,10 @@ impl ContinuousPauliConstructor {
             )?),
             #[cfg(feature = "py")]
             RXXEquivalent::CustomPython(ref gate) => Python::attach(|py| {
-                Ok(TwoQubitControlledUDecomposer::new_inner(
+                TwoQubitControlledUDecomposer::new_inner(
                     RXXEquivalent::CustomPython(gate.clone_ref(py)),
                     self.euler.as_str(),
-                )?)
+                )
             }),
         }
     }
@@ -282,7 +284,8 @@ impl Decomposer2qConstructor {
                     ("approximate", constructor.is_approximate),
                     ("use_dag", false),
                 ]
-                .into_py_dict(py)?
+                .into_py_dict(py)
+                .map_err(UnitarySynthesisError::XXDecomposer)?
                 .unbind();
                 Ok(Decomposer2q::DiscretePauli {
                     decomposer: constructor.decomposer.clone(),
@@ -326,17 +329,14 @@ impl Decomposer2q {
         match self {
             Self::ContinuousPauli(decomposer) => Ok(decomposer.call_inner(matrix, None)?),
             #[cfg(feature = "py")]
-            Self::DiscretePauli { decomposer, kwargs } => Python::attach(|py| {
+            Self::DiscretePauli { decomposer, kwargs } => Python::attach(|py| -> PyResult<_> {
                 let circuit = decomposer
                     .bind(py)
                     .call((matrix.to_pyarray(py),), Some(kwargs.bind(py)))?
                     .getattr(intern!(py, "_data"))?
                     .cast_into::<PyCircuitData>()?;
-                circuit_to_2q_sequence(&circuit.borrow()).ok_or_else(|| {
-                    UnitarySynthesisError::PyGate(PyTypeError::new_err(
-                        "unexpected parameter found",
-                    ))
-                })
+                circuit_to_2q_sequence(&circuit.borrow())
+                    .ok_or_else(|| PyTypeError::new_err("unexpected parameter found"))
             })
             .map_err(UnitarySynthesisError::PyGate),
             Self::StaticKak {

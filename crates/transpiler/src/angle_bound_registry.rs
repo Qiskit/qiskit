@@ -41,21 +41,31 @@ impl CallbackType {
     fn call(&self, angles: &[f64], qubits: &[PhysicalQubit]) -> CallbackResult<DAGCircuit> {
         match self {
             #[cfg(feature = "py")]
+            call @ Self::Python(..) => call.py_call(angles, qubits).map(|dag| dag.into_inner()),
+            Self::Native(inner) => Ok(inner(angles, qubits)),
+        }
+    }
+
+    #[cfg(feature = "py")]
+    fn py_call(&self, angles: &[f64], qubits: &[PhysicalQubit]) -> PyResult<PyDAGCircuit> {
+        match self {
             Self::Python(inner) => {
                 let qubits: Vec<usize> = qubits.iter().map(|x| x.index()).collect();
                 Python::attach(|py| {
                     inner
                         .bind(py)
                         .call1((angles, qubits))?
-                        .cast_into::<PyDAGCircuit>()
+                        .extract::<PyDAGCircuit>()
                         .map_err(PyErr::from)
-                        // Since there is currently no other way of safely obtaining
-                        // the owned DAGCircuit object. We will explicitly clone the
-                        // DAG obtained in Python.
-                        .map(|dag| dag.borrow().try_read().cloned())?
                 })
             }
-            Self::Native(inner) => Ok(inner(angles, qubits)),
+            call @ Self::Native(..) => Ok(PyDAGCircuit::from_dagcircuit(
+                call.call(angles, qubits)?,
+                None,
+                None,
+                None,
+                None,
+            )),
         }
     }
 }
@@ -85,9 +95,9 @@ impl PyWrapAngleRegistry {
         name: &str,
         angles: Vec<f64>,
         qubits: Vec<PhysicalQubit>,
-    ) -> PyResult<Option<PyDAGCircuit>> {
+    ) -> PyResult<PyDAGCircuit> {
         match self.0.registry.get(name) {
-            Some(callback) => Some(callback.call(angles, qubits)).transpose(),
+            Some(callback) => callback.py_call(&angles, &qubits),
             None => Err(PyKeyError::new_err(format!(
                 "Name '{name}' not in WrapAngleRegistry"
             ))),

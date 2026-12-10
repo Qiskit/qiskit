@@ -11,9 +11,15 @@
 // that they have been altered from the originals.
 
 #[cfg(feature = "py")]
+use hashbrown::HashSet;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
+use qiskit_util::IndexMap;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
+#[cfg(feature = "py")]
+use qiskit_circuit::NoBlocks;
 #[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
 #[cfg(feature = "py")]

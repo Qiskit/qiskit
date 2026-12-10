@@ -321,20 +321,21 @@ impl Heuristic {
     /// heuristic, or it's highly unlikely that Sabre will be able to make any progress.
     #[pyo3(name = "with_basic")]
     pub fn py_with_basic(&self, weight: f64, scale: SetScaling) -> Self {
-        Self::with_basic(weight, scale)
+        self.with_basic(weight, scale)
     }
 
     /// Set the layer weights of the ``lookahead`` heuristic.  The weight here should typically be
     /// less than that of ``basic``.  The number of weights dictates the number of layers.
     #[pyo3(name = "with_lookahead")]
     pub fn py_with_lookahead(&self, weights: Vec<f64>, scale: SetScaling) -> Self {
-        Self::with_lookahead(weights, scale)
+        self.with_lookahead(weights, scale)
     }
 
     /// Set the multiplier increment and reset interval of the decay heuristic.  The reset interval
     /// must be non-zero.
-    pub fn with_decay(&self, increment: f64, reset: usize) -> PyResult<Self> {
-        Self::with_decay(increment, reset)
+    #[pyo3(name = "with_decay")]
+    pub fn py_with_decay(&self, increment: f64, reset: usize) -> PyResult<Self> {
+        self.with_decay(increment, reset)
             .ok_or_else(|| PyValueError::new_err("decay reset interval cannot be zero"))
     }
 

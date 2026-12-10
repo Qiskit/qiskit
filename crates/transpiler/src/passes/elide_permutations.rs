@@ -19,7 +19,7 @@ use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
 #[cfg(feature = "py")]
-use qiskit_circuit::operations::Operation;
+use qiskit_circuit::operations::{Operation, Param};
 use qiskit_circuit::operations::{OperationRef, StandardGate};
 use qiskit_circuit::{BlocksMode, Qubit, VarsMode};
 
