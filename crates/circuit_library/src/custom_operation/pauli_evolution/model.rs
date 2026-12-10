@@ -168,7 +168,7 @@ impl PauliEvolution {
         let mut matrix = operators
             .next()
             .expect("should have an operator")
-            .to_matrix();
+            .to_matrix()?;
 
         for operator in operators {
             let next = operator.to_matrix()?;
