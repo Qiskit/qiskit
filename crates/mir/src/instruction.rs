@@ -142,12 +142,12 @@ impl MirInstruction {
     ///
     /// Pauli operations must have no arguments.
     /// [PauliRotation](crate::ops::pbc::PauliRotation) must have no returns, while
-    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) may have at most one return.
+    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) must have exactly one return.
     fn verify_pauli_op(
         &self,
         paulis: &PauliString,
         resource_table: &ResourceTable,
-        max_returns: u32,
+        len_returns: u32,
     ) -> Result<(), InstructionVerificationError> {
         // Walk the QidList and check all Qids exist in the ResourceTable, are
         // not Abstract, and collect the total number.
@@ -168,11 +168,11 @@ impl MirInstruction {
             });
         }
 
-        // Ensure args is empty and returns is at most max_returns
-        if !self.args().is_empty() || self.returns().len() as u32 > max_returns {
+        // Ensure args is empty and returns is len_returns
+        if !self.args().is_empty() || self.returns().len() as u32 != len_returns {
             return Err(InstructionVerificationError::OperandCountMismatch {
                 expected_args: 0,
-                expected_returns: max_returns,
+                expected_returns: len_returns,
                 found_args: self.args().len() as u32,
                 found_returns: self.returns().len() as u32,
             });
@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn test_pauli_op_operand_counts() {
         // MirInstruction::verify() should enforce PauliRotation and PauliMeasure
-        // have no args, and either no returns or at most one return for PauliMeasure.
+        // have no args, and either no returns for PauliRotation or one return for PauliMeasure.
         let mut resource_table = ResourceTable::new(QidSpace::Virtual);
         let mut symbol_table = SymbolTable::default();
         let qid = resource_table.add_qid(QidInfo::base(1)).unwrap();
