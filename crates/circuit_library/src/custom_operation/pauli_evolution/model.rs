@@ -159,26 +159,23 @@ impl PauliEvolution {
     ///
     /// # Errors
     ///
-    /// Returns an error if `time` isn't evaluated or the `operator` can't be
+    /// Returns an error if `time` isn't evaluated or an `operator` can't be
     /// expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
-        dbg!(&self.time);
         let time = evaluate_time(self.time())?;
 
-        let first = self
-            .operators()
-            .first()
+        let mut operators = self.operators().iter();
+        let mut matrix = operators
+            .next()
             .expect("should have an operator")
-            .clone();
+            .to_matrix();
 
-        let sum = self
-            .operators()
-            .iter()
-            .skip(1)
-            .fold(first, |sum, o| sum + o);
+        for operator in operators {
+            let next = operator.to_matrix()?;
+            let next = evolve_matrix(&next, time);
+            matrix = matrix.dot(&next);
+        }
 
-        let matrix = sum.to_matrix().map_err(PauliEvolutionError::from)?;
-        let matrix = evolve_matrix(&matrix, time);
         Ok(matrix)
     }
 
@@ -320,9 +317,9 @@ fn evaluate_time(time: &Param) -> Result<f64> {
 }
 
 fn evaluate_time_expr(time: &ParameterExpression) -> Result<f64> {
-    const IS_STRICT: bool = true;
+    const STRICT: bool = true;
 
-    match time.try_to_value(IS_STRICT) {
+    match time.try_to_value(STRICT) {
         Ok(Value::Real(time)) => Ok(time),
         _ => Err(PauliEvolutionError::TimeNotEvaluated),
     }
