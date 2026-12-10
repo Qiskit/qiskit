@@ -2192,6 +2192,7 @@ impl PyTarget {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod target {
     #[pymodule_export]
