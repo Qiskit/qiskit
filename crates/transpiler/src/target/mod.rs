@@ -21,16 +21,16 @@ mod qubit_properties;
 
 pub use builder::TargetBuilder;
 pub use errors::TargetError;
-use foldhash::fast::RandomState;
 pub use instruction_properties::InstructionProperties;
-use pyo3::types::IntoPyDict;
+use pyo3::types::{IntoPyDict, PyIterator};
 pub use qargs::{Qargs, QargsRef};
 pub use qubit_properties::QubitProperties;
 
+use std::ops::{Deref, DerefMut};
 use std::{ops::Index, sync::OnceLock};
 
-use hashbrown::HashMap;
-use hashbrown::HashSet;
+use hashbrown::HashMap as _HashMap;
+use hashbrown::HashSet as _HashSet;
 use pyo3::{
     IntoPyObjectExt,
     exceptions::{PyAttributeError, PyIndexError, PyKeyError},
@@ -52,6 +52,9 @@ use qiskit_circuit::packed_instruction::PackedOperation;
 
 use crate::TranspilerError;
 use bounds::AngleBound;
+
+type HashMap<K, V> = _HashMap<K, V>;
+type HashSet<I> = _HashSet<I>;
 
 /// Represents a Qiskit `Gate` object or a Variadic instruction.
 /// Keeps a reference to its Python instance for caching purposes.
@@ -258,24 +261,41 @@ memory.
     name = "BaseTarget",
     module = "qiskit._accelerate.target"
 )]
+#[derive(Debug, Clone)]
+pub struct PyTarget {
+    inner: Target,
+    gate_map: OnceLock<Py<PyDict>>,
+    non_global_basis: OnceLock<Py<PyList>>,
+    non_global_basis_strict: OnceLock<Py<PyList>>,
+}
+
+impl Deref for PyTarget {
+    type Target = Target;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for PyTarget {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.gate_map.take();
+        self.non_global_basis.take();
+        self.non_global_basis_strict.take();
+        &mut self.inner
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Target {
-    #[pyo3(get, set)]
     pub description: Option<String>,
-    #[pyo3(get)]
     pub num_qubits: Option<u32>,
     pub dt: Option<f64>,
-    #[pyo3(get, set)]
     pub granularity: u32,
-    #[pyo3(get, set)]
     pub min_length: u32,
-    #[pyo3(get, set)]
     pub pulse_alignment: u32,
-    #[pyo3(get, set)]
     pub acquire_alignment: u32,
-    #[pyo3(get, set)]
     pub qubit_properties: Option<Vec<QubitProperties>>,
-    #[pyo3(get, set)]
     pub concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
     gate_map: IndexMap<String, TargetProperties>,
     global_operations: HashMap<u32, HashSet<String>>,
@@ -289,7 +309,7 @@ pub struct Target {
 }
 
 #[pymethods]
-impl Target {
+impl PyTarget {
     /// Create a new ``Target`` object
     ///
     /// Args:
@@ -331,8 +351,7 @@ impl Target {
     ///        defined and the value of ``num_qubits`` differs from the length of
     ///        ``qubit_properties``.
     #[new]
-    #[pyo3(
-        signature = (
+    #[pyo3(signature = (
         description = None,
         num_qubits = 0,
         dt = None,
@@ -343,7 +362,8 @@ impl Target {
         qubit_properties = None,
         concurrent_measurements = None,
     ))]
-    fn py_new(
+    fn new(
+        py: Python,
         description: Option<String>,
         num_qubits: Option<u32>,
         dt: Option<f64>,
@@ -384,7 +404,90 @@ impl Target {
                 builder = builder.concurrent_measurements(measurements);
             }
         }
-        Ok(builder.build()?)
+        Ok(Self {
+            gate_map: PyDict::new(py).unbind().into(),
+            inner: builder.build()?,
+            non_global_basis: Default::default(),
+            non_global_basis_strict: Default::default(),
+        })
+    }
+
+    #[getter]
+    fn get_description(&self) -> Option<&str> {
+        self.inner.description.as_deref()
+    }
+
+    #[getter]
+    fn get_num_qubits(&self) -> Option<u32> {
+        self.inner.num_qubits
+    }
+
+    #[getter]
+    fn get_granularity(&self) -> u32 {
+        self.inner.granularity
+    }
+    #[getter]
+    fn get_min_length(&self) -> u32 {
+        self.inner.min_length
+    }
+    #[getter]
+    fn get_pulse_alignment(&self) -> u32 {
+        self.inner.pulse_alignment
+    }
+    #[getter]
+    fn get_acquire_alignment(&self) -> u32 {
+        self.inner.acquire_alignment
+    }
+    #[getter]
+    fn get_qubit_properties(&self) -> Option<Vec<QubitProperties>> {
+        self.inner.qubit_properties.clone()
+    }
+    #[getter]
+    fn get_concurrent_measurements(&self) -> Option<Vec<Vec<PhysicalQubit>>> {
+        self.inner.concurrent_measurements.clone()
+    }
+
+    #[setter]
+    fn set_description(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.description = obj.extract()?;
+        Ok(())
+    }
+
+    #[setter]
+    fn set_num_qubits(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.num_qubits = obj.extract()?;
+        Ok(())
+    }
+
+    #[setter]
+    fn set_granularity(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.granularity = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_min_length(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.min_length = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_pulse_alignment(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.pulse_alignment = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_acquire_alignment(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.acquire_alignment = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_qubit_properties(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.qubit_properties = obj.extract()?;
+        Ok(())
+    }
+    #[setter]
+    fn set_concurrent_measurements(&mut self, obj: Bound<PyAny>) -> PyResult<()> {
+        self.inner.concurrent_measurements = obj.extract()?;
+        Ok(())
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.
@@ -405,31 +508,68 @@ impl Target {
     ///     AttributeError: If gate is already in map
     ///     TranspilerError: If an operation class is passed in for ``instruction`` and no name
     ///         is specified or ``properties`` is set.
-    #[pyo3(name="add_instruction", signature = (instruction, properties=None, name=None, angle_bounds=None))]
-    fn py_add_instruction(
+    #[pyo3(signature = (instruction, properties=None, name=None, angle_bounds=None))]
+    fn add_instruction(
         &mut self,
+        py: Python,
         instruction: TargetOperation,
-        properties: Option<IndexMap<Qargs, Option<InstructionProperties>>>,
-        name: Option<String>,
+        properties: Option<Py<PyDict>>,
+        name: Option<&str>,
         angle_bounds: Option<SmallVec<[Option<[f64; 2]>; 3]>>,
     ) -> PyResult<()> {
-        let Some(name) = name.or_else(|| instruction.name().map(|s| s.to_owned())) else {
-            return Err(TranspilerError::new_err(
-                "A name must be specified when defining a supported global operation by class.",
-            ));
+        let new_name: String = match &instruction {
+            TargetOperation::Normal(normal_operation) => {
+                if let Some(name) = name {
+                    name.to_string()
+                } else {
+                    normal_operation.operation.name().to_string()
+                }
+            }
+            TargetOperation::Variadic(_) => {
+                if name.is_none() {
+                    return Err(TranspilerError::new_err(
+                        "A name must be specified when defining a supported global operation by class.",
+                    ));
+                }
+                if properties.is_some() {
+                    return Err(TranspilerError::new_err(
+                        "An instruction added globally by class can't have properties set.",
+                    ));
+                }
+                name.unwrap().to_string()
+            }
         };
-        // It's actually _required_ to pass `name` to this inner (private) Rust method, but for
-        // slightly awkward code-organisation reasons, this Rust object defines the base-class
-        // interface, so its function signature needs to match what Python-space wants.
-        if self.gate_map.contains_key(&name) {
+
+        let generate_default_props = || IndexMap::from_iter([(Qargs::Global, None)]);
+        let properties_extract: IndexMap<Qargs, Option<InstructionProperties>> =
+            if instruction.is_variadic() {
+                generate_default_props()
+            } else if let Some(properties) = &properties {
+                properties.extract(py)?
+            } else {
+                generate_default_props()
+            };
+
+        if self.inner.contains_key(&new_name) {
             return Err(PyAttributeError::new_err(format!(
-                "Instruction {name} is already in the target"
+                "Instruction {new_name} is already in the target"
             )));
         }
-        let props_map = properties.unwrap_or_else(|| IndexMap::from_iter([(Qargs::Global, None)]));
-
-        self.inner_add_instruction(name, instruction, props_map, angle_bounds)
-            .map_err(|err| TranspilerError::new_err(err.to_string()))?;
+        self.inner.inner_add_instruction(
+            new_name.clone(),
+            instruction,
+            properties_extract,
+            angle_bounds,
+        )?;
+        let properties = if let Some(properties) = properties {
+            properties
+        } else {
+            [(Qargs::Global, None::<InstructionProperties>)]
+                .into_py_dict(py)?
+                .unbind()
+        };
+        self.get_py_gate_map_bound(py)?
+            .set_item(new_name, properties)?;
         Ok(())
     }
 
@@ -441,15 +581,20 @@ impl Target {
     ///     properties (InstructionProperties): The properties to set for this instruction
     /// Raises:
     ///     KeyError: If ``instruction`` or ``qarg`` are not in the target
-    #[pyo3(name = "update_instruction_properties", signature = (instruction, qargs, properties))]
-    fn py_update_instruction_properties(
+    #[pyo3(signature = (instruction, qargs, properties))]
+    fn update_instruction_properties(
         &mut self,
+        py: Python,
         instruction: String,
         qargs: Qargs,
         properties: Option<InstructionProperties>,
     ) -> PyResult<()> {
-        self.update_instruction_properties(&instruction, &qargs, properties)
-            .map_err(|err| PyKeyError::new_err(err.to_string()))
+        self.inner
+            .update_instruction_properties(&instruction, &qargs, properties.clone())?;
+        self.get_py_gate_map_bound(py)?
+            .get_item(&instruction)?
+            .unwrap()
+            .set_item(&qargs, properties)
     }
 
     /// Get the qargs for a given operation name
@@ -458,11 +603,17 @@ impl Target {
     ///     operation (str): The operation name to get qargs for
     /// Returns:
     ///     list: The list of qargs the gate instance applies to.
-    #[pyo3(name = "qargs_for_operation_name")]
-    pub fn py_qargs_for_operation_name(&self, operation: &str) -> PyResult<Option<Vec<&Qargs>>> {
-        match self.qargs_for_operation_name(operation) {
-            Ok(option_set) => Ok(option_set.map(|qargs| qargs.collect())),
-            Err(e) => Err(PyKeyError::new_err(e.to_string())),
+    fn qargs_for_operation_name<'py>(
+        &self,
+        py: Python<'py>,
+        operation: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let gate_map = self.get_py_gate_map_bound(py)?;
+        let gate_result = gate_map.as_any().get_item(operation)?;
+        if gate_result.contains(py.None())? {
+            Ok(py.None().into_bound(py))
+        } else {
+            gate_result.call_method0("keys")
         }
     }
 
@@ -475,13 +626,12 @@ impl Target {
     ///     qiskit.circuit.Instruction: The Instruction instance corresponding to the
     ///     name. This also can also be the class for globally defined variable with
     ///     operations.
-    #[pyo3(name = "operation_from_name")]
-    pub fn py_operation_from_name<'py>(
+    fn operation_from_name<'py>(
         &'py self,
         py: Python<'py>,
         instruction: &str,
     ) -> PyResult<Bound<'py, PyAny>> {
-        match self.operation_from_name(instruction) {
+        match self.inner.operation_from_name(instruction) {
             Some(op) => op.into_bound_py_any(py),
             None => Err(PyKeyError::new_err(format!(
                 "Instruction {instruction} not in target"
@@ -503,14 +653,14 @@ impl Target {
     ///
     /// Raises:
     ///     KeyError: If qargs is not in target
-    #[pyo3(name = "operations_for_qargs", signature=(qargs, /))]
-    pub fn py_operations_for_qargs(&self, py: Python, qargs: Qargs) -> PyResult<Vec<Py<PyAny>>> {
+    #[pyo3(signature=(qargs, /))]
+    fn operations_for_qargs(&self, py: Python, qargs: Qargs) -> PyResult<Vec<Py<PyAny>>> {
         // Move to rust native once Gates are in rust
         Ok(self
-            .py_operation_names_for_qargs(qargs)?
+            .operation_names_for_qargs(qargs)?
             .into_iter()
             .map(|x| {
-                self.gate_map[x]
+                self.inner.gate_map[x]
                     .instruction
                     .into_pyobject(py)
                     .as_ref()
@@ -533,11 +683,52 @@ impl Target {
     ///
     /// Raises:
     ///     KeyError: If ``qargs`` is not in target
-    #[pyo3(name = "operation_names_for_qargs", signature=(qargs, /))]
-    pub fn py_operation_names_for_qargs(&self, qargs: Qargs) -> PyResult<HashSet<&str>> {
-        match self.operation_names_for_qargs(&qargs) {
-            Ok(set) => Ok(set),
-            Err(e) => Err(PyKeyError::new_err(e.to_string())),
+    #[pyo3(signature=(qargs, /))]
+    fn operation_names_for_qargs(&self, qargs: Qargs) -> PyResult<HashSet<&str>> {
+        Ok(self.inner.operation_names_for_qargs(&qargs)?)
+    }
+
+    #[pyo3(signature=(strict_direction = false))]
+    /// Return the non-global operation names for the target
+    ///
+    /// The non-global operations are those in the target which don't apply
+    /// on all qubits (for single qubit operations) or all multi-qubit qargs
+    /// (for multi-qubit operations).
+    ///
+    /// Args:
+    ///     strict_direction (bool): If set to ``True`` the multi-qubit
+    ///         operations considered as non-global respect the strict
+    ///         direction (or order of qubits in the qargs is significant). For
+    ///         example, if ``cx`` is defined on ``(0, 1)`` and ``ecr`` is
+    ///         defined over ``(1, 0)`` by default neither would be considered
+    ///         non-global, but if ``strict_direction`` is set ``True`` both
+    ///         ``cx`` and ``ecr`` would be returned.
+    ///
+    /// Returns:
+    ///     List[str]: A list of operation names for operations that aren't global in this target
+    fn get_non_global_operation_names(
+        &self,
+        py: Python<'_>,
+        strict_direction: bool,
+    ) -> PyResult<&Py<PyList>> {
+        if strict_direction {
+            if let Some(list) = self.non_global_basis_strict.get() {
+                Ok(list)
+            } else {
+                let list = PyList::new(
+                    py,
+                    self.inner.get_non_global_operation_names(strict_direction),
+                )?;
+                Ok(self.non_global_basis_strict.get_or_init(|| list.unbind()))
+            }
+        } else if let Some(list) = self.non_global_basis.get() {
+            Ok(list)
+        } else {
+            let list = PyList::new(
+                py,
+                self.inner.get_non_global_operation_names(strict_direction),
+            )?;
+            Ok(self.non_global_basis.get_or_init(|| list.unbind()))
         }
     }
 
@@ -603,10 +794,9 @@ impl Target {
     /// Returns:
     ///     bool: Returns ``True`` if the instruction is supported and ``False`` if it isn't.
     #[pyo3(
-        name = "instruction_supported",
         signature = (operation_name=None, qargs=Qargs::Global, operation_class=None, parameters=None, check_angle_bounds=true)
     )]
-    pub fn py_instruction_supported(
+    fn instruction_supported(
         &self,
         operation_name: Option<String>,
         qargs: Qargs,
@@ -615,14 +805,14 @@ impl Target {
         check_angle_bounds: bool,
     ) -> PyResult<bool> {
         let mut qargs = qargs;
-        let num_qubits = if let Some(num_qubits) = self.num_qubits {
+        let num_qubits = if let Some(num_qubits) = self.inner.num_qubits {
             num_qubits
         } else {
             qargs = Qargs::Global;
             0
         };
         if let Some(operation_class) = operation_class {
-            for (_, obj) in self.gate_map.iter() {
+            for (_, obj) in self.inner.gate_map.iter() {
                 match &obj.instruction {
                     TargetOperation::Variadic(variable) => {
                         if !operation_class.eq(variable)? {
@@ -665,7 +855,7 @@ impl Target {
             }
             Ok(false)
         } else if let Some(operation_name) = operation_name {
-            Ok(self.instruction_supported(
+            Ok(self.inner.instruction_supported(
                 &operation_name,
                 &qargs,
                 parameters.as_deref().unwrap_or_default(),
@@ -709,9 +899,9 @@ impl Target {
     ///         :attr:`~qiskit.transpiler.Target.instructions` you would set this to be ``2``.
     /// Returns:
     ///     InstructionProperties: The instruction properties for the specified instruction tuple
-    pub fn instruction_properties(&self, index: usize) -> PyResult<Option<InstructionProperties>> {
+    fn instruction_properties(&self, index: usize) -> PyResult<Option<InstructionProperties>> {
         let mut index_counter = 0;
-        for (_, props_map) in self.gate_map.iter() {
+        for (_, props_map) in self.inner.gate_map.iter() {
             let gate_map_oper = props_map.properties.values();
             for inst_props in gate_map_oper {
                 if index_counter == index {
@@ -725,26 +915,22 @@ impl Target {
         )))
     }
 
-    /// Return the non-global operation names for the target
-    ///
-    /// The non-global operations are those in the target which don't apply
-    /// on all qubits (for single qubit operations) or all multi-qubit qargs
-    /// (for multi-qubit operations).
-    ///
-    /// Args:
-    ///     strict_direction (bool): If set to ``True`` the multi-qubit
-    ///         operations considered as non-global respect the strict
-    ///         direction (or order of qubits in the qargs is significant). For
-    ///         example, if ``cx`` is defined on ``(0, 1)`` and ``ecr`` is
-    ///         defined over ``(1, 0)`` by default neither would be considered
-    ///         non-global, but if ``strict_direction`` is set ``True`` both
-    ///         ``cx`` and ``ecr`` would be returned.
-    ///
-    /// Returns:
-    ///     List[str]: A list of operation names for operations that aren't global in this target
-    #[pyo3(name = "_get_non_global_operation_names", signature = (/, strict_direction=false,))]
-    fn py_get_non_global_operation_names(&self, strict_direction: bool) -> Vec<&str> {
-        self.get_non_global_operation_names(strict_direction)
+    // TODO: Add flag for custom tests
+    /// Private method for development purposes only
+    fn _raw_operation_from_name(&self, py: Python, name: &str) -> PyResult<Py<PyAny>> {
+        if let Some(gate) = self.inner.gate_map.get(name) {
+            match &gate.instruction {
+                TargetOperation::Normal(normal_operation) => create_py_op(
+                    py,
+                    normal_operation.op(),
+                    normal_operation.parameters().cloned(),
+                    normal_operation.label(),
+                ),
+                TargetOperation::Variadic(py_op) => Ok(py_op.clone_ref(py)),
+            }
+        } else {
+            Ok(py.None())
+        }
     }
 
     // Instance attributes
@@ -752,19 +938,18 @@ impl Target {
     /// The dt attribute.
     #[getter(_dt)]
     fn get_dt(&self) -> Option<f64> {
-        self.dt
+        self.inner.dt
     }
 
     #[setter(_dt)]
     fn set_dt(&mut self, dt: Option<f64>) {
-        self.dt = dt
+        self.inner.dt = dt
     }
 
     /// The set of qargs in the target.
     #[getter]
-    #[pyo3(name = "qargs")]
-    fn py_qargs(&self, py: Python) -> PyResult<Py<PyAny>> {
-        if let Some(qargs) = self.qargs() {
+    fn qargs(&self, py: Python) -> PyResult<Py<PyAny>> {
+        if let Some(qargs) = self.inner.qargs() {
             let set = PySet::new(py, qargs)?;
             Ok(set.into_any().unbind())
         } else {
@@ -779,10 +964,9 @@ impl Target {
     /// ``(class, None)`` where class is the actual operation class that
     /// is globally defined.
     #[getter]
-    #[pyo3(name = "instructions")]
-    pub fn py_instructions(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+    fn instructions(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
         let list = PyList::empty(py);
-        for (inst, qargs) in self._instructions() {
+        for (inst, qargs) in self.inner._instructions() {
             let out_inst = match inst {
                 TargetOperation::Normal(op) => {
                     create_py_op(py, op.op(), op.parameters().cloned(), op.label())?
@@ -795,51 +979,50 @@ impl Target {
     }
     /// Get the operation names in the target.
     #[getter]
-    #[pyo3(name = "operation_names")]
-    fn py_operation_names(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        Ok(PyList::new(py, self.operation_names())?.unbind())
+    fn operation_names<'py>(&'py self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.get_py_gate_map_bound(py)?.call_method0("keys")
     }
 
     /// Get the operation objects in the target.
     #[getter]
-    #[pyo3(name = "operations")]
-    fn py_operations(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        Ok(PyList::new(py, self.gate_map.values().map(|op| &op.instruction))?.unbind())
+    fn operations(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        Ok(PyList::new(py, self.inner.gate_map.values().map(|op| &op.instruction))?.unbind())
     }
 
     /// Returns a sorted list of physical qubits.
     #[getter]
-    #[pyo3(name = "physical_qubits")]
-    fn py_physical_qubits(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
-        Ok(PyList::new(py, self.physical_qubits())?.unbind())
+    fn physical_qubits(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        Ok(PyList::new(py, self.inner.physical_qubits())?.unbind())
     }
 
     // Magic methods:
 
     fn __len__(&self) -> PyResult<usize> {
-        Ok(self.gate_map.len())
+        Ok(self.inner.len())
     }
 
     fn __getstate__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let result_list = PyDict::new(py);
-        result_list.set_item("description", self.description.clone())?;
-        result_list.set_item("num_qubits", self.num_qubits)?;
-        result_list.set_item("dt", self.dt)?;
-        result_list.set_item("granularity", self.granularity)?;
-        result_list.set_item("min_length", self.min_length)?;
-        result_list.set_item("pulse_alignment", self.pulse_alignment)?;
-        result_list.set_item("acquire_alignment", self.acquire_alignment)?;
-        result_list.set_item("qubit_properties", self.qubit_properties.clone())?;
+        result_list.set_item("description", self.inner.description.clone())?;
+        result_list.set_item("num_qubits", self.inner.num_qubits)?;
+        result_list.set_item("dt", self.inner.dt)?;
+        result_list.set_item("granularity", self.inner.granularity)?;
+        result_list.set_item("min_length", self.inner.min_length)?;
+        result_list.set_item("pulse_alignment", self.inner.pulse_alignment)?;
+        result_list.set_item("acquire_alignment", self.inner.acquire_alignment)?;
+        result_list.set_item("qubit_properties", self.inner.qubit_properties.clone())?;
         result_list.set_item(
             "concurrent_measurements",
-            self.concurrent_measurements.clone(),
+            self.inner.concurrent_measurements.clone(),
         )?;
+        let bound_map = self.get_py_gate_map_bound(py)?;
         let gate_map: Vec<(String, Bound<PyDict>)> = self
+            .inner
             .gate_map
             .iter()
             .map(|entry| -> PyResult<_> {
                 let entry_dict = PyDict::new(py);
-                entry_dict.set_item("properties", entry.1.properties.clone())?;
+                entry_dict.set_item("properties", bound_map.get_item(entry.0)?)?;
                 entry_dict.set_item("instruction", &entry.1.instruction)?;
                 entry
                     .1
@@ -853,44 +1036,43 @@ impl Target {
             })
             .collect::<PyResult<_>>()?;
         result_list.set_item("gate_map", gate_map.into_py_dict(py)?)?;
-        result_list.set_item("global_operations", self.global_operations.clone())?;
-        result_list.set_item("qarg_gate_map", self.qarg_gate_map.clone())?;
+        result_list.set_item("global_operations", self.inner.global_operations.clone())?;
+        result_list.set_item("qarg_gate_map", self.inner.qarg_gate_map.clone())?;
         Ok(result_list.unbind())
     }
 
     fn __setstate__(&mut self, state: Bound<PyDict>) -> PyResult<()> {
-        self.description = state
+        self.inner.description = state
             .get_item("description")?
             .unwrap()
             .extract::<Option<String>>()?;
-        self.num_qubits = state
+        self.inner.num_qubits = state
             .get_item("num_qubits")?
             .unwrap()
             .extract::<Option<u32>>()?;
-        self.dt = state.get_item("dt")?.unwrap().extract::<Option<f64>>()?;
-        self.granularity = state.get_item("granularity")?.unwrap().extract::<u32>()?;
-        self.min_length = state.get_item("min_length")?.unwrap().extract::<u32>()?;
-        self.pulse_alignment = state
+        self.inner.dt = state.get_item("dt")?.unwrap().extract::<Option<f64>>()?;
+        self.inner.granularity = state.get_item("granularity")?.unwrap().extract::<u32>()?;
+        self.inner.min_length = state.get_item("min_length")?.unwrap().extract::<u32>()?;
+        self.inner.pulse_alignment = state
             .get_item("pulse_alignment")?
             .unwrap()
             .extract::<u32>()?;
-        self.acquire_alignment = state
+        self.inner.acquire_alignment = state
             .get_item("acquire_alignment")?
             .unwrap()
             .extract::<u32>()?;
-        self.qubit_properties = state
+        self.inner.qubit_properties = state
             .get_item("qubit_properties")?
             .unwrap()
             .extract::<Option<Vec<QubitProperties>>>()?;
-        self.concurrent_measurements = state
+        self.inner.concurrent_measurements = state
             .get_item("concurrent_measurements")?
             .unwrap()
             .extract::<Option<Vec<Vec<PhysicalQubit>>>>()?;
-        let source_map = state.get_item("gate_map")?.unwrap().cast_into::<PyDict>()?;
-        let mut gate_map =
-            IndexMap::with_capacity_and_hasher(source_map.len(), RandomState::default());
+        let mut gate_map: IndexMap<String, TargetProperties> = IndexMap::default();
         type Bounds = SmallVec<[Option<[f64; 2]>; 3]>;
         let mut bounds_map: Vec<(String, Bounds)> = Vec::new();
+        let source_map = state.get_item("gate_map")?.unwrap().cast_into::<PyDict>()?;
         for (key, value) in source_map.iter() {
             let value = value.cast::<PyDict>()?;
             let angle_bound = value
@@ -901,25 +1083,32 @@ impl Target {
             if let Some(angle_bound) = angle_bound {
                 bounds_map.push((key.clone(), angle_bound));
             }
+            let properties = value.get_item("properties")?.unwrap();
             gate_map.insert(
-                key,
+                key.clone(),
                 TargetProperties {
-                    properties: value.get_item("properties")?.unwrap().extract()?,
+                    properties: properties.extract()?,
                     instruction: value.get_item("instruction")?.unwrap().extract()?,
                     angle_bounds: None,
                 },
             );
         }
-        self.gate_map = gate_map;
-        self.qarg_gate_map = state.get_item("qarg_gate_map")?.unwrap().extract()?;
-        self.global_operations = state
+        self.inner.gate_map = gate_map;
+        self.inner.qarg_gate_map = state
+            .get_item("qarg_gate_map")?
+            .unwrap()
+            .extract::<IndexMap<Qargs, HashSet<String>>>()?;
+        self.inner.global_operations = state
             .get_item("global_operations")?
             .unwrap()
             .extract::<HashMap<u32, HashSet<String>>>()?;
         for (gate, bounds) in bounds_map {
-            self.add_owned_angle_bound(gate, bounds)
+            self.inner
+                .add_owned_angle_bound(gate, bounds)
                 .map_err(|err| TranspilerError::new_err(err.to_string()))?;
         }
+        // Allow gate map to re-initialize itself during call
+        self.gate_map.take();
         Ok(())
     }
 
@@ -928,8 +1117,8 @@ impl Target {
     /// Returns:
     ///     bool: This will return ``True`` if there are angle bounds set on any instructions in
     ///     the circuit
-    pub fn has_angle_bounds(&self) -> bool {
-        self.has_angle_bounds
+    fn has_angle_bounds(&self) -> bool {
+        self.inner.has_angle_bounds()
     }
 
     /// Check if a specific gate gate has an angle bound set
@@ -941,10 +1130,8 @@ impl Target {
     ///     bool: This will return ``True`` if the gate is in the target and has angle bounds
     ///     defined. It will return ``False`` if the gate does not have angle bounds defined
     ///     or is not in the target.
-    pub fn gate_has_angle_bounds(&self, name: &str) -> bool {
-        self.gate_map
-            .get(name)
-            .is_some_and(|props| props.angle_bounds.is_some())
+    fn gate_has_angle_bounds(&self, name: &str) -> bool {
+        self.inner.gate_has_angle_bounds(name)
     }
 
     /// Check that parameters on a specific gate conform to the angle bounds
@@ -962,18 +1149,42 @@ impl Target {
     /// Raises:
     ///     TranspilerError: If ``name`` is not in the target or does not
     ///     have angle bounds defined.
-    ///
-    pub fn supported_angle_bound(&self, name: &str, angles: Vec<f64>) -> PyResult<bool> {
-        if !self.gate_has_angle_bounds(name) {
-            Err(TranspilerError::new_err(format!(
-                "The specified gate {name} does not have angle bounds defined or is not in the Target"
-            )))
-        } else {
-            Ok(self.gate_map[name]
-                .angle_bounds
-                .as_ref()
-                .is_some_and(|bound| bound.angles_supported(&angles)))
-        }
+    fn supported_angle_bound(&self, name: &str, angles: Vec<f64>) -> PyResult<bool> {
+        Ok(self.inner.supported_angle_bound(name, angles)?)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        self.get_py_gate_map_bound(py)?.as_any().try_iter()
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        key: Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.get_py_gate_map_bound(py)?.as_any().get_item(key)
+    }
+
+    fn __contains__<'py>(&self, py: Python<'py>, key: Bound<'py, PyAny>) -> PyResult<bool> {
+        self.get_py_gate_map_bound(py)?.contains(key)
+    }
+
+    fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.get_py_gate_map_bound(py)?
+            .as_any()
+            .call_method0("keys")
+    }
+
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.get_py_gate_map_bound(py)?
+            .as_any()
+            .call_method0("values")
+    }
+
+    fn items<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.get_py_gate_map_bound(py)?
+            .as_any()
+            .call_method0("items")
     }
 }
 
@@ -1641,18 +1852,17 @@ impl Target {
                     .zip(bounds)
                     .any(|(param, bound)| bound.is_some() && matches!(param, Param::Float(_)))
                 {
-                    return Err(TargetError::InvalidKey(
-                        "Angle bound set on a fixed value".to_string(),
-                    ));
+                    return Err(TargetError::BoundInFixedValue);
                 }
                 params.len()
             }
             TargetOperation::Variadic(_) => 0,
         };
         if num_bounds != num_params {
-            return Err(TargetError::InvalidKey(format!(
-                "The number of bounds {num_bounds} doesn't match the gate's {num_params}"
-            )));
+            return Err(TargetError::BoundsMismatch {
+                num_bounds,
+                num_params,
+            });
         }
         Ok(())
     }
@@ -1693,6 +1903,59 @@ impl Target {
             .angle_bounds
             .as_ref()
             .is_some_and(|bound| bound.angles_supported(angles))
+    }
+
+    /// Check if there are any angle bounds set in the target
+    ///
+    /// Returns:
+    ///     bool: This will return ``True`` if there are angle bounds set on any instructions in
+    ///     the circuit
+    pub fn has_angle_bounds(&self) -> bool {
+        self.has_angle_bounds
+    }
+
+    /// Check if a specific gate gate has an angle bound set
+    ///
+    /// Args:
+    ///     name (str): The instruction name to check if it has an angle bound set
+    ///
+    /// Returns:
+    ///     bool: This will return ``True`` if the gate is in the target and has angle bounds
+    ///     defined. It will return ``False`` if the gate does not have angle bounds defined
+    ///     or is not in the target.
+    pub fn gate_has_angle_bounds(&self, name: &str) -> bool {
+        self.gate_map
+            .get(name)
+            .is_some_and(|props| props.angle_bounds.is_some())
+    }
+
+    /// Check that parameters on a specific gate conform to the angle bounds
+    ///
+    /// Args:
+    ///     name (str): The instruction name to check the angle bounds of
+    ///     angles (list): A list of float parameter values for ``name``
+    ///         to see if they conform to the defined angle bounds.
+    ///
+    /// Returns:
+    ///     bool: Returns ``True`` if the parameter values specified are compatible with the
+    ///     angle bounds. ``False`` is returned if the any of the parameters
+    ///     are outside the defined bounds.
+    ///
+    /// Raises:
+    ///     TranspilerError: If ``name`` is not in the target or does not
+    ///     have angle bounds defined.
+    ///
+    pub fn supported_angle_bound(&self, name: &str, angles: Vec<f64>) -> Result<bool, TargetError> {
+        if !self.gate_has_angle_bounds(name) {
+            Err(TargetError::GateNoBounds {
+                name: name.to_string(),
+            })
+        } else {
+            Ok(self.gate_map[name]
+                .angle_bounds
+                .as_ref()
+                .is_some_and(|bound| bound.angles_supported(&angles)))
+        }
     }
 
     /// Check that a given qargs is present in the target
@@ -1794,7 +2057,7 @@ where
 /// Returns:
 ///     The estimated fidelity. If any operation can't be found in the target it will return None.
 #[pyfunction(name = "estimate_fidelity")]
-pub fn py_estimate_fidelity(circuit: &PyCircuitData, target: &Target) -> Option<f64> {
+pub fn py_estimate_fidelity(circuit: &PyCircuitData, target: &PyTarget) -> Option<f64> {
     estimate_fidelity(circuit, target)
 }
 
@@ -1851,10 +2114,41 @@ pub fn estimate_fidelity(circuit: &CircuitData, target: &Target) -> Option<f64> 
         .product()
 }
 
+impl PyTarget {
+    pub fn from_target(target: Target, py: Python<'_>) -> PyResult<Self> {
+        let gate_map = target
+            .gate_map
+            .iter()
+            .map(|(name, props)| (name.clone(), props.properties.clone()))
+            .into_py_dict(py)?;
+        Ok(Self {
+            inner: target,
+            gate_map: gate_map.unbind().into(),
+            non_global_basis: Default::default(),
+            non_global_basis_strict: Default::default(),
+        })
+    }
+
+    /// Safer way of initializing gate_map.
+    fn get_py_gate_map_bound<'py>(&self, py: Python<'py>) -> PyResult<&Bound<'py, PyDict>> {
+        if let Some(map) = self.gate_map.get() {
+            Ok(map.bind(py))
+        } else {
+            let gate_map = self
+                .inner
+                .gate_map
+                .iter()
+                .map(|(name, props)| (name.clone(), props.properties.clone()))
+                .into_py_dict(py)?;
+            Ok(self.gate_map.get_or_init(|| gate_map.unbind()).bind(py))
+        }
+    }
+}
+
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod target {
     #[pymodule_export]
-    use super::{InstructionProperties, QubitProperties, Target, py_estimate_fidelity};
+    use super::{InstructionProperties, PyTarget, QubitProperties, py_estimate_fidelity};
 }
 
 #[cfg(test)]
@@ -2053,7 +2347,13 @@ mod test {
             .build();
 
         for result in [num_qubits_first, props_first] {
-            assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 3))));
+            assert!(matches!(
+                result,
+                Err(TargetError::NumQubitsMismatch {
+                    num_qubits: 2,
+                    num_props: 3
+                })
+            ));
         }
     }
 
@@ -2251,6 +2551,12 @@ mod test {
             .num_qubits(2)
             .qubit_properties(props)
             .build();
-        assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 1))));
+        assert!(matches!(
+            result,
+            Err(TargetError::NumQubitsMismatch {
+                num_qubits: 2,
+                num_props: 1
+            })
+        ));
     }
 }
