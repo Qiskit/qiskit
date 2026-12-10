@@ -23,21 +23,35 @@ use std::{f64, fmt};
 /// properties, and maybe some conversion functions to/from string). That said,
 /// I have not yet looked at the existing implementation pwdin Qiskit to know
 /// whether the same could be done with them.
-#[derive(Debug, Copy, Clone, Default, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
     mem_size(flat)
 )]
 pub enum Pauli {
-    #[default]
-    I,
-    X,
-    Z,
-    Y,
+    I = 0,
+    X = 1,
+    Z = 2,
+    Y = 3,
 }
 
 impl Pauli {
+    /// The Paulis in index order: `I, X, Z, Y`.
+    pub const INDEX_ORDER: [Self; 4] = [Self::I, Self::X, Self::Z, Self::Y];
+
+    /// Create a Pauli from bit 0 (X) and bit 1 (Z) of `v`. Higher bits are ignored.
+    pub const fn from_u8(v: u8) -> Self {
+        match v & 0x3 {
+            0 => Self::I,
+            1 => Self::X,
+            2 => Self::Z,
+            3 => Self::Y,
+            _ => unreachable!(),
+        }
+    }
+
     pub const fn from_xz(x: bool, z: bool) -> Self {
         match (x, z) {
             (false, false) => Pauli::I,
@@ -47,10 +61,14 @@ impl Pauli {
         }
     }
 }
-
 impl fmt::Display for Pauli {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match *self {
+            Self::I => f.write_str("I"),
+            Self::X => f.write_str("X"),
+            Self::Y => f.write_str("Y"),
+            Self::Z => f.write_str("Z"),
+        }
     }
 }
 
@@ -61,12 +79,20 @@ impl fmt::Display for Pauli {
 /// functionality. This will be optimized in future work (see [Issue
 /// 17326](https://github.com/Qiskit/qiskit/issues/17326)).
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliString(Vec<Pauli>);
 
 impl PauliString {
     pub fn new(paulis: Vec<Pauli>) -> Self {
         PauliString(paulis)
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[Pauli] {
+        // TODO: this method will not survive as-is, but while this `Vec`-backed version of
+        // `PauliString` still exists, we need a way to get at the Paulis _somehow_.
+        &self.0
     }
 
     pub fn len(&self) -> usize {
@@ -102,6 +128,7 @@ impl fmt::Display for PauliString {
 /// and simple arithmetic on them is exact.  This is not the case with raw radians, which incur
 /// round-off error due to the irrational `pi`.
 #[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "mem_dbg",
     derive(mem_dbg::MemSize, mem_dbg::MemDbg),
@@ -169,6 +196,7 @@ impl fmt::Display for AngleType {
 /// This uses the convention `exp(-i P angle / 2)`, where `P` is the Pauli string and `angle` is the
 /// value (in radians) of [`angle`](Self::angle).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliRotation {
     paulis: PauliString,
@@ -204,6 +232,7 @@ impl fmt::Display for PauliRotation {
 /// length as `paulis` (one qid per Pauli), `args` must be empty, and `returns`
 /// must contain exactly one `SymbolId` for the boolean result.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliMeasure {
     paulis: PauliString,

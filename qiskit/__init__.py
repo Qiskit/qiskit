@@ -122,6 +122,9 @@ sys.modules["qiskit._accelerate.synthesis.multi_controlled"] = (
 sys.modules["qiskit._accelerate.synthesis.pauli_products"] = _accelerate.synthesis.pauli_products
 sys.modules["qiskit._accelerate.synthesis.qft"] = _accelerate.synthesis.qft
 sys.modules["qiskit._accelerate.synthesis.uc_gate"] = _accelerate.synthesis.uc_gate
+sys.modules["qiskit._accelerate.synthesis.mcg_up_to_diagonal"] = (
+    _accelerate.synthesis.mcg_up_to_diagonal
+)
 sys.modules["qiskit._accelerate.synthesis.diagonal"] = _accelerate.synthesis.diagonal
 sys.modules["qiskit._accelerate.split_2q_unitaries"] = _accelerate.split_2q_unitaries
 sys.modules["qiskit._accelerate.gate_direction"] = _accelerate.gate_direction
@@ -151,6 +154,7 @@ sys.modules["qiskit._accelerate.convert_to_pauli_rotations"] = (
 sys.modules["qiskit._accelerate.passmanager"] = _accelerate.passmanager
 sys.modules["qiskit._accelerate.mir"] = _accelerate.mir
 sys.modules["qiskit._accelerate.mir_passes"] = _accelerate.mir_passes
+sys.modules["qiskit._accelerate.quantum_program"] = _accelerate.quantum_program
 
 
 from qiskit.exceptions import QiskitError, MissingOptionalLibraryError

@@ -17,6 +17,7 @@ use ndarray::{ArrayD, IxDyn};
 use num_complex::Complex64;
 use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::{Symbol, Value};
+use qiskit_util::IndexMap;
 use thiserror::Error;
 
 use super::inference::{float, leading_axes};
@@ -88,7 +89,7 @@ impl BindParameters {
                 let evaluation = if let Ok(symbol) = expression.try_to_symbol_ref() {
                     Evaluation::Parameter(index(symbol)?)
                 } else if expression.num_symbols() == 0 {
-                    Evaluation::Constant(evaluate_expression(expression, &HashMap::new()))
+                    Evaluation::Constant(evaluate_expression(expression, &Default::default()))
                 } else {
                     let start = indices.len();
                     for symbol in expression.iter_symbols() {
@@ -158,7 +159,7 @@ impl BindParameters {
         convert: fn(Value) -> T,
         nan: T,
     ) -> Vec<T> {
-        let mut bindings: HashMap<&Symbol, Value> = HashMap::new();
+        let mut bindings: IndexMap<_, _> = Default::default();
         let mut row = Vec::with_capacity(self.parameters.len());
         let mut results = Vec::with_capacity(rows * self.expressions.len());
         for _ in 0..rows {
@@ -257,7 +258,7 @@ impl ProgramOp for BindParameters {
 /// Return the value of `expression` with `bindings`, or `None` if the evaluation fails.
 fn evaluate_expression(
     expression: &ParameterExpression,
-    bindings: &HashMap<&Symbol, Value>,
+    bindings: &IndexMap<&Symbol, Value>,
 ) -> Option<Value> {
     expression
         .bind(bindings, true)
@@ -563,7 +564,9 @@ mod test {
         let expected: Vec<Option<Value>> = sets
             .iter()
             .flat_map(|&[a, b]| {
-                let bindings = HashMap::from([(&x, Value::Real(a)), (&y, Value::Real(b))]);
+                let bindings = [(&x, Value::Real(a)), (&y, Value::Real(b))]
+                    .into_iter()
+                    .collect();
                 expressions
                     .iter()
                     .map(|expression| evaluate_expression(expression, &bindings))

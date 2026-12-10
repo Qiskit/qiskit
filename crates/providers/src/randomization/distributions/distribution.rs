@@ -15,9 +15,10 @@
 use std::any::Any;
 use std::fmt::Debug;
 
-use crate::program::ProgramFunction;
+use crate::program::{FunctionError, ProgramFunction};
 use crate::randomization::partition::Partition;
 use crate::randomization::virtual_type::VirtualType;
+use crate::tensor::{Dim, PrngKind};
 
 /// A distribution.
 pub trait Distribution: Any + Debug + Send + Sync {
@@ -27,8 +28,18 @@ pub trait Distribution: Any + Debug + Send + Sync {
     /// How a sample factorizes over the qubits.
     fn factorization(&self) -> &Partition<u32>;
 
-    /// The sampling program function.
-    fn program_function(&self) -> ProgramFunction;
+    /// Return a program function that draws samples of this distribution.
+    ///
+    /// The function has one parameter and one result. The parameter holds one key per sample, of
+    /// dtype `Key<kind>` and shape `[...leading, 1]`. The result has dtype
+    /// `self.virtual_type().dtype()` and shape `[...leading, num_factors, ...gate]`, where `gate`
+    /// is the shape of [`tensor_type`](VirtualType::tensor_type) on one factor. The sample at an
+    /// index into the leading axes is a function of the key at that index alone.
+    fn program_function(
+        &self,
+        kind: PrngKind,
+        leading: &[Dim],
+    ) -> Result<ProgramFunction, FunctionError>;
 
     /// How many qubits the distribution is drawn over.
     fn num_qubits(&self) -> u32 {
