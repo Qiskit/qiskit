@@ -4091,6 +4091,30 @@ pub(crate) unsafe fn ptr_to_params_owned<B>(
     }
 }
 
+/// @ingroup QkCircuit
+/// Compare two `QkCircuit` objects to be equal.
+///
+/// @param a One of the circuits to compare
+/// @param b One of the circuits to compare
+/// @return Whether the circuits are equal or not
+///
+/// # Safety
+///
+/// Behavior is undefined if `a` and `b` are not valid, non-null pointers to ``QkCircuit`` objects.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_eq(a: *const CircuitData, b: *const CircuitData) -> bool {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let a = unsafe { &*a };
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let b = unsafe { &*b };
+
+    let dag_a = DAGCircuit::from_circuit_data(a, true, None, None)
+        .expect("Error occurred while converting CircuitData to DAGCircuit");
+    let dag_b = DAGCircuit::from_circuit_data(b, true, None, None)
+        .expect("Error occurred while converting CircuitData to DAGCircuit");
+    dag_a.try_eq(&dag_b).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -4153,6 +4177,69 @@ mod test {
     fn test_free_control_flow_instruction_null() {
         // A null pointer must be a no-op, not undefined behavior.
         unsafe { qk_control_flow_instruction_free(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn test_eq() {
+        let qubits = (0..5)
+            .into_iter()
+            .map(|_| ShareableQubit::new_anonymous())
+            .collect();
+        let mut circuit_a = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
+            .unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(2), Qubit(3)])
+            .unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
+            .unwrap();
+        let qubits = (0..5)
+            .into_iter()
+            .map(|_| ShareableQubit::new_anonymous())
+            .collect();
+        let mut circuit_b = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
+        circuit_b
+            .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
+            .unwrap();
+        circuit_b
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(2), Qubit(3)])
+            .unwrap();
+        circuit_b
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
+            .unwrap();
+        assert!(unsafe { qk_circuit_eq(&circuit_a, &circuit_b) });
+    }
+
+    #[test]
+    fn test_neq() {
+        let qubits = (0..5)
+            .into_iter()
+            .map(|_| ShareableQubit::new_anonymous())
+            .collect();
+        let mut circuit_a = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
+            .unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(2), Qubit(3)])
+            .unwrap();
+        circuit_a
+            .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
+            .unwrap();
+        let qubits = (0..4)
+            .into_iter()
+            .map(|_| ShareableQubit::new_anonymous())
+            .collect();
+        let mut circuit_b = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
+        circuit_b
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(2), Qubit(3)])
+            .unwrap();
+        circuit_b
+            .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
+            .unwrap();
+        assert!(!unsafe { qk_circuit_eq(&circuit_a, &circuit_b) });
     }
 
     // Goes through `append_control_flow`, so this also covers the unsafe code it shares with other
