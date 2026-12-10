@@ -62,4 +62,4 @@ qiskit-transpiler.workspace = true
 qiskit-providers = { workspace = true, features = ["py"] }
 qiskit-util.workspace = true
 qiskit-quantum-info = { workspace = true, features = ["python"] }
-qiskit-synthesis.workspace = true
+qiskit-synthesis = { workspace = true, features = ["py"] }
