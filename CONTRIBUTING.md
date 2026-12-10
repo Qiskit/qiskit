@@ -80,7 +80,7 @@ file into their context window in every session where they modify any project fi
 code reviews.
 
 We prefer that any proposed changes are discussed on an issue before making a pull request.  Please
-try to take care in all communications to be concise; please avoid needless detail and technical 
+try to take care in all communications to be concise; please avoid needless detail and technical
 deep-dives, _especially_ if using LLM assistance.
 
 We receive a lot of pull requests, so review might take a short while.  Please be patient.  You do
