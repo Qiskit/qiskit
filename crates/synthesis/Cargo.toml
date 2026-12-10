@@ -60,6 +60,13 @@ features = ["rayon", "serde"]
 tempfile.workspace = true
 
 [features]
-py = ["qiskit-circuit/py", "dep:pyo3", "dep:numpy", "dep:rustiq-core", "qiskit-quantum-info/python", "qiskit-util/py"]
+py = [
+    "qiskit-circuit/py",
+    "dep:pyo3",
+    "dep:numpy",
+    "dep:rustiq-core",
+    "qiskit-quantum-info/python",
+    "qiskit-util/py"
+]
 cache_pygates = ["qiskit-circuit/cache_pygates", "py"]
 type_stubs = ["pyo3/experimental-inspect"]
