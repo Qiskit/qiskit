@@ -59,13 +59,15 @@ fn merge_components(dag: &mut DAGCircuit) -> Result<()> {
         .enumerate()
         .map(|(at, node)| (*node, at))
         .collect();
+    let at_of: HashMap<NodeIndex, usize> = dag
+        .topological_op_nodes(false)
+        .enumerate()
+        .map(|(at, node)| (node, at))
+        .collect();
 
     let mut runs = Runs::new(order.len());
     for (at, node) in order.iter().enumerate() {
-        for wire in wires_of(dag, *node) {
-            let Some(next) = next_on_wire(dag, *node, *wire, Direction::Forward) else {
-                continue;
-            };
+        for next in ahead_of(dag, *node) {
             let Some(theirs) = rank.get(&next) else {
                 continue;
             };
@@ -88,7 +90,7 @@ fn merge_components(dag: &mut DAGCircuit) -> Result<()> {
         if members.len() < 2 {
             continue;
         }
-        if has_operations_within(dag, &members) {
+        if has_operations_within(dag, &members, &at_of) {
             continue;
         }
         let Some(RunPlan {
@@ -258,6 +260,22 @@ fn positions_in(frame: &[Qubit]) -> HashMap<Qubit, u32> {
         .collect()
 }
 
+/// The distinct operations that follow a collect along its wires.
+///
+/// Each neighbour appears once, however many wires lead to it.
+fn ahead_of(dag: &DAGCircuit, node: NodeIndex) -> Vec<NodeIndex> {
+    let mut ahead: Vec<NodeIndex> = Vec::new();
+    for wire in wires_of(dag, node) {
+        let Some(next) = next_on_wire(dag, node, *wire, Direction::Forward) else {
+            continue;
+        };
+        if !ahead.contains(&next) {
+            ahead.push(next);
+        }
+    }
+    ahead
+}
+
 /// Return whether two collects are adjacent.
 ///
 /// Two collects are adjacent when every wire they share connects them directly, and when no path
@@ -268,19 +286,21 @@ fn are_adjacent(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
 
 /// Return whether the next operation along every shared wire is the other collect.
 fn connected_on_shared_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
-    let theirs = wires_of(dag, next);
+    let theirs: HashSet<Qubit> = wires_of(dag, next).iter().copied().collect();
     wires_of(dag, node)
         .iter()
-        .filter(|wire| theirs.contains(wire))
+        .filter(|wire| theirs.contains(*wire))
         .all(|wire| next_on_wire(dag, node, *wire, Direction::Forward) == Some(next))
 }
 
 /// Return whether a path leads from one collect to the other by way of another operation.
 fn has_operations_between(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
-    let ours = wires_of(dag, node);
-    let theirs = wires_of(dag, next);
-    let private = |wires: &[Qubit], others: &[Qubit]| wires.iter().any(|w| !others.contains(w));
-    if !private(ours, theirs) || !private(theirs, ours) {
+    let ours: HashSet<Qubit> = wires_of(dag, node).iter().copied().collect();
+    let theirs: HashSet<Qubit> = wires_of(dag, next).iter().copied().collect();
+    let private = |wires: &HashSet<Qubit>, others: &HashSet<Qubit>| {
+        wires.iter().any(|wire| !others.contains(wire))
+    };
+    if !private(&ours, &theirs) || !private(&theirs, &ours) {
         return false;
     }
     dag.dag()
@@ -294,8 +314,19 @@ fn has_operations_between(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) ->
 /// This is the whole-run form of [`has_operations_between`]. A run can be replaced by a single
 /// operation exactly when no path leaves the run and returns to it, so one walk forward from the
 /// operations just after the run answers the question for every member.
-fn has_operations_within(dag: &DAGCircuit, members: &[NodeIndex]) -> bool {
+fn has_operations_within(
+    dag: &DAGCircuit,
+    members: &[NodeIndex],
+    at_of: &HashMap<NodeIndex, usize>,
+) -> bool {
     let inside: HashSet<NodeIndex> = members.iter().copied().collect();
+    // Edges run forward, so nothing past the last member can lead back into the run.
+    let last = members
+        .iter()
+        .filter_map(|member| at_of.get(member))
+        .copied()
+        .max()
+        .unwrap_or(0);
     let mut ahead: Vec<NodeIndex> = members
         .iter()
         .flat_map(|at| dag.dag().neighbors_directed(*at, PetDirection::Outgoing))
@@ -305,6 +336,9 @@ fn has_operations_within(dag: &DAGCircuit, members: &[NodeIndex]) -> bool {
     while let Some(node) = ahead.pop() {
         if inside.contains(&node) {
             return true;
+        }
+        if at_of.get(&node).is_none_or(|at| *at > last) {
+            continue;
         }
         for next in dag.dag().neighbors_directed(node, PetDirection::Outgoing) {
             if seen.insert(next) {
