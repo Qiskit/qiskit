@@ -13,11 +13,14 @@
 //! Bindings for the `qiskit.quantum_program` Python package.
 
 mod data_tree;
+mod tensor;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::tensor::TensorType;
 pub use data_tree::PyDataTree;
+pub use tensor::{PyBounded, PyDType};
 
 /// Return `error` and everything that caused it, as one message.
 ///
@@ -42,5 +45,5 @@ fn value_error(error: &dyn std::error::Error) -> PyErr {
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod quantum_program {
     #[pymodule_export]
-    use super::PyDataTree;
+    use super::{PyBounded, PyDType, PyDataTree, TensorType};
 }
