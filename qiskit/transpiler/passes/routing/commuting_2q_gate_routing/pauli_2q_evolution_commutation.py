@@ -134,9 +134,9 @@ class FindCommutingPauliEvolutions(TransformationPass):
         """Decompose the SparsePauliOp into two-qubit.
 
         Args:
-            dag: The dag that the returned sub-dag is modelled on.
+            dag: The original DAG containing the evolution gate.
             op: The operator with all the Pauli terms we need to apply.
-            qargs: The qubits that ``op`` is applied to, in operand order.
+            qargs: The qubits that ``op`` is applied to.
 
         Returns:
             A dag made of two-qubit :class:`.PauliEvolutionGate`.
