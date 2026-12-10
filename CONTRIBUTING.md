@@ -65,6 +65,9 @@ C, and we use various static-analysis tools.
   warnings, and there are a few custom lints.  You can run everything except the C lints with `tox
   -e lint`, and the C lints with `make ctidy`.
 
+- **GitHub Action audit**: We use `zizmor` to audit our CI workflows.  Run it with `tox -e zizmor`;
+  it is not part of `tox -e lint`.
+
 ### Making pull requests
 
 > [!NOTE]

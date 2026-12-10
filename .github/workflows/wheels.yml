@@ -4,10 +4,15 @@ on:
   push:
     tags:
       - '*'
+
+permissions: {}
+
 jobs:
   build-core:
     name: Build core
-    uses: ./.github/workflows/wheels-build.yml
+    permissions:
+      contents: read
+    uses: $/.github/workflows/wheels-build.yml
     with:
       artifact-prefix: "deploy-core-"
       default-action: "skip"
@@ -21,18 +26,20 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: 'deploy-core-*'
           merge-multiple: true
           path: deploy
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: deploy
 
   build-others:
     name: Build others
-    uses: ./.github/workflows/wheels-build.yml
+    permissions:
+      contents: read
+    uses: $/.github/workflows/wheels-build.yml
     with:
       artifact-prefix: "deploy-others-"
       default-action: "build"
@@ -50,11 +57,11 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: 'deploy-others-*'
           merge-multiple: true
           path: deploy
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: deploy

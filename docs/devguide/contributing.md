@@ -1144,6 +1144,34 @@ Automatic formatting can be applied by `make fix_cformat`.
 Qiskit also runs [`clang-tidy`](https://clang.llvm.org/extra/clang-tidy/) for additional, specific
 linting. Run `make ctidy` to trigger the check, which needs to pass without any errors.
 
+### GitHub Actions lint
+
+Qiskit uses [zizmor](https://docs.zizmor.sh) to statically analyse its own GitHub Actions workflows,
+looking for security problems such as code injection via template expansion.  It is not part of
+`tox -elint`; it has its own environment, which pins the version of zizmor that we use:
+
+```
+tox -e zizmor
+```
+
+This environment owns the flags that CI uses: `--persona=pedantic`, which reports code smells as
+well as directly actionable findings, and `--min-severity=high`, which keeps the check to the
+findings that are worth blocking a pull request over.  Note that the severity floor applies to
+every finding, not only to the pedantic ones.
+
+The configuration comes from `zizmor.yml` in the root, which lists only the audits whose defaults we
+deviate from; by default, every external action must be pinned by commit hash.  Some audits query
+the GitHub API, and are skipped unless you give zizmor a token:
+
+```
+GH_TOKEN=$(gh auth token) tox -e zizmor
+```
+
+CI runs the same environment, adding `--format=github` so that findings are reported as annotations
+on the pull request.  It needs to pass without any findings for CI to pass.  A finding that is a
+false positive, or one that we deliberately accept, should be waived in `zizmor.yml` with a comment
+explaining why; see [configuration](https://docs.zizmor.sh/configuration/).
+
 ## Building API docs locally
 
 The API documentation is built with Sphinx.
