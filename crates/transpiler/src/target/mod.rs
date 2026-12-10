@@ -688,7 +688,6 @@ impl PyTarget {
         Ok(self.inner.operation_names_for_qargs(&qargs)?)
     }
 
-    #[pyo3(signature=(strict_direction = false))]
     /// Return the non-global operation names for the target
     ///
     /// The non-global operations are those in the target which don't apply
@@ -706,6 +705,7 @@ impl PyTarget {
     ///
     /// Returns:
     ///     List[str]: A list of operation names for operations that aren't global in this target
+    #[pyo3(signature=(strict_direction = false))]
     fn get_non_global_operation_names(
         &self,
         py: Python<'_>,
