@@ -10,12 +10,15 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{result, sync::Arc};
+use std::{ops::Deref, result, sync::Arc};
 
 use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
-use qiskit_circuit::{operations::Param, parameter::parameter_expression::ParameterExpression};
+use qiskit_circuit::{
+    operations::Param,
+    parameter::{parameter_expression::ParameterExpression, symbol_expr::Value},
+};
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
 use thiserror::Error;
 
@@ -159,25 +162,23 @@ impl PauliEvolution {
     /// Returns an error if `time` isn't evaluated or the `operator` can't be
     /// expanded into its dense matrix form.
     pub fn to_matrix(&self) -> Result<Array2<Complex64>> {
-        if let Param::Float(time) = self.time() {
-            let first = self
-                .operators()
-                .first()
-                .expect("should have an operator")
-                .clone();
+        let time = evaluate_time(self.time())?;
 
-            let sum = self
-                .operators()
-                .iter()
-                .skip(1)
-                .fold(first, |sum, o| sum + o);
+        let first = self
+            .operators()
+            .first()
+            .expect("should have an operator")
+            .clone();
 
-            let matrix = sum.to_matrix().map_err(PauliEvolutionError::from)?;
-            let matrix = evolve_matrix(&matrix, *time);
-            Ok(matrix)
-        } else {
-            Err(PauliEvolutionError::TimeNotEvaluated)
-        }
+        let sum = self
+            .operators()
+            .iter()
+            .skip(1)
+            .fold(first, |sum, o| sum + o);
+
+        let matrix = sum.to_matrix().map_err(PauliEvolutionError::from)?;
+        let matrix = evolve_matrix(&matrix, time);
+        Ok(matrix)
     }
 
     /// Decomposes `PauliEvolution` into its owned components.
@@ -307,6 +308,21 @@ pub struct PauliEvolutionParts {
     pub time: Param,
     /// The label, if present.
     pub label: Option<String>,
+}
+
+fn evaluate_time(time: &Param) -> Result<f64> {
+    match time {
+        Param::ParameterExpression(time) => evaluate_time_expr(time),
+        Param::Float(time) => Ok(*time),
+        _ => Err(PauliEvolutionError::TimeNotEvaluated),
+    }
+}
+
+fn evaluate_time_expr(time: &ParameterExpression) -> Result<f64> {
+    match time.try_to_value(false) {
+        Ok(Value::Real(time)) => Ok(time),
+        _ => Err(PauliEvolutionError::TimeNotEvaluated),
+    }
 }
 
 fn evolve_matrix(matrix: &Array2<Complex64>, time: f64) -> Array2<Complex64> {
