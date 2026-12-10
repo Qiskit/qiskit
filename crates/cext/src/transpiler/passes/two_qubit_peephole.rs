@@ -24,7 +24,7 @@ use qiskit_transpiler::target::Target;
 ///
 /// This function is multithreaded, and will perform the analysis in parallel
 /// and use all the cores available on your local system. You can refer to
-/// the [configuration guide](https://docs.quantum.ibm.com/guides/configure-qiskit-local)
+/// the [configuration guide](https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local)
 /// for details on how to control the threading behavior for Qiskit more broadly
 /// which will also control this pass
 ///
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_2q_peephole_optimization(
 ///
 /// This pass is multithreaded, and will perform the analysis in parallel
 /// and use all the cores available on your local system. You can refer to
-/// the [configuration guide](<https://docs.quantum.ibm.com/guides/configure-qiskit-local>)
+/// the [configuration guide](<https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local>)
 /// for details on how to control the threading behavior for Qiskit more broadly
 /// which will also control this pass
 ///
@@ -268,18 +268,11 @@ mod tests {
         qc.push_packed_operation(operation, None, &[Qubit(0), Qubit(2)], &[])
             .unwrap();
 
-        let mut target = Target::new(
-            Some("Fake Target".to_string()),
-            Some(3), // num_qubits
-            None,    // dt
-            None,    // granularity
-            None,    // min_length
-            None,    // pulse_alignment
-            None,    // acquire_alignment
-            None,    // qubit_properties
-            None,    // concurrent_measurements
-        )
-        .unwrap();
+        let mut target = Target::builder()
+            .description("Fake Target")
+            .num_qubits(3)
+            .build()
+            .expect("The specifications should be valid.");
         let params = Some(Parameters::Params(smallvec![
             Param::ParameterExpression(Arc::new(ParameterExpression::from_symbol(
                 Symbol::standalone("ϴ".to_owned(), None)

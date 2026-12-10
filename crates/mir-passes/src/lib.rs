@@ -10,9 +10,11 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Passes that transform Qiskit IR to MIR.
+//! Passes for MIR.
 
 pub mod dag_to_mir;
 
+pub mod modularize_pbc;
 #[cfg(feature = "py")]
 pub mod py;
+pub mod trivial_mir_layout;

@@ -26,6 +26,16 @@ jobs:
             -e .
         env:
           QISKIT_BUILD_PROFILE: release
+
+      # We put this into the environment so a) we can see it in the log and b) all `stestr` workers
+      # see the same value, which evens out any potential non-determinism in worker discovery.
+      - name: Fix Python hash seed
+        run: |
+          set -e
+          seed=$(python -S -c 'import random; print(random.randint(1, (1 << 32) - 1))')
+          echo "PYTHONHASHSEED=$seed"
+          echo "PYTHONHASHSEED=$seed" >> "$GITHUB_ENV"
+
       - name: Run all tests including slow
         run: stestr run --slowest --abbreviate
         env:
