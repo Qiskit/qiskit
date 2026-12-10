@@ -10,24 +10,37 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{ops::Div, str::FromStr};
+use std::ops::Div;
+#[cfg(feature = "py")]
+use std::str::FromStr;
 
 use ndarray::{Array1, array};
-use numpy::Complex64;
+use num_complex::Complex64;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyTypeError;
+#[cfg(feature = "py")]
 use pyo3::intern;
+#[cfg(feature = "py")]
 use pyo3::{prelude::*, types::PyDict};
-use qiskit_circuit::operations::{PyCustomOperation, multiply_param};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::PyCustomOperation;
+use qiskit_circuit::operations::multiply_param;
 use qiskit_circuit::{
     operations::{CustomOperation, Operation, Param},
     packed_instruction::PackedOperation,
 };
 
+#[cfg(feature = "py")]
 use qiskit_quantum_info::QiskitError;
 use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet, unitary_to_circuit};
-use qiskit_util::{complex::c64, py::ImportOnceCell};
-use smallvec::{SmallVec, smallvec};
+use qiskit_util::complex::c64;
+#[cfg(feature = "py")]
+use qiskit_util::py::ImportOnceCell;
+#[cfg(feature = "py")]
+use smallvec::SmallVec;
+use smallvec::smallvec;
 
+#[cfg(feature = "py")]
 static RVGATE: ImportOnceCell =
     ImportOnceCell::new("qiskit.circuit.library.generalized_gates.rv", "RVGate");
 
@@ -109,8 +122,7 @@ impl CustomOperation for RVGate {
     fn matrix(
         &self,
         params: &[Param],
-    ) -> Result<Option<ndarray::prelude::Array2<numpy::Complex64>>, Box<dyn std::error::Error>>
-    {
+    ) -> Result<Option<ndarray::prelude::Array2<Complex64>>, Box<dyn std::error::Error>> {
         let [Param::Float(vx), Param::Float(vy), Param::Float(vz)] = params else {
             return Ok(None);
         };
@@ -157,8 +169,7 @@ impl CustomOperation for RVGate {
             .expect("Circuit building should not fail")
     }
 
-    // Feature not hidden because `qiskit-circuit-library` still depends on PyO3
-    // Will be flagged after #17455 merges.
+    #[cfg(feature = "py")]
     fn create_py_op<'py>(
         &self,
         py: Python<'py>,
@@ -180,8 +191,7 @@ impl CustomOperation for RVGate {
             .unbind())
     }
 
-    // Feature not hidden because `qiskit-circuit-library` still depends on PyO3
-    // Will be flagged after #17455 merges.
+    #[cfg(feature = "py")]
     fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>> {
         Ok(RVGATE.get_bound(py).clone().unbind())
     }
@@ -191,6 +201,7 @@ impl CustomOperation for RVGate {
 ///
 /// The parameters aren't part of the native operation: they're owned by the Python gate and
 /// passed separately.
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "rv_gate", signature = (basis = "U"))]
 pub fn py_rv_gate(basis: &str) -> PyResult<PyCustomOperation> {
