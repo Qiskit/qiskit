@@ -23,9 +23,9 @@ rustworkx-core.workspace = true
 num-bigint.workspace = true
 itertools.workspace = true
 qiskit-circuit = { workspace = true, features = [ "py" ] }
-qiskit-transpiler.workspace = true
-qiskit-quantum-info.workspace = true
-qiskit-util.workspace = true
+qiskit-transpiler = { workspace = true, features = [ "py" ] }
+qiskit-quantum-info = { workspace = true, features = [ "python" ] }
+qiskit-util = { workspace = true, features = [ "py" ] }
 nalgebra.workspace = true
 
 [dependencies.smallvec]
@@ -53,4 +53,4 @@ version = "0.22.2"
 features = ["macro"]
 
 [features]
-cache_pygates = ["qiskit-circuit/cache_pygates"]
+cache_pygates = ["qiskit-circuit/cache_pygates", "qiskit-transpiler/cache_pygates"]
