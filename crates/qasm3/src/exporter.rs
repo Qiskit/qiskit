@@ -125,15 +125,23 @@ lazy_static! {
 }
 
 lazy_static! {
-    static ref VALID_IDENTIFIER: Regex = Regex::new(r"(^[\w][\w\d]*$|^\$\d+$)").unwrap();
+    // Match the deliberately restricted character set of the Python exporter.
+    static ref VALID_IDENTIFIER: Regex =
+        Regex::new(r"^[a-zA-Z\u{0370}-\u{03ff}_][a-zA-Z\u{0370}-\u{03ff}_0-9]*$").unwrap();
 }
 
 lazy_static! {
-    static ref _BAD_IDENTIFIER_CHARACTERS: Regex = Regex::new(r"[^\w\d]").unwrap();
+    static ref _BAD_IDENTIFIER_CHARACTERS: Regex =
+        Regex::new(r"[^a-zA-Z\u{0370}-\u{03ff}_0-9]").unwrap();
 }
 
 lazy_static! {
-    static ref _VALID_HARDWARE_QUBIT: Regex = Regex::new(r"\$\d+").unwrap();
+    static ref _VALID_HARDWARE_QUBIT: Regex = Regex::new(r"^\$[0-9]+$").unwrap();
+}
+
+lazy_static! {
+    static ref BUILTIN_CONSTANTS: HashSet<&'static str> =
+        ["pi", "π", "tau", "τ", "euler"].into_iter().collect();
 }
 
 #[derive(Error, Debug)]
@@ -300,6 +308,7 @@ impl SymbolTable {
 
     fn symbol_defined(&self, name: &str) -> bool {
         RESERVED_KEYWORDS.contains(name)
+            || BUILTIN_CONSTANTS.contains(name)
             || self.gates.contains_key(name)
             || self
                 .symbols
@@ -312,6 +321,7 @@ impl SymbolTable {
         !self.symbols.last().unwrap().contains_key(name)
             && !self.gates.contains_key(name)
             && !RESERVED_KEYWORDS.contains(name)
+            && !BUILTIN_CONSTANTS.contains(name)
     }
 
     fn escaped_declarable_name(
@@ -329,8 +339,9 @@ impl SymbolTable {
             if !VALID_IDENTIFIER.is_match(&name) {
                 name = format!("_{}", _BAD_IDENTIFIER_CHARACTERS.replace_all(&name, "_"));
             }
+            let base = name.clone();
             while !name_allowed(&name, self) {
-                name = format!("{}{}", name, self._counter.next().unwrap());
+                name = format!("{}_{}", base, self._counter.next().unwrap());
             }
             return Ok(name);
         }
@@ -343,6 +354,12 @@ impl SymbolTable {
         if RESERVED_KEYWORDS.contains(name.as_str()) {
             return Err(QASM3ExporterError::Error(format!(
                 "cannot use the keyword '{name}' as a variable name"
+            )));
+        }
+
+        if BUILTIN_CONSTANTS.contains(name.as_str()) {
+            return Err(QASM3ExporterError::Error(format!(
+                "cannot use '{name}' as a variable name; it shadows a built-in OpenQASM 3 constant"
             )));
         }
 
