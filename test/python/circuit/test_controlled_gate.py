@@ -304,6 +304,14 @@ class TestControlledGate(QiskitTestCase):
         with self.assertRaisesRegex(CircuitError, "to_matrix not defined"):
             gate.to_matrix()
 
+    def test_controlled_gate_to_matrix_without_base_gate_raises(self):
+        """Test to_matrix fails with a clear error if the base gate is missing."""
+        gate = ControlledGate("cgate", 2, [], num_ctrl_qubits=1, base_gate=XGate())
+        gate.base_gate = None
+
+        with self.assertRaisesRegex(CircuitError, "without a base gate"):
+            gate.to_matrix()
+
     def test_controlled_gate_to_matrix_with_ancillas_raises(self):
         """Test to_matrix fails if the controlled gate uses ancilla qubits."""
         gate = ControlledGate("cgate", 3, [], num_ctrl_qubits=1, base_gate=XGate())
