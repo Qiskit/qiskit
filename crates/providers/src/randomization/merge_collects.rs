@@ -10,9 +10,9 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Merging adjacent collect operations.
+//! Merging each run of collect operations into one synthesis layer.
 
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 
 use thiserror::Error;
 
@@ -23,16 +23,16 @@ use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use std::sync::Arc;
 
 use qiskit_circuit::Qubit;
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, NodeType};
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
 use qiskit_circuit::packed_instruction::PackedOperation;
 
 use super::Direction;
 use super::emissions::{Collect, CollectError};
-use super::navigation::{as_collect, collect_at, collectors, next_on_wire, on_every_box, wires_of};
+use super::navigation::{collect_at, collectors, next_on_wire, on_every_box, wires_of};
 use super::partition::Partition;
 use super::synths::{Synth, SynthName};
 
-/// Why collects could not be merged.
+/// An error from merging collects.
 #[derive(Debug, Error)]
 pub enum MergeCollectsError {
     #[error(transparent)]
@@ -43,163 +43,204 @@ pub enum MergeCollectsError {
 
 pub type Result<T> = std::result::Result<T, MergeCollectsError>;
 
-/// Merge every pair of collects that meet along a wire in place.
+/// Merge the runs of collects in this circuit and in every box body nested in it.
 pub fn merge_collects(dag: &mut DAGCircuit) -> Result<()> {
-    on_every_box(dag, &mut merge_in_scope)
+    on_every_box(dag, &mut merge_components)
 }
 
-/// Merge collects in one scope.
-///
-/// Collects that are adjacent on their shared wires can be merged into a single synthesis layer
-/// over the union of their wires.
-fn merge_in_scope(dag: &mut DAGCircuit) -> Result<()> {
-    // Reversed, since the stack is drained from its end and the walk runs forward.
-    let mut pending: Vec<NodeIndex> = collectors(dag).collect();
-    pending.reverse();
-    while let Some(node) = pending.pop() {
-        // A merge replaces both of its nodes, so a node put here earlier may be gone.
-        if !is_collect(dag, node) {
-            continue;
-        }
-        let Some(plan) = plan_ahead(dag, node) else {
-            continue;
-        };
-        let survivor = replace_with_survivor(dag, node, plan)?;
-        // The survivor may merge again, and so may a collect meeting it from behind, whose
-        // refusal was against the narrower of the two collects the survivor replaces.
-        wake(&mut pending, survivor);
-        for wire in wires_of(dag, survivor) {
-            let Some(behind) = next_on_wire(dag, survivor, *wire, Direction::Backward) else {
+/// Merge each run of collects that composes into one layer, with one replacement per run.
+fn merge_components(dag: &mut DAGCircuit) -> Result<()> {
+    let order: Vec<NodeIndex> = collectors(dag).collect();
+    if order.len() < 2 {
+        return Ok(());
+    }
+    let rank: HashMap<NodeIndex, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(at, node)| (*node, at))
+        .collect();
+
+    let mut runs = Runs::new(order.len());
+    for (at, node) in order.iter().enumerate() {
+        for wire in wires_of(dag, *node) {
+            let Some(next) = next_on_wire(dag, *node, *wire, Direction::Forward) else {
                 continue;
             };
-            if is_collect(dag, behind) {
-                wake(&mut pending, behind);
+            let Some(theirs) = rank.get(&next) else {
+                continue;
+            };
+            if are_adjacent(dag, *node, next) && composes(dag, &[*node, next]) {
+                runs.join(at, *theirs);
             }
         }
+    }
+
+    // The collectors come in topological order, so each run lists its members in circuit order.
+    let mut grouped: Vec<Vec<NodeIndex>> = vec![Vec::new(); order.len()];
+    for (at, node) in order.iter().enumerate() {
+        grouped[runs.root(at)].push(*node);
+    }
+
+    let positions: HashMap<Qubit, usize> = (0..dag.num_qubits())
+        .map(|wire| (Qubit(wire as u32), wire))
+        .collect();
+    for members in grouped {
+        if members.len() < 2 {
+            continue;
+        }
+        if has_operations_within(dag, &members) {
+            continue;
+        }
+        let Some(RunPlan {
+            frame,
+            synth,
+            factorization,
+        }) = run_plan(dag, &members)
+        else {
+            continue;
+        };
+        let op = PackedOperation::from_custom_operation(Box::new(survivor_collect(
+            dag,
+            &members,
+            &frame,
+            synth,
+            factorization,
+        )?));
+        dag.replace_block(&members, op, None, None, false, &positions, &HashMap::new())?;
     }
     Ok(())
 }
 
-/// Put a node back on the stack unless it is already waiting.
-fn wake(pending: &mut Vec<NodeIndex>, node: NodeIndex) {
-    if !pending.contains(&node) {
-        pending.push(node);
-    }
-}
-
-/// Whether a node is still in the DAG and still a collect.
-fn is_collect(dag: &DAGCircuit, node: NodeIndex) -> bool {
-    match dag.dag().node_weight(node) {
-        Some(NodeType::Operation(inst)) => as_collect(inst).is_some(),
-        _ => false,
-    }
-}
-
-/// What merging a collect with the one after it would produce.
-struct MergePlan {
-    /// The collect that goes.
-    next: NodeIndex,
-    /// The wires of both, in circuit order.
+/// The parts of the survivor that replaces a whole run.
+struct RunPlan {
+    /// The wires of every member, in circuit order.
     frame: Vec<Qubit>,
-    /// What the survivor synthesizes with.
+    /// The synth the survivor uses.
     synth: Arc<dyn Synth>,
-    /// How the survivor's span is grouped into factors.
+    /// The factors of the survivor's span.
     factorization: Partition<u32>,
 }
 
-/// The merge `node` may make with the collect just after it, if there is one.
-fn plan_ahead(dag: &DAGCircuit, node: NodeIndex) -> Option<MergePlan> {
-    let mut candidates: Vec<NodeIndex> = Vec::new();
-    for wire in wires_of(dag, node) {
-        let Some(next) = next_on_wire(dag, node, *wire, Direction::Forward) else {
-            continue;
-        };
-        if !candidates.contains(&next) {
-            candidates.push(next);
-        }
-    }
-    candidates
-        .into_iter()
-        .find_map(|next| plan_with(dag, node, next))
+/// A run's wires, synth and factors over those wires.
+struct RunSpan {
+    /// The wires of every member, in circuit order.
+    frame: Vec<Qubit>,
+    /// The synth every member names.
+    synth: Arc<dyn Synth>,
+    /// The factors of the run, over wires rather than positions in the frame.
+    factorization: Partition<Qubit>,
 }
 
-/// The merge of the collect at `node` with the one at `next`, if the two are one synthesis layer.
-fn plan_with(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<MergePlan> {
-    // There is no merge unless `next` is a collect too.
-    as_collect(dag.dag()[next].unwrap_operation())?;
-    if !are_adjacent(dag, node, next) || would_reorder(dag, node, next) {
+/// Determine a run's span, or `None` if the run does not compose.
+fn run_span(dag: &DAGCircuit, members: &[NodeIndex]) -> Option<RunSpan> {
+    let synth = Arc::clone(&collect_at(dag, members[0]).synth);
+    let name = SynthName::of(synth.as_ref());
+    let mut frame: Vec<Qubit> = Vec::new();
+    let mut parts: Vec<Vec<Qubit>> = Vec::new();
+    let mut seen_wires: HashSet<Qubit> = HashSet::new();
+    let mut seen_parts: HashSet<Vec<Qubit>> = HashSet::new();
+    for member in members.iter().copied() {
+        if SynthName::of(collect_at(dag, member).synth.as_ref()) != name {
+            return None;
+        }
+        for wire in wires_of(dag, member) {
+            if seen_wires.insert(*wire) {
+                frame.push(*wire);
+            }
+        }
+        for part in factors_on_wires(dag, member)? {
+            if seen_parts.insert(part.clone()) {
+                parts.push(part);
+            }
+        }
+    }
+    frame.sort_unstable_by_key(|wire| wire.0);
+    parts.sort_by_key(|part| part.iter().copied().min());
+    let factorization: Partition<Qubit> = Partition::new(parts).ok()?;
+    if factorization.num_elements() != frame.len() {
         return None;
     }
-    let frame = union_wires(dag, node, next);
-    let synth = survivor_synth(dag, node, next)?;
-    let factorization = survivor_factorization(dag, node, next, &frame)?;
     synth.num_params(factorization.uniform_size()?)?;
-    Some(MergePlan {
-        next,
+    Some(RunSpan {
         frame,
         synth,
         factorization,
     })
 }
 
-/// The synth both collects name, or `None` if they name different ones.
-fn survivor_synth(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Option<Arc<dyn Synth>> {
-    let ours = &collect_at(dag, node).synth;
-    let theirs = &collect_at(dag, next).synth;
-    (SynthName::of(ours.as_ref()) == SynthName::of(theirs.as_ref())).then(|| Arc::clone(ours))
+/// Return whether a run of collects composes into one layer.
+fn composes(dag: &DAGCircuit, members: &[NodeIndex]) -> bool {
+    run_span(dag, members).is_some()
 }
 
-/// The union of two collects' factorizations, in the survivor's frame.
-fn survivor_factorization(
-    dag: &DAGCircuit,
-    node: NodeIndex,
-    next: NodeIndex,
-    frame: &[Qubit],
-) -> Option<Partition<u32>> {
-    let mut parts = factors_on_wires(dag, node)?;
-    for part in factors_on_wires(dag, next)? {
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    parts.sort_by_key(|part| part.iter().copied().min());
-    let on_wires: Partition<Qubit> = Partition::new(parts).ok()?;
-    if on_wires.num_elements() != frame.len() {
-        return None;
-    }
+/// Build the parts of the survivor for a whole run of collects.
+fn run_plan(dag: &DAGCircuit, members: &[NodeIndex]) -> Option<RunPlan> {
+    let RunSpan {
+        frame,
+        synth,
+        factorization: on_wires,
+    } = run_span(dag, members)?;
+    let at = positions_in(&frame);
     let local: Option<Vec<Vec<u32>>> = on_wires
         .iter()
-        .map(|part| {
-            part.iter()
-                .map(|wire| frame.iter().position(|own| own == wire).map(|at| at as u32))
-                .collect()
-        })
+        .map(|part| part.iter().map(|wire| at.get(wire).copied()).collect())
         .collect();
-    Partition::new(local?).ok()
+    let factorization = Partition::new(local?).ok()?;
+    Some(RunPlan {
+        frame,
+        synth,
+        factorization,
+    })
 }
 
-/// The survivor holding both collects' gathered gates, in circuit order.
+/// A grouping of collects into runs.
+struct Runs {
+    /// The parent of each collect, where a root is its own parent.
+    parent_indices: Vec<usize>,
+}
+
+impl Runs {
+    fn new(len: usize) -> Self {
+        Runs {
+            parent_indices: (0..len).collect(),
+        }
+    }
+
+    fn root(&mut self, mut at: usize) -> usize {
+        while self.parent_indices[at] != at {
+            let up = self.parent_indices[at];
+            self.parent_indices[at] = self.parent_indices[up];
+            at = self.parent_indices[at];
+        }
+        at
+    }
+
+    fn join(&mut self, one: usize, other: usize) {
+        let (one, other) = (self.root(one), self.root(other));
+        if one != other {
+            self.parent_indices[other.max(one)] = other.min(one);
+        }
+    }
+}
+
+/// Build the survivor that holds every member's gathered gates, in circuit order.
 fn survivor_collect(
     dag: &DAGCircuit,
-    node: NodeIndex,
-    next: NodeIndex,
+    members: &[NodeIndex],
     frame: &[Qubit],
     synth: Arc<dyn Synth>,
     factorization: Partition<u32>,
 ) -> Result<Collect> {
     let mut survivor = Collect::new(synth, factorization)?;
-    for from in [node, next] {
+    let at = positions_in(frame);
+    for from in members.iter().copied() {
         let theirs = wires_of(dag, from);
         for (qubits, instruction) in collect_at(dag, from).iter() {
             let on: Vec<u32> = qubits
                 .iter()
-                .map(|at| {
-                    let wire = theirs[*at as usize];
-                    frame
-                        .iter()
-                        .position(|own| *own == wire)
-                        .expect("the survivor's frame holds every wire of both collects")
-                        as u32
+                .map(|own| {
+                    *at.get(&theirs[*own as usize])
+                        .expect("the survivor's frame holds every wire of every member")
                 })
                 .collect();
             survivor.push(on, instruction.clone())?;
@@ -208,53 +249,25 @@ fn survivor_collect(
     Ok(survivor)
 }
 
-/// Swap `node` and [`MergePlan::next`] for the survivor the plan describes.
-fn replace_with_survivor(
-    dag: &mut DAGCircuit,
-    node: NodeIndex,
-    plan: MergePlan,
-) -> Result<NodeIndex> {
-    let MergePlan {
-        next,
-        frame,
-        synth,
-        factorization,
-    } = plan;
-    let op = PackedOperation::from_custom_operation(Box::new(survivor_collect(
-        dag,
-        node,
-        next,
-        &frame,
-        synth,
-        factorization,
-    )?));
-    // `replace_block` reads the block's qargs in this order, which is circuit order to agree with
-    // `union_wires`.
-    let positions: HashMap<Qubit, usize> = (0..dag.num_qubits())
-        .map(|wire| (Qubit(wire as u32), wire))
-        .collect();
-    let survivor = dag.replace_block(
-        &[node, next],
-        op,
-        None,
-        None,
-        true,
-        &positions,
-        &HashMap::new(),
-    )?;
-    debug_assert_eq!(
-        wires_of(dag, survivor),
-        frame.as_slice(),
-        "the survivor stands on the frame its factorization was built against"
-    );
-    Ok(survivor)
+/// Map each wire of a frame to its position in that frame.
+fn positions_in(frame: &[Qubit]) -> HashMap<Qubit, u32> {
+    frame
+        .iter()
+        .enumerate()
+        .map(|(at, wire)| (*wire, at as u32))
+        .collect()
 }
 
-/// Whether the two collects meet on every wire they share.
+/// Return whether two collects are adjacent.
 ///
-/// Content between them on a shared wire means the two are not one layer, which is what keeps a
-/// twirl's own pair apart.
+/// Two collects are adjacent when every wire they share connects them directly, and when no path
+/// runs from one to the other around the wires they do not share.
 fn are_adjacent(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
+    connected_on_shared_wires(dag, node, next) && !has_operations_between(dag, node, next)
+}
+
+/// Return whether the next operation along every shared wire is the other collect.
+fn connected_on_shared_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
     let theirs = wires_of(dag, next);
     wires_of(dag, node)
         .iter()
@@ -262,8 +275,8 @@ fn are_adjacent(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
         .all(|wire| next_on_wire(dag, node, *wire, Direction::Forward) == Some(next))
 }
 
-/// Whether merging the two collects would have to move something across one of them.
-fn would_reorder(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
+/// Return whether a path leads from one collect to the other by way of another operation.
+fn has_operations_between(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
     let ours = wires_of(dag, node);
     let theirs = wires_of(dag, next);
     let private = |wires: &[Qubit], others: &[Qubit]| wires.iter().any(|w| !others.contains(w));
@@ -276,21 +289,33 @@ fn would_reorder(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> bool {
         .any(|successor| has_path_connecting(dag.dag(), successor, next, None))
 }
 
-/// The wires of both collects, in circuit order.
-fn union_wires(dag: &DAGCircuit, node: NodeIndex, next: NodeIndex) -> Vec<Qubit> {
-    let mut wires: Vec<Qubit> = wires_of(dag, node).to_vec();
-    for wire in wires_of(dag, next) {
-        if !wires.contains(wire) {
-            wires.push(*wire);
+/// Return whether an operation outside a run sits between two of its members.
+///
+/// This is the whole-run form of [`has_operations_between`]. A run can be replaced by a single
+/// operation exactly when no path leaves the run and returns to it, so one walk forward from the
+/// operations just after the run answers the question for every member.
+fn has_operations_within(dag: &DAGCircuit, members: &[NodeIndex]) -> bool {
+    let inside: HashSet<NodeIndex> = members.iter().copied().collect();
+    let mut ahead: Vec<NodeIndex> = members
+        .iter()
+        .flat_map(|at| dag.dag().neighbors_directed(*at, PetDirection::Outgoing))
+        .filter(|node| !inside.contains(node))
+        .collect();
+    let mut seen: HashSet<NodeIndex> = ahead.iter().copied().collect();
+    while let Some(node) = ahead.pop() {
+        if inside.contains(&node) {
+            return true;
+        }
+        for next in dag.dag().neighbors_directed(node, PetDirection::Outgoing) {
+            if seen.insert(next) {
+                ahead.push(next);
+            }
         }
     }
-    wires.sort_unstable_by_key(|wire| wire.0);
-    wires
+    false
 }
 
-/// A collect's factors as the circuit wires each is on.
-///
-/// `None` if the factorization indexes past the collect's own wires.
+/// Return a collect's factors as wires.
 fn factors_on_wires(dag: &DAGCircuit, node: NodeIndex) -> Option<Vec<Vec<Qubit>>> {
     let wires = wires_of(dag, node);
     collect_at(dag, node)
@@ -380,7 +405,7 @@ pub(crate) mod tests {
         Partition::singletons(0..num_qubits).expect("a range of qubits has no repeats")
     }
 
-    /// What each collect would fold in, by name, read off the collects once absorbed.
+    /// The name of each gate that every collect folds in, after absorption.
     fn steps(dag: &DAGCircuit) -> Vec<Vec<String>> {
         let mut dag = dag.clone();
         absorb_dressings(&mut dag).expect("the dressings absorb");
@@ -501,7 +526,7 @@ pub(crate) mod tests {
             collect_spans(&dag),
             before,
             "one wants qubits 1 and 2 synthesized jointly and the other wants 0 with 1 and 2 with \
-             3, and a factor boundary is not something a merge may move"
+             3, and a factor boundary is not something a merge can move"
         );
     }
 
@@ -674,6 +699,64 @@ pub(crate) mod tests {
             collectors(&dag).count(),
             2,
             "a gate on one shared wire keeps the two apart though they meet on the other"
+        );
+    }
+
+    #[test]
+    fn test_a_run_whose_ends_disagree_is_left_alone() {
+        let mut dag = circuit(8, |b| {
+            put_collect(b, paired(), pairs([vec![0, 1], vec![2, 3]]), &[0, 1, 4, 5]);
+            put_collect(b, paired(), pairs([vec![0, 1], vec![2, 3]]), &[4, 5, 6, 7]);
+            put_collect(b, paired(), pairs([vec![0, 1], vec![2, 3]]), &[1, 2, 6, 7]);
+        });
+        assert_eq!(collectors(&dag).count(), 3, "three collects to try");
+
+        merge_collects(&mut dag).expect("the collects merge");
+
+        assert_eq!(
+            collect_spans(&dag),
+            vec![vec![0, 1, 4, 5], vec![1, 2, 6, 7], vec![4, 5, 6, 7]],
+            "the middle collect shares a whole factor with each end, but the two ends disagree \
+             about qubit 1, so the three do not compose, and the run stays as it is"
+        );
+    }
+
+    #[test]
+    fn test_a_blocked_pair_does_not_hold_back_the_run_after_it() {
+        let mut dag = circuit(3, |b| {
+            put_collect(b, Arc::new(RzRx), singletons(2), &[0, 1]);
+            gate(b, StandardGate::X, 1);
+            put_collect(b, Arc::new(RzRx), singletons(2), &[0, 1]);
+            put_collect(b, Arc::new(RzRx), singletons(2), &[1, 2]);
+        });
+        assert_eq!(collectors(&dag).count(), 3, "three collects to try");
+
+        merge_collects(&mut dag).expect("the collects merge");
+
+        assert_eq!(
+            collect_spans(&dag),
+            vec![vec![0, 1], vec![0, 1, 2]],
+            "the X blocks the first pair on qubit 1, and the two collects after it still merge"
+        );
+    }
+
+    #[test]
+    fn test_a_run_bridged_from_outside_is_left_alone() {
+        let mut dag = circuit(4, |b| {
+            put_collect(b, Arc::new(RzRx), singletons(2), &[0, 1]);
+            put_collect(b, Arc::new(RzRx), singletons(2), &[1, 2]);
+            entangler(b, 0, 3);
+            put_collect(b, Arc::new(RzRx), singletons(2), &[2, 3]);
+        });
+        assert_eq!(collectors(&dag).count(), 3, "three collects to try");
+
+        merge_collects(&mut dag).expect("the collects merge");
+
+        assert_eq!(
+            collect_spans(&dag),
+            vec![vec![0, 1], vec![1, 2], vec![2, 3]],
+            "each neighboring pair composes, but the entangler runs from the first collect to the \
+             last, so one operation cannot replace the three, and the run stays as it is"
         );
     }
 
