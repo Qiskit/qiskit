@@ -13,6 +13,7 @@
 """A gate to implement time-evolution of operators."""
 
 from __future__ import annotations
+from qiskit.circuit import Parameter
 from typing_extensions import override
 
 from typing import TYPE_CHECKING
@@ -245,6 +246,7 @@ class PauliEvolutionGate(Gate):
         Raises:
             ValueError: If the ``time`` parameters is not numeric.
         """
+        self._inner.time = self.params[0]
         return self._inner.to_matrix()
 
     def inverse(self, annotated: bool = False):
@@ -380,7 +382,10 @@ def _map_operator_one(operator):
         case SparseObservable():
             return operator
         case SparsePauliOp():
-            operator.coeffs = [complex(c) for c in operator.coeffs]
+            try:
+                operator.coeffs = [complex(c) for c in operator.coeffs]
+            except TypeError:
+                raise ValueError("operator has non-numeric coeffs")
             return SparseObservable.from_sparse_pauli_op(operator)
         case Pauli():
             return SparseObservable.from_pauli(operator)

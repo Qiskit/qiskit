@@ -320,9 +320,10 @@ fn evaluate_time(time: &Param) -> Result<f64> {
 }
 
 fn evaluate_time_expr(time: &ParameterExpression) -> Result<f64> {
-    match time.try_to_value(false) {
+    const IS_STRICT: bool = true;
+
+    match time.try_to_value(IS_STRICT) {
         Ok(Value::Real(time)) => Ok(time),
-        Ok(Value::Int(time)) => Ok(time as f64),
         _ => Err(PauliEvolutionError::TimeNotEvaluated),
     }
 }
