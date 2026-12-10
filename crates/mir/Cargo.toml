@@ -21,6 +21,7 @@ serde = ["dep:serde", "dep:petgraph", "petgraph/serde-1"]
 [dependencies]
 bitfield-struct.workspace = true
 bytemuck.workspace = true
+dyn-clone.workspace = true
 hashbrown.workspace = true
 mem_dbg = { workspace = true, optional = true }
 # Direct dependency only to enable `petgraph`'s `serde-1` feature for `ResourceTable`'s

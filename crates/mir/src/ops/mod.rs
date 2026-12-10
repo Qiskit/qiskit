@@ -19,43 +19,16 @@ pub mod pbc;
 use std::any::Any;
 use std::fmt::{self, Debug};
 
+use dyn_clone::DynClone;
+use qiskit_util::dyn_types::DynEq;
+
 use crate::instruction::{InstructionVerificationError, MirInstruction};
-use crate::ops::custom_traits::{ClonableOp, ComparableOp};
 use crate::ops::pbc::{PauliMeasure, PauliRotation, PauliString};
 use crate::qid::ResourceTable;
 use crate::symbol_table::SymbolTable;
 
-/// Helper traits that allow for the implementation of non dyn-compatible traits
-/// for [`MirCustomOp`]. Namely [`PartialEq`] and [`Clone`].
-mod custom_traits {
-    use super::MirCustomOp;
-
-    pub trait ComparableOp {
-        fn rich_eq(&self, other: &dyn MirCustomOp) -> bool;
-    }
-
-    impl<Op: PartialEq + MirCustomOp> ComparableOp for Op {
-        fn rich_eq(&self, other: &dyn MirCustomOp) -> bool {
-            let Some(other) = other.downcast_ref() else {
-                return false;
-            };
-            self.eq(other)
-        }
-    }
-
-    pub trait ClonableOp {
-        fn clone_dyn(&self) -> Box<dyn MirCustomOp>;
-    }
-
-    impl<Op: Clone + MirCustomOp> ClonableOp for Op {
-        fn clone_dyn(&self) -> Box<dyn MirCustomOp> {
-            Box::new(self.clone())
-        }
-    }
-}
-
 /// Trait that defines the interface for custom operations in Qiskit MIR.
-pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
+pub trait MirCustomOp: Any + Debug + Send + Sync + DynEq + DynClone {
     /// Namespace of the operation (e.g., "bicycle", "surface")
     fn namespace(&self) -> &str;
 
@@ -113,15 +86,11 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
 
 impl PartialEq for dyn MirCustomOp {
     fn eq(&self, other: &Self) -> bool {
-        ComparableOp::rich_eq(self, other)
+        self.dyn_eq(other)
     }
 }
 
-impl Clone for Box<dyn MirCustomOp> {
-    fn clone(&self) -> Self {
-        self.clone_dyn()
-    }
-}
+dyn_clone::clone_trait_object!(MirCustomOp);
 
 impl fmt::Display for dyn MirCustomOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -824,9 +824,9 @@ impl Clone for PackedOperation {
             OperationRef::PauliProductRotation(rotation) => {
                 Self::from_pauli_based(Box::new(PauliBased::PauliProductRotation(rotation.clone())))
             }
-            OperationRef::CustomOperation(custom_gate) => {
-                Self::from(BoxedCustomOperation::from(custom_gate.clone_dyn()))
-            }
+            OperationRef::CustomOperation(custom_gate) => Self::from(BoxedCustomOperation::from(
+                dyn_clone::clone_box(custom_gate),
+            )),
             OperationRef::Store(store) => Self::from_store(Box::new(store.clone())),
         }
     }
