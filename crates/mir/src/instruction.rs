@@ -652,8 +652,9 @@ mod tests {
         for (op, args, returns) in [
             (&rotation, 1, 0),
             (&rotation, 0, 1),
-            (&measure, 1, 0),
+            (&measure, 1, 1),
             (&measure, 0, 2),
+            (&measure, 0, 0),
         ] {
             let instr = MirInstruction {
                 op: op.clone(),
