@@ -286,7 +286,7 @@ pub fn sabre_layout_and_routing(
                     RoutingTarget::from_neighbors(Neighbors::from_coupling_subset_with_map(
                         &coupling,
                         &component.physical_qubits,
-                        |q| NodeIndex::new(q.index()),
+                        |q: &PhysicalQubit| NodeIndex::new(q.index()),
                     ));
                 let sub_problem = RoutingProblem {
                     target: &target,

@@ -517,15 +517,15 @@ pub fn py_run_optimize_1q_gates_decomposition(
     global_decomposers: Option<Vec<String>>,
 ) -> PyResult<()> {
     if getenv_use_multiple_threads() {
-        let results = py.detach(|| {
+        let results = py.detach(|| -> PyResult<_> {
             let dag_mut = dag.try_write()?;
-            parallel_analyze_runs(
+            Ok(parallel_analyze_runs(
                 dag_mut,
                 state,
                 target.map(|target| &**target),
                 basis_gates,
                 global_decomposers,
-            )
+            ))
         })?;
         let dag_mut = dag.try_write()?;
         apply_sequences(dag_mut, results.runs, results.sequences)?;

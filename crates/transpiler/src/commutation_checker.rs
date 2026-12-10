@@ -16,6 +16,8 @@ use ndarray::linalg::kron;
 use num_complex::Complex64;
 use num_complex::ComplexFloat;
 #[cfg(feature = "py")]
+use qiskit_circuit::instruction::Instruction;
+#[cfg(feature = "py")]
 use qiskit_circuit::object_registry::PyObjectAsKey;
 use qiskit_circuit::standard_gate::standard_generators::standard_gate_exponent;
 #[cfg(feature = "py")]
@@ -42,6 +44,8 @@ use qiskit_circuit::dag_node::DAGOpNode;
 #[cfg(feature = "py")]
 use qiskit_circuit::imports::QI_OPERATOR;
 use qiskit_circuit::instruction::Parameters;
+#[cfg(feature = "py")]
+use qiskit_circuit::object_registry::ObjectRegistry;
 #[cfg(feature = "py")]
 use qiskit_circuit::operations::PyOpKind;
 use qiskit_circuit::operations::{

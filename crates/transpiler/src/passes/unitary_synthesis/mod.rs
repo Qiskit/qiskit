@@ -43,6 +43,8 @@ use crate::QiskitError;
 #[cfg(feature = "py")]
 use crate::target::PyTarget;
 use crate::target::Target;
+#[cfg(feature = "py")]
+use qiskit_circuit::bit::QuantumRegister;
 use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;

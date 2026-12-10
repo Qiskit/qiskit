@@ -47,6 +47,10 @@ use qiskit_circuit::{
     dag_circuit::DAGCircuit,
     dag_node::{DAGNode, DAGOpNode},
 };
+#[cfg(feature = "py")]
+use qiskit_util::IndexMap;
+#[cfg(feature = "py")]
+use rustworkx_core::petgraph::graph::NodeIndex;
 
 #[cfg(feature = "py")]
 use crate::TranspilerError;

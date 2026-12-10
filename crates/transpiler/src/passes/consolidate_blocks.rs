@@ -16,7 +16,10 @@ use qiskit_synthesis::two_qubit_decompose::WeylDecompositionError;
 use rayon::prelude::*;
 use thread_local::ThreadLocal;
 
+#[cfg(feature = "py")]
+use super::optimize_1q_gates_decomposition::matmul_1q;
 use hashbrown::{HashMap, HashSet};
+#[cfg(feature = "py")]
 use nalgebra::Matrix2;
 use nalgebra::U4;
 use ndarray::ArrayView2;
@@ -31,11 +34,13 @@ use pyo3::intern;
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::circuit_data::CircuitDataError;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
 #[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::{NodeType, PyDAGCircuit};
+#[cfg(feature = "py")]
 use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
 use qiskit_circuit::gate_matrix::{
     CH_GATE, CX_GATE, CY_GATE, CZ_GATE, DCX_GATE, ECR_GATE, ISWAP_GATE,

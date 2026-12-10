@@ -13,8 +13,6 @@
 use itertools::Itertools;
 use thiserror::Error;
 
-#[cfg(not(feature = "py"))]
-use std::convert::Infallible;
 use std::f64::consts::PI;
 
 use num_complex::Complex64;
@@ -74,7 +72,7 @@ pub enum CommutativeOptimizationError {
     Analysis(#[from] CommutationError),
     #[cfg(feature = "py")]
     #[error(transparent)]
-    PauliEvolution(PyErr),
+    Python(PyErr),
 }
 
 #[cfg(feature = "py")]
