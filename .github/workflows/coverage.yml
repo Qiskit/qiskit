@@ -16,6 +16,28 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Depth 2 lets us retrieve the parent of the temporary merge commit, when running on a
+          # `pull_request` trigger.
+          fetch-depth: 2
+
+      # If this is a pull-request trigger, then calculate the commit we actually want to compare
+      # against for coverage.  Otherwise, let Coveralls use its default.  Coveralls doesn't seem to
+      # be able to infer the correct comparison base for PRs from forks.
+      #
+      # The defaults of `actions/checkout` on `pull_request` check out a temporary merge commit
+      # bringing the PR head into the target branch, with the target branch as the first parent
+      # (`HEAD^1`).  It's that tip of the target that we want to compare against, whereas Coveralls
+      # seems to use the merge-base of the PR head and the target branch, which means the coverage
+      # run includes unrelated changes from the target branch.
+      - name: Find comparison commit
+        id: compare
+        run: echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+        # We only override for PRs from forks.  Otherwise the `push` rule should work correctly.
+        if: >-
+          github.event_name == 'pull_request'
+          && github.repository != github.event.pull_request.head.repo.full_name
+
       - uses: actions/setup-python@v7
         name: Install Python
         with:
@@ -104,3 +126,4 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path-to-lcov: coveralls.info
+          compare-sha: ${{ steps.compare.outputs.sha }}
