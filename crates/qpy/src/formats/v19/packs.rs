@@ -15,16 +15,17 @@
 use super::values::{Complex64MatrixPack, Complex64Pack, StringU16Pack};
 use crate::bytes::Bytes;
 use crate::value::{pack_biguint, unpack_biguint};
-use binrw::binrw;
+use binrw::{BinRead, BinWrite, binrw};
 use num_bigint::BigUint;
 use num_complex::Complex64;
 use qiskit_circuit::operations::DelayUnit;
 
 use crate::formats::v18::{
     AnnotationHeaderStaticPack, CircuitInstructionV2Pack, CustomCircuitInstructionsPack,
-    DurationPack, ExpressionVarDeclarationPack, InstructionsAnnotationPack, LayoutV2Pack,
-    ModifierPack, PackedExpression, ParameterExpressionPack, ParameterSymbolPack,
-    ParameterVectorElementPack, ParameterVectorTablePack, PauliDataPack, RegisterPack,
+    DurationPack, ExpressionTypePack, ExpressionValueElementPack, ExpressionVarDeclarationPack,
+    ExpressionVarElementPack, InstructionsAnnotationPack, LayoutV2Pack, ModifierPack,
+    ParameterExpressionPack, ParameterSymbolPack, ParameterVectorElementPack,
+    ParameterVectorTablePack, PauliDataPack, RegisterPack,
 };
 
 #[binrw]
@@ -53,26 +54,6 @@ pub struct QPYV19FileHeader {
 #[bw(import (version: u8))]
 #[br(import (version: u8, max_depth: usize))]
 pub struct QPYV19Circuit {
-    #[bw(args(version))]
-    #[br(args(version, max_depth))]
-    pub header: CircuitHeaderV19Pack,
-    #[br(count = header.num_vars)]
-    pub standalone_vars: Vec<ExpressionVarDeclarationPack>,
-    pub annotation_headers: Option<AnnotationHeaderStaticPack>,
-    pub parameter_vectors: Option<ParameterVectorTablePack>,
-    pub custom_instructions: CustomCircuitInstructionsPack,
-    #[brw(args(version,))]
-    pub layout: LayoutV2Pack,
-    #[br(count = header.num_instructions, args { inner: (true,) })]
-    pub instructions: Vec<CircuitInstructionV2Pack>,
-}
-
-#[binrw]
-#[brw(big)]
-#[derive(Debug)]
-#[bw(import(version: u8))]
-#[br(import(version: u8, max_depth: usize))]
-pub struct CircuitHeaderV19Pack {
     // global circuit data
     #[bw(args(version))]
     #[br(args(version, max_depth))]
@@ -104,6 +85,16 @@ pub struct CircuitHeaderV19Pack {
     pub metadata_size: u64,
     #[br(count = metadata_size)]
     pub metadata: Bytes,
+
+    #[br(count = num_vars)]
+    pub standalone_vars: Vec<ExpressionVarDeclarationPack>,
+    pub annotation_headers: Option<AnnotationHeaderStaticPack>,
+    pub parameter_vectors: Option<ParameterVectorTablePack>,
+    pub custom_instructions: CustomCircuitInstructionsPack,
+    #[brw(args(version,))]
+    pub layout: LayoutV2Pack,
+    #[br(count = num_instructions, args { inner: (true,) })]
+    pub instructions: Vec<CircuitInstructionV2Pack>,
 }
 
 // The data for a specific instruction in the circuit, for QPY version 19 and higher
@@ -655,6 +646,53 @@ pub struct ExpressionPack {
     pub expression: PackedExpression,
 }
 
+/// Context-free representation of a classical expression in the QPY wire format.
+/// Circuit references remain encoded as indices or names until the circuit reader resolves them.
+#[derive(BinWrite, BinRead, Debug)]
+#[brw(big)]
+pub enum PackedExpression {
+    #[brw(magic = b'x')]
+    Var {
+        kind: ExpressionTypePack,
+        value: ExpressionVarElementPack,
+    },
+    #[brw(magic = b's')]
+    Stretch {
+        kind: ExpressionTypePack,
+        index: u16,
+    },
+    #[brw(magic = b'v')]
+    Value {
+        kind: ExpressionTypePack,
+        value: ExpressionValueElementPack,
+    },
+    #[brw(magic = b'c')]
+    Cast {
+        kind: ExpressionTypePack,
+        implicit: u8,
+        operand: Box<PackedExpression>,
+    },
+    #[brw(magic = b'u')]
+    Unary {
+        kind: ExpressionTypePack,
+        op: u8,
+        operand: Box<PackedExpression>,
+    },
+    #[brw(magic = b'b')]
+    Binary {
+        kind: ExpressionTypePack,
+        op: u8,
+        left: Box<PackedExpression>,
+        right: Box<PackedExpression>,
+    },
+    #[brw(magic = b'i')]
+    Index {
+        kind: ExpressionTypePack,
+        target: Box<PackedExpression>,
+        index: Box<PackedExpression>,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,7 +730,7 @@ mod tests {
 
     #[test]
     fn circuit_header_layout() {
-        let header = CircuitHeaderV19Pack {
+        let circuit = QPYV19Circuit {
             global_phase: GlobalPhasePack::Float(1.5),
             num_qubits: 45,
             num_clbits: 3,
@@ -703,6 +741,24 @@ mod tests {
             clbit_interner: vec![InternerEntry::Double(8, 9)],
             circuit_name: string("foo"),
             metadata: Bytes::from(&b"{}"[..]),
+            standalone_vars: vec![],
+            annotation_headers: None,
+            parameter_vectors: None,
+            custom_instructions: CustomCircuitInstructionsPack {
+                custom_instructions: vec![],
+            },
+            layout: LayoutV2Pack {
+                exists: 0,
+                initial_layout_size: 0,
+                input_mapping_size: 0,
+                final_layout_size: 0,
+                input_qubit_count: 0,
+                extra_registers: vec![],
+                initial_layout_items: vec![],
+                input_mapping_items: vec![],
+                final_layout_items: vec![],
+            },
+            instructions: vec![],
         };
         let mut expected = vec![b'f'];
         expected.extend_from_slice(&1.5f64.to_be_bytes());
@@ -720,7 +776,7 @@ mod tests {
         expected.extend_from_slice(b"\0\x03foo");
         expected.extend_from_slice(&2u64.to_be_bytes()); // metadata_size
         expected.extend_from_slice(b"{}");
-        assert_eq!(encoded(&header, (VERSION,)), expected);
+        assert!(encoded(&circuit, (VERSION,)).starts_with(&expected));
     }
 
     #[test]

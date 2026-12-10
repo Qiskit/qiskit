@@ -1091,54 +1091,6 @@ pub enum ExpressionElementPack {
     Index { kind: ExpressionTypePack },
 }
 
-/// Context-free representation of a classical expression in the QPY wire format.
-/// Circuit references remain encoded as indices or names until the circuit reader resolves them.
-#[allow(dead_code)] // Used by the QPY 19 reader and writer.
-#[derive(BinWrite, BinRead, Debug)]
-#[brw(big)]
-pub enum PackedExpression {
-    #[brw(magic = b'x')]
-    Var {
-        kind: ExpressionTypePack,
-        value: ExpressionVarElementPack,
-    },
-    #[brw(magic = b's')]
-    Stretch {
-        kind: ExpressionTypePack,
-        index: u16,
-    },
-    #[brw(magic = b'v')]
-    Value {
-        kind: ExpressionTypePack,
-        value: ExpressionValueElementPack,
-    },
-    #[brw(magic = b'c')]
-    Cast {
-        kind: ExpressionTypePack,
-        implicit: u8,
-        operand: Box<PackedExpression>,
-    },
-    #[brw(magic = b'u')]
-    Unary {
-        kind: ExpressionTypePack,
-        op: u8,
-        operand: Box<PackedExpression>,
-    },
-    #[brw(magic = b'b')]
-    Binary {
-        kind: ExpressionTypePack,
-        op: u8,
-        left: Box<PackedExpression>,
-        right: Box<PackedExpression>,
-    },
-    #[brw(magic = b'i')]
-    Index {
-        kind: ExpressionTypePack,
-        target: Box<PackedExpression>,
-        index: Box<PackedExpression>,
-    },
-}
-
 // An expression's var data - either a clbit, a register, or given by a index (for a standalone var)
 #[derive(BinWrite, BinRead, Debug)]
 #[brw(big)]
