@@ -8681,6 +8681,21 @@ fn eq_inner(
                         [OperationRef::Store(store_a), OperationRef::Store(store_b)] => {
                             Ok(store_a == store_b)
                         }
+                        [
+                            OperationRef::CustomOperation(op1),
+                            OperationRef::CustomOperation(op2),
+                        ] => {
+                            let (params1, params2) = (inst1.params_view(), inst2.params_view());
+                            if op1 != op2 || params1.len() != params2.len() || !check_args() {
+                                return Ok(false);
+                            }
+                            for (a, b) in params1.iter().zip(params2) {
+                                if !a.is_close(b, 1e-10)? {
+                                    return Ok(false);
+                                }
+                            }
+                            Ok(true)
+                        }
                         _ => Ok(false),
                     }
                 }
