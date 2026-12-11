@@ -15,7 +15,8 @@
 
 from test import QiskitTestCase
 
-from collections.abc import Iterable
+import copy
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from qiskit import capi
@@ -28,6 +29,9 @@ from qiskit.passmanager import (
     LoweringPassManagerError,
     PassContextHandle,
     Pass,
+    LoweringTask,
+    TaskSequence,
+    TaskStages,
 )
 from qiskit.providers.fake_provider import GenericBackendV2
 from qiskit.quantum_info import get_clifford_gate_names
@@ -293,6 +297,26 @@ class PopCounts(Pass[CountsIR]):
             ir.data.pop(key)
             context.ir_modified = True
 
+        return ir
+
+
+class AlsoCountsPass(Pass[AlsoCountsIR]):
+    """A pass on a subclass of `CountsIR` that is not a new IR."""
+
+    _qiskit_pass_ir_in_ = AlsoCountsIR
+    _qiskit_pass_ir_out_ = AlsoCountsIR
+
+    def _qiskit_pass_run_(self, ir, context):
+        return ir
+
+
+class CliffordCountsPass(Pass[CliffordCountsIR]):
+    """A pass on a subclass of `CountsIR` that declared itself a new IR."""
+
+    _qiskit_pass_ir_in_ = CliffordCountsIR
+    _qiskit_pass_ir_out_ = CliffordCountsIR
+
+    def _qiskit_pass_run_(self, ir, context):
         return ir
 
 
@@ -593,3 +617,431 @@ class TestLoweringPassManager(QiskitTestCase):
     def test_rust_pass_is_pass(self):
         """Test that a Rust-defined pass is an instance of `Pass`."""
         self.assertIsInstance(mir_passes.DagToMirPass(), Pass)
+
+    def test_append_accepts_subclassed_ir(self):
+        """Test that a pass on a subclass of an IR can follow a pass outputting the base."""
+        pm = LoweringPassManager([CircuitToDag(), DagToCounts(), AlsoCountsPass()])
+        self.assertIsInstance(pm.run(QuantumCircuit(1)), CountsIR)
+
+    def test_append_rejects_declared_new_ir(self):
+        """Test that a subclass declaring itself a new IR does not follow the base."""
+        with self.assertRaisesRegex(TypeError, "CountsIR.*CliffordCountsIR"):
+            _ = LoweringPassManager([CircuitToDag(), DagToCounts(), CliffordCountsPass()])
+
+
+class TestTasks(QiskitTestCase):
+    """Tests for composite tasks."""
+
+    def test_empty_tasks_are_transparent(self):
+        """Test that empty tasks impose no type constraint and do not mask the type chain."""
+        for task in [TaskSequence(), TaskStages(), TaskSequence([TaskStages()])]:
+            with self.subTest(task=task):
+                circuit = QuantumCircuit(1)
+                self.assertEqual(circuit, LoweringPassManager([task]).run(circuit))
+
+        pm = LoweringPassManager([TaskSequence(), CircuitToDag(), TaskStages()])
+        circuit = QuantumCircuit(2)
+        circuit.cx(0, 1)
+        self.assertEqual(circuit.to_dag(), pm.run(circuit))
+
+        # the empty trailing child does not mask the preceding pass's output type
+        with self.assertRaises(TypeError):
+            pm.append(CircuitToDag())
+
+    def test_nested_task_runs(self):
+        """Test running a pass manager built from nested tasks."""
+        stages = TaskStages(
+            [
+                ("init", TaskSequence([RemoveIdentities()])),
+                ("placeholder", TaskSequence()),
+                ("count", TaskSequence([CountGates()])),
+            ]
+        )
+        pm = LoweringPassManager([CircuitToDag(), stages, DagToCircuit()])
+
+        circuit = QuantumCircuit(2)
+        circuit.cx(0, 1)
+        circuit.rz(1e-10, 0)
+
+        expected = QuantumCircuit(2)
+        expected.cx(0, 1)
+        self.assertEqual(expected, pm.run(circuit))
+
+    def test_append_rejects_ill_typed_task(self):
+        """Test that appending an ill-typed task raises and leaves the pass manager unchanged."""
+        pm = LoweringPassManager([CircuitToDag()])
+        before = pm.to_task_sequence()
+
+        # building an ill-typed task is allowed, and only appending it raises
+        cases = [
+            (TaskSequence([RemoveIdentities(), CircuitToDag()]), "ill-typed"),
+            (TaskSequence([CircuitToDag()]), "DAGCircuit.*QuantumCircuit"),
+        ]
+        for task, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(TypeError, message):
+                    pm.append(task)
+                self.assertEqual(before, pm.to_task_sequence())
+
+    def test_append_reports_nested_path(self):
+        """Test that the error locates a mismatch nested inside a tree."""
+        inner = TaskSequence([RemoveIdentities(), DagToCircuit(), RemoveIdentities()])
+        task = TaskSequence([TaskStages([("layout", inner)])])
+        with self.assertRaisesRegex(TypeError, r"\[0\]\['layout'\]\[2\]"):
+            _ = LoweringPassManager([CircuitToDag(), task])
+
+    def test_append_rejects_non_task(self):
+        """Test that appending something that is not an executable task raises, at any depth."""
+
+        class Custom(LoweringTask):
+            """A task that is not one of the native variants."""
+
+        for task in ("nope", Custom(), TaskSequence([CircuitToDag(), "nope"])):
+            with self.subTest(task=task):
+                with self.assertRaises(TypeError):
+                    LoweringPassManager().append(task)
+
+    def test_init_rejects_a_non_iterable_non_task(self):
+        """Test that an input that is neither a task nor an iterable raises."""
+        with self.assertRaises(TypeError):
+            _ = LoweringPassManager(5)
+
+    def test_append_rejects_cyclic_task(self):
+        """Test that a container holding itself raises rather than overflowing the stack."""
+        task_sequence = TaskSequence()
+        task_sequence.append(task_sequence)
+        with self.assertRaisesRegex(ValueError, "a TaskSequence cannot contain itself"):
+            _ = LoweringPassManager([task_sequence])
+
+        stages = TaskStages()
+        stages.append(("loop", TaskSequence([stages])))
+        with self.assertRaisesRegex(ValueError, "a TaskStages cannot contain itself"):
+            _ = LoweringPassManager([stages])
+
+    def test_append_accepts_shared_task(self):
+        """Test that a task appearing twice in one tree is not mistaken for a cycle."""
+        inner = TaskSequence([RemoveIdentities()])
+        task = TaskSequence([inner, TaskStages([("again", inner)])])
+        pm = LoweringPassManager([CircuitToDag(), task])
+        self.assertEqual(QuantumCircuit(1).to_dag(), pm.run(QuantumCircuit(1)))
+
+    def test_append_rejects_deep_task(self):
+        """Test that a very deep task tree raises rather than overflowing the stack."""
+        task = RemoveIdentities()
+        for _ in range(10_000):
+            task = TaskSequence([task])
+        with self.assertRaises(ValueError):
+            _ = LoweringPassManager([CircuitToDag(), task])
+
+    def test_init_appends_a_lone_task(self):
+        """Test that a single task, even an iterable one, is appended as one task."""
+        sequence = TaskSequence([CircuitToDag(), RemoveIdentities()])
+        stages = TaskStages([("lower", CircuitToDag())])
+        for task in (CircuitToDag(), sequence, stages):
+            with self.subTest(task=task):
+                self.assertEqual([task], list(LoweringPassManager(task).to_task_sequence()))
+
+    def test_edit_after_append_does_not_affect_pm(self):
+        """Test that editing a task after it was appended does not change the pass manager."""
+        placeholder = TaskSequence()
+        pm = LoweringPassManager([CircuitToDag(), placeholder, DagToCircuit()])
+        placeholder.append(RemoveIdentities())
+
+        circuit = QuantumCircuit(2)
+        circuit.cx(0, 1)
+        circuit.rz(1e-10, 0)
+
+        # the pass manager holds the empty placeholder, so the identity gate survives
+        self.assertEqual(circuit, pm.run(circuit))
+        self.assertEqual(TaskSequence(), pm.to_task_sequence()[1])
+
+
+class TestTaskSequenceProtocol(QiskitTestCase):
+    """Tests for the sequence protocol of `TaskSequence`."""
+
+    def setUp(self):
+        super().setUp()
+        self.a, self.b, self.c = RemoveIdentities(), CountGates(), RemoveIdentities()
+        self.task_sequence = TaskSequence([self.a, self.b, self.c])
+
+    def test_getitem(self):
+        """Test getting a task by position, including from the end."""
+        self.assertEqual(self.a, self.task_sequence[0])
+        self.assertEqual(self.c, self.task_sequence[-1])
+
+    def test_getitem_slice(self):
+        """Test that a slice gives a new task sequence of those tasks."""
+        sliced = self.task_sequence[::-1]
+        self.assertIsInstance(sliced, TaskSequence)
+        self.assertEqual([self.c, self.b, self.a], list(sliced))
+
+    def test_setitem(self):
+        """Test replacing a task by position, or the tasks in a slice."""
+        self.task_sequence[0] = self.b
+        self.task_sequence[1:] = [self.a]
+        self.assertEqual([self.b, self.a], list(self.task_sequence))
+
+    def test_delitem(self):
+        """Test deleting a task by position, or the tasks in a slice."""
+        del self.task_sequence[0]
+        self.assertEqual([self.b, self.c], list(self.task_sequence))
+        del self.task_sequence[:]
+        self.assertEqual([], list(self.task_sequence))
+
+    def test_insert(self):
+        """Test inserting a task before a position."""
+        self.task_sequence.insert(1, self.c)
+        self.assertEqual([self.a, self.c, self.b, self.c], list(self.task_sequence))
+
+    def test_eq(self):
+        """Test that task sequences are equal when they have the same tasks in the same order."""
+        self.assertEqual(TaskSequence([self.a, self.b]), TaskSequence([self.a, self.b]))
+        self.assertNotEqual(TaskSequence([self.a, self.b]), TaskSequence([self.b, self.a]))
+        self.assertNotEqual(TaskSequence([self.a]), [self.a])
+
+    def test_add_and_iadd(self):
+        """Test that adding task sequences concatenates them."""
+        out = TaskSequence([self.a]) + TaskSequence([self.b])
+        self.assertEqual([self.a, self.b], list(out))
+        with self.assertRaises(TypeError):
+            _ = TaskSequence([self.a]) + [self.b]
+
+        self.task_sequence += [self.a]
+        self.task_sequence += TaskSequence([self.b])
+        self.assertEqual([self.a, self.b, self.c, self.a, self.b], list(self.task_sequence))
+
+    def test_copy(self):
+        """Test that a copy is equal, and editing it leaves the original unchanged."""
+        copied = copy.copy(self.task_sequence)
+        self.assertEqual(self.task_sequence, copied)
+        copied.append(self.a)
+        self.assertEqual([self.a, self.b, self.c], list(self.task_sequence))
+
+
+class TestTaskStagesMapping(QiskitTestCase):
+    """Tests for the mapping protocol of `TaskStages`."""
+
+    def setUp(self):
+        super().setUp()
+        self.a, self.b, self.c = RemoveIdentities(), CountGates(), RemoveIdentities()
+        self.stages = TaskStages([("init", self.a), ("layout", self.b), ("opt", self.c)])
+
+    def test_init(self):
+        """Test building task stages from pairs, a mapping, or keywords."""
+        expected = [("init", self.a), ("layout", self.b), ("opt", self.c)]
+        self.assertEqual(expected, list(TaskStages(self.stages).items()))
+        self.assertEqual(expected, list(TaskStages(dict(expected)).items()))
+        stages = TaskStages(expected[:1], layout=self.b, opt=self.c)
+        self.assertEqual(expected, list(stages.items()))
+
+    def test_init_rejects_repeated_name(self):
+        """Test that a repeated name raises, including between pairs and keywords."""
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            TaskStages([("x", self.a), ("x", self.b)])
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            TaskStages({"x": self.a}, x=self.b)
+
+    def test_rejects_non_string_name(self):
+        """Test that a name that is not a string raises, since integers are positions."""
+        with self.assertRaisesRegex(TypeError, r"expected a \(name, task\) pair"):
+            TaskStages([(5, self.a)])
+
+    def test_getitem(self):
+        """Test getting a task by name or position."""
+        self.assertEqual(self.b, self.stages["layout"])
+        self.assertEqual(self.b, self.stages[1])
+        self.assertEqual(self.c, self.stages[-1])
+        with self.assertRaisesRegex(KeyError, "no stage named 'nope'"):
+            _ = self.stages["nope"]
+        with self.assertRaisesRegex(IndexError, "out of range"):
+            _ = self.stages[3]
+
+    def test_getitem_slice(self):
+        """Test that a slice, whose bounds may be names, gives new task stages."""
+        sliced = self.stages["layout":]
+        self.assertIsInstance(sliced, TaskStages)
+        self.assertEqual([("layout", self.b), ("opt", self.c)], list(sliced.items()))
+        self.assertEqual(["init", "layout"], list(self.stages[0:"opt"]))
+        self.assertEqual(["opt", "layout", "init"], list(self.stages["opt"::-1]))
+
+    def test_name_lookups(self):
+        """Test that `in` and `get` look up names only, and `index` gives a name's position."""
+        self.assertIsInstance(self.stages, Mapping)
+        self.assertIn("layout", self.stages)
+        self.assertNotIn(0, self.stages)
+        self.assertEqual(self.b, self.stages.get("layout"))
+        self.assertIsNone(self.stages.get(0))
+        self.assertEqual(1, self.stages.index("layout"))
+
+    def test_setitem(self):
+        """Test replacing the task of a stage by name or position."""
+        self.stages["layout"] = self.c
+        self.stages[-1] = self.b
+        expected = [("init", self.a), ("layout", self.c), ("opt", self.b)]
+        self.assertEqual(expected, list(self.stages.items()))
+
+    def test_setitem_rejects_a_new_name(self):
+        """Test that assigning to an absent name raises rather than adding a stage."""
+        with self.assertRaisesRegex(KeyError, "no stage named 'new'"):
+            self.stages["new"] = self.a
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+    def test_setitem_slice(self):
+        """Test that assigning stages to a slice replaces the stages in it."""
+        self.stages["layout":] = {"m": self.a}
+        self.assertEqual([("init", self.a), ("m", self.a)], list(self.stages.items()))
+        self.stages[1:1] = [("k", self.b), ("l", self.c)]
+        self.assertEqual(["init", "k", "l", "m"], list(self.stages))
+        self.stages[:] = TaskStages(init=self.c)
+        self.assertEqual([("init", self.c)], list(self.stages.items()))
+
+    def test_setitem_slice_raises(self):
+        """Test that a slice assignment repeating an outside name, or with a step, raises."""
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            self.stages[:1] = [("opt", self.b)]
+        with self.assertRaisesRegex(ValueError, "step 2"):
+            self.stages[::2] = [("m", self.a), ("n", self.b)]
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+    def test_delitem(self):
+        """Test deleting a stage by name or position."""
+        del self.stages["layout"]
+        del self.stages[-1]
+        self.assertEqual(["init"], list(self.stages))
+
+    def test_delitem_slice(self):
+        """Test deleting the stages in a slice, including a strided one."""
+        stages = TaskStages(self.stages)
+        del stages["layout":]
+        self.assertEqual(["init"], list(stages))
+        del self.stages[::2]
+        self.assertEqual(["layout"], list(self.stages))
+        self.assertEqual(0, self.stages.index("layout"))
+
+    def test_pop(self):
+        """Test that popping removes a stage and returns its task, by default the last."""
+        self.assertEqual(self.b, self.stages.pop(1))
+        self.assertEqual(self.c, self.stages.pop())
+        self.assertEqual(self.a, self.stages.pop("init"))
+        self.assertEqual([], list(self.stages))
+
+    def test_clear(self):
+        """Test that clearing removes every stage."""
+        self.stages.clear()
+        self.assertEqual([], list(self.stages))
+        self.stages.append(("init", self.a))
+        self.assertEqual(0, self.stages.index("init"))
+
+    def test_eq(self):
+        """Test that task stages are equal when they have the same stages in the same order."""
+        self.assertEqual(TaskStages(x=self.a, y=self.b), TaskStages(x=self.a, y=self.b))
+        self.assertNotEqual(TaskStages(x=self.a, y=self.b), TaskStages(y=self.b, x=self.a))
+        self.assertNotEqual(TaskStages(x=self.a), TaskStages(x=self.b))
+        self.assertNotEqual(TaskStages(x=self.a), {"x": self.a})
+
+    def test_add_and_iadd(self):
+        """Test that adding task stages concatenates them."""
+        out = TaskStages(x=self.a) + TaskStages(y=self.b)
+        self.assertEqual([("x", self.a), ("y", self.b)], list(out.items()))
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            _ = TaskStages(x=self.a) + TaskStages(x=self.b)
+
+        self.stages += [("m", self.a)]
+        self.stages += {"n": self.b}
+        self.stages += TaskStages({"o": self.b})
+        self.assertEqual(["init", "layout", "opt", "m", "n", "o"], list(self.stages))
+
+    def test_copy(self):
+        """Test that a copy is equal, and editing it leaves the original unchanged."""
+        copied = copy.copy(self.stages)
+        self.assertEqual(self.stages, copied)
+        copied.append(("new", self.a))
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+    def test_append(self):
+        """Test that appending adds a stage to the end, and rejects an existing name."""
+        self.stages.append(("new", self.a))
+        self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            self.stages.append(("init", self.b))
+        self.assertEqual(["init", "layout", "opt", "new"], list(self.stages))
+
+    def test_extend(self):
+        """Test that extending adds stages to the end, from pairs or a mapping."""
+        self.stages.extend([("m", self.a)])
+        self.stages.extend({"n": self.b})
+        self.assertEqual(["init", "layout", "opt", "m", "n"], list(self.stages))
+
+    def test_extend_rejects_repeated_name(self):
+        """Test that extending with a repeated or existing name raises and adds nothing."""
+        for stages in ([("m", self.a), ("opt", self.b)], [("m", self.a), ("m", self.b)]):
+            with self.subTest(stages=stages):
+                with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+                    self.stages.extend(stages)
+                self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+    def test_insert(self):
+        """Test inserting a stage before or after a name or position."""
+        cases = [
+            ("insert_after", "init", ["init", "new", "layout", "opt"]),
+            ("insert_after", -1, ["init", "layout", "opt", "new"]),
+            ("insert_before", "init", ["new", "init", "layout", "opt"]),
+            ("insert_before", -1, ["init", "layout", "new", "opt"]),
+        ]
+        for method, pos, expected in cases:
+            with self.subTest(method=method, pos=pos):
+                stages = TaskStages(self.stages)
+                getattr(stages, method)(pos, ("new", self.b))
+                self.assertEqual(expected, list(stages))
+
+    def test_insert_shifts_later_stages(self):
+        """Test that inserting a stage shifts the positions of the stages after it."""
+        self.stages.insert_after("init", ("new", self.b))
+        self.assertEqual(3, self.stages.index("opt"))
+
+    def test_insert_rejects_repeated_name(self):
+        """Test that inserting an existing name raises and inserts nothing."""
+        with self.assertRaisesRegex(ValueError, "stage names must be unique"):
+            self.stages.insert_after("init", ("opt", self.b))
+        self.assertEqual(["init", "layout", "opt"], list(self.stages))
+
+
+class TestToTaskSequence(QiskitTestCase):
+    """Tests for reading a pass manager's tasks back out."""
+
+    def test_round_trips(self):
+        """Test that `to_task_sequence` round-trips a pass manager's tasks."""
+        tasks = [CircuitToDag(), RemoveIdentities(), DagToCircuit()]
+        pm = LoweringPassManager(tasks)
+        task_sequence = pm.to_task_sequence()
+        self.assertEqual(tasks, list(task_sequence))
+
+        circuit = QuantumCircuit(2)
+        circuit.cx(0, 1)
+        self.assertEqual(pm.run(circuit), LoweringPassManager(task_sequence).run(circuit))
+
+    def test_preserves_pass_identity(self):
+        """Test that the read-back returns the original pass objects."""
+        a, b = CircuitToDag(), DagToCircuit()
+        pm = LoweringPassManager([a, TaskSequence([b])])
+        read_back = pm.to_task_sequence()
+        self.assertIs(a, read_back[0])
+        self.assertIs(b, read_back[1][0])
+
+    def test_rebuilds_nested_containers(self):
+        """Test that the read-back rebuilds task sequences and stages at any depth."""
+        raise_ = DagToCircuit()
+        pm = LoweringPassManager(
+            [TaskStages([("lower", TaskSequence([CircuitToDag()])), ("raise", raise_)])]
+        )
+        outer = pm.to_task_sequence()[0]
+        self.assertIsInstance(outer, TaskStages)
+        self.assertEqual(["lower", "raise"], list(outer))
+        self.assertIsInstance(outer["lower"], TaskSequence)
+        self.assertEqual(raise_, outer["raise"])
+
+    def test_does_not_alias(self):
+        """Test that appending to the returned task sequence leaves the pass manager alone."""
+        pm = LoweringPassManager([CircuitToDag()])
+        pm.to_task_sequence().append(RemoveIdentities())
+        self.assertEqual(1, len(pm.to_task_sequence()))
