@@ -684,16 +684,17 @@ class LoweringPassManager:
     def __init__(self, tasks: LoweringTask | Iterable[LoweringTask] = ()) -> None:
         """
         Args:
-            tasks: one or more tasks with which to initialize the pass manager.  Passing an iterable
-                of tasks is equivalent to calling :meth:`append` in a loop.  Passing a single task
-                (except the special case of :class:`~.TaskSequence`, which is itself an iterable of
-                tasks) is equivalent to calling :meth:`append` on the task.
+            tasks: one or more tasks with which to initialize the pass manager.  Passing a single
+                task is equivalent to calling :meth:`append` on the task, and passing an iterable of
+                tasks is equivalent to calling :meth:`append` in a loop.  A :class:`~.TaskSequence`
+                is a single task, even though it is also an iterable of tasks; pass
+                ``list(task_sequence)`` to append its elements individually instead.
 
         Raises:
             TypeError: if the resulting pipeline would be ill-typed (see the class documentation).
         """
         self._native = passmanager.PassManager()
-        if isinstance(tasks, LoweringTask) and not isinstance(tasks, TaskSequence):
+        if isinstance(tasks, LoweringTask):
             self.append(tasks)
             return
         try:

@@ -733,25 +733,13 @@ class TestTasks(QiskitTestCase):
         with self.assertRaises(ValueError):
             _ = LoweringPassManager([CircuitToDag(), task])
 
-    def test_init_accepts_a_lone_task(self):
-        """Test that a single task needs no enclosing iterable."""
+    def test_init_appends_a_lone_task(self):
+        """Test that a single task, even an iterable one, is appended as one task."""
+        sequence = TaskSequence([CircuitToDag(), RemoveIdentities()])
         stages = TaskStages([("lower", CircuitToDag())])
-        for task in (stages, CircuitToDag(), TaskSequence([CircuitToDag()])):
-            pm = LoweringPassManager(task)
-            self.assertEqual(QuantumCircuit(1).to_dag(), pm.run(QuantumCircuit(1)))
-
-        # task stages iterate over names, so a lone one is itself rather than a list of strings
-        self.assertEqual([stages], list(LoweringPassManager(stages).to_task_sequence()))
-
-    def test_init_flattens_a_task_sequence(self):
-        """Test that a lone task sequence flattens rather than nesting in a singleton."""
-        tasks = [CircuitToDag(), RemoveIdentities(), DagToCircuit()]
-        pm = LoweringPassManager(TaskSequence(tasks))
-        self.assertEqual(tasks, list(pm.to_task_sequence()))
-
-        # test round-trip
-        rebuilt = LoweringPassManager(pm.to_task_sequence())
-        self.assertEqual(tasks, list(rebuilt.to_task_sequence()))
+        for task in (CircuitToDag(), sequence, stages):
+            with self.subTest(task=task):
+                self.assertEqual([task], list(LoweringPassManager(task).to_task_sequence()))
 
     def test_edit_after_append_does_not_affect_pm(self):
         """Test that editing a task after it was appended does not change the pass manager."""
