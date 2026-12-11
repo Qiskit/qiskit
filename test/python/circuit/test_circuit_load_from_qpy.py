@@ -1460,6 +1460,32 @@ class TestLoadFromQPY(QiskitTestCase):
         self.assertEqual(qc.data[0].operation.ctrl_state, new_circ.data[0].operation.ctrl_state)
         self.assertDeprecatedBitProperties(qc, new_circ)
 
+    @ddt.idata(range(max(QPY_COMPATIBILITY_VERSION, 13), QPY_VERSION + 1))
+    def test_open_controlled_gate_with_label(self, version):
+        """Test a labelled standard gate with an open control round-trips."""
+        qc = QuantumCircuit(2)
+        qc.append(XGate().control(1, ctrl_state=0, label="outer", annotated=False), [0, 1])
+        with io.BytesIO() as fd:
+            dump(qc, fd, version=version)
+            fd.seek(0)
+            new_circ = load(fd)[0]
+        self.assertEqual(qc, new_circ)
+        self.assertEqual(new_circ.data[0].operation.label, "outer")
+        self.assertEqual(new_circ.data[0].operation.ctrl_state, 0)
+
+    @ddt.idata(range(max(QPY_COMPATIBILITY_VERSION, 13), QPY_VERSION + 1))
+    def test_controlled_gate_with_label(self, version):
+        """Test a custom controlled gate keeps its label and its base gate's label."""
+        qc = QuantumCircuit(3)
+        qc.append(DCXGate(label="base").control(1, label="outer", annotated=False), [0, 1, 2])
+        with io.BytesIO() as fd:
+            dump(qc, fd, version=version)
+            fd.seek(0)
+            new_circ = load(fd)[0]
+        self.assertEqual(qc, new_circ)
+        self.assertEqual(new_circ.data[0].operation.label, "outer")
+        self.assertEqual(new_circ.data[0].operation.base_gate.label, "base")
+
     def test_standard_control_gates(self):
         """Test standard library controlled gates."""
         qc = QuantumCircuit(6)
