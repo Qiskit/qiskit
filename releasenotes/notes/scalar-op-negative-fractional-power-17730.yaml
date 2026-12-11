@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.ScalarOp.power` returning ``NaN`` for negative real
+    coefficients raised to fractional powers after conjugation. The result now
+    uses the principal complex value. Fixed `#17730 <https://github.com/Qiskit/qiskit/issues/17730>`__.
