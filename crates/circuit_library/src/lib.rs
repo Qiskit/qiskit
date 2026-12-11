@@ -24,8 +24,7 @@ pub mod quantum_volume;
 pub mod suzuki_trotter;
 // TODO: Rewrite as Rust native After PauliEvolution Gate ported to Rust
 #[cfg(feature = "py")]
-#[allow(clippy::self_named_module_files)]
-pub mod pauli_evolution;
+pub mod pauli_evolution_circuit;
 #[cfg(feature = "py")]
 mod pauli_feature_map;
 
@@ -46,7 +45,7 @@ pub mod circuit_library {
         entanglement::get_entangler_map,
         iqp::{py_iqp, py_random_iqp},
         multi_local::py_n_local,
-        pauli_evolution::py_pauli_evolution,
+        pauli_evolution_circuit::py_pauli_evolution,
         pauli_feature_map::pauli_feature_map,
         quantum_volume::py_quantum_volume,
     };
