@@ -268,7 +268,7 @@ class TaskStages(LoweringTask, Mapping):
     .. code-block:: python
 
         stages[0]                # the task of the "layout" stage
-        stages["optimization":]  # new task stages, from "optimization" to the end
+        stages["optimization":]  # the tasks from "optimization" to the end
         del stages[-1]           # remove the last stage
 
         # replace every stage from "optimization" onwards with a single stage
@@ -424,7 +424,7 @@ class TaskStages(LoweringTask, Mapping):
     @typing.overload
     def __getitem__(self, index: str | int) -> LoweringTask: ...
 
-    # TODO: once the minimum supported Python is 3.12, parametrize this as
+    # TODO: once the minimum supported Python is 3.15, parametrize this as
     # `slice[str | int, str | int, int]`.  `slice` is not subscriptable before then.
     @typing.overload
     def __getitem__(self, index: slice) -> TaskStages: ...
@@ -506,7 +506,8 @@ def _as_stage(stage: object) -> tuple[str, LoweringTask]:
     """Return ``stage`` as a ``(name, task)`` pair, or raise if it is not one."""
     match stage:
         case (str() as name, task):
-            return name, task
+            # tasks are type-validated when a pass manager takes them, not here
+            return name, typing.cast(LoweringTask, task)
     raise TypeError(f"expected a (name, task) pair, got {stage!r}")
 
 
