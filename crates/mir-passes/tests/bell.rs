@@ -77,7 +77,7 @@ fn build_bell_pbc_dag() -> DAGCircuit {
     };
     circuit
         .push_packed_operation(
-            rotation(vec![false], vec![true], PI / 2.0),
+            rotation(vec![true], vec![true], PI / 2.0),
             None,
             &[Qubit(0)],
             &[],
@@ -93,7 +93,7 @@ fn build_bell_pbc_dag() -> DAGCircuit {
         .unwrap();
     circuit
         .push_packed_operation(
-            rotation(vec![true, false], vec![false, true], PI / 2.0),
+            rotation(vec![false, true], vec![true, false], PI / 2.0),
             None,
             &[Qubit(0), Qubit(1)],
             &[],
