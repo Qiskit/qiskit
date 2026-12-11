@@ -514,6 +514,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dyn-clone"
+version = "1.0.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
 name = "dyn-stack"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2115,6 +2121,7 @@ dependencies = [
  "bitfield-struct",
  "bytemuck",
  "crossterm",
+ "dyn-clone",
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
  "indexmap",
@@ -2175,6 +2182,7 @@ version = "2.7.0-dev"
 dependencies = [
  "bitfield-struct",
  "bytemuck",
+ "dyn-clone",
  "fixedbitset 0.5.9",
  "hashbrown 0.17.1",
  "itertools 0.15.0",
@@ -2234,6 +2242,7 @@ name = "qiskit-providers"
 version = "2.7.0-dev"
 dependencies = [
  "approx",
+ "dyn-clone",
  "enumflags2",
  "hashbrown 0.17.1",
  "ndarray",

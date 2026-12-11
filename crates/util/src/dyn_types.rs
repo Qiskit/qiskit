@@ -163,3 +163,21 @@ impl<T: StaticDynTyped + 'static> DynTyped for T {
         T::static_dyn_type_id()
     }
 }
+
+/// A trait which implements comparisons between `dyn` objects.
+///
+/// If the type implements [`PartialEq`], this trait will be automatically implemented. Otherwise,
+/// the user is responsible for implementing [`PartialEq`] on their type.
+#[diagnostic::on_unimplemented(
+    message = "PartialEq is required to correctly implement dynamic comparison on {Self}.",
+    label = "This type needs an implementation of PartialEq",
+    note = "Consider annotating {Self} with `#[derive(PartialEq)]`"
+)]
+pub trait DynEq {
+    fn dyn_eq(&self, other: &dyn any::Any) -> bool;
+}
+impl<T: PartialEq + any::Any> DynEq for T {
+    fn dyn_eq(&self, other: &dyn any::Any) -> bool {
+        other.downcast_ref::<T>().is_some_and(|other| self == other)
+    }
+}

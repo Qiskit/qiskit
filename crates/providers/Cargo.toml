@@ -9,6 +9,7 @@ license.workspace = true
 name = "qiskit_providers"
 
 [dependencies]
+dyn-clone.workspace = true
 enumflags2.workspace = true
 num-complex.workspace = true
 rand.workspace = true
