@@ -204,6 +204,8 @@ pub enum DAGError {
     RegisterData(#[from] RegisterAlreadyExists),
     #[error(transparent)]
     Circuit(#[from] crate::circuit_data::CircuitDataError),
+    #[error(transparent)]
+    Parameter(#[from] crate::parameter::parameter_expression::ParameterError),
     // For special Python cases.
     #[cfg(feature = "py")]
     #[error(transparent)]
@@ -239,6 +241,7 @@ impl From<DAGError> for PyErr {
             DAGError::NodeNotInGraph(_) => PyIndexError::new_err(value.to_string()),
             DAGError::ObjGlobalPhase => PyTypeError::new_err(value.to_string()),
             DAGError::Circuit(err) => err.into(),
+            DAGError::Parameter(err) => err.into(),
             _ => DAGCircuitError::new_err(value.to_string()),
         }
     }
@@ -7670,13 +7673,25 @@ impl DAGCircuit {
     }
 
     pub fn add_global_phase(&mut self, value: &Param) -> Result<(), DAGError> {
-        match value {
-            #[cfg(feature = "py")]
-            Param::Obj(_) => Err(DAGError::ObjGlobalPhase),
-            _ => self
-                .set_global_phase_param(add_global_phase(&self.global_phase, value))
-                .map(|_| ()),
+        match (&mut self.global_phase, value) {
+            (Param::Float(phase), Param::Float(other)) => {
+                let phase = *phase + other;
+                self.set_global_phase_f64(phase);
+            }
+            // Add in place, so a growing parametric phase is not copied on every call.
+            (Param::ParameterExpression(phase), Param::ParameterExpression(other)) => {
+                Arc::make_mut(phase).add_assign(other)?;
+            }
+            (Param::ParameterExpression(phase), Param::Float(other)) => {
+                Arc::make_mut(phase).add_assign(&ParameterExpression::from_f64(*other))?;
+            }
+            (Param::Float(phase), Param::ParameterExpression(other)) => {
+                let phase = other.add(&ParameterExpression::from_f64(*phase))?;
+                self.global_phase = Param::ParameterExpression(Arc::new(phase));
+            }
+            _ => return Err(DAGError::ObjGlobalPhase),
         }
+        Ok(())
     }
 
     /// Return the op name counts in the circuit
