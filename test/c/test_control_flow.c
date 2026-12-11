@@ -400,8 +400,8 @@ static int test_box_errors(void) {
     return result;
 }
 
-// Build the body shared by the while tests.
-static QkCircuit *build_while_body(void) {
+// Build the body shared by the while and if/else tests.
+static QkCircuit *build_conditional_body(void) {
     QkCircuit *body = qk_circuit_new(2, 2);
     uint32_t h_qubits[1] = {0};
     qk_circuit_gate(body, QkGate_H, h_qubits, NULL);
@@ -416,7 +416,7 @@ static int test_while_loop_errors(void) {
     QkClassicalRegister *cr = NULL;
     QkExprNode *expr = NULL;
     QkCircuit *circuit = qk_circuit_new(2, 2);
-    QkCircuit *body = build_while_body();
+    QkCircuit *body = build_conditional_body();
 
     uint32_t qubits[2] = {0, 1};
     uint32_t clbits[2] = {0, 1};
@@ -439,7 +439,7 @@ static int test_while_loop_errors(void) {
     }
 
     cr = qk_classical_register_new(2, "my_register");
-    body = build_while_body();
+    body = build_conditional_body();
 
     exit_code = qk_circuit_while_loop_reg(circuit, body, qubits, clbits, cr, 3);
     if (exit_code != QkExitCode_RegisterNotFound) {
@@ -448,7 +448,7 @@ static int test_while_loop_errors(void) {
         goto cleanup;
     }
 
-    body = build_while_body();
+    body = build_conditional_body();
     uint64_t limbs[1] = {3};
     QkBigUint value = {limbs, 1};
     exit_code = qk_circuit_while_loop_reg_biguint(circuit, body, qubits, clbits, cr, &value);
@@ -468,7 +468,7 @@ static int test_while_loop_errors(void) {
         goto cleanup;
     }
 
-    body = build_while_body();
+    body = build_conditional_body();
     QkDurationInfo unused = {0};
     expr = inner_test_value(QkExprType_Uint, false, unused, 0, 5);
     exit_code = qk_circuit_while_loop_expr(circuit, body, qubits, clbits, expr);
@@ -805,7 +805,7 @@ static int test_while_on_bit(void) {
     uint32_t circuit_h_qubits[1] = {1};
     qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
 
-    QkCircuit *body = build_while_body();
+    QkCircuit *body = build_conditional_body();
 
     uint32_t qubits[2] = {0, 1};
     uint32_t clbits[2] = {0, 1};
@@ -871,7 +871,7 @@ static int test_while_on_register(void) {
     QkClassicalRegister *cr = qk_classical_register_new(2, "my_register");
     qk_circuit_add_classical_register(circuit, cr);
 
-    QkCircuit *body = build_while_body();
+    QkCircuit *body = build_conditional_body();
 
     uint32_t qubits[2] = {0, 1};
     uint32_t clbits[2] = {0, 1};
@@ -946,7 +946,7 @@ static int test_while_on_expr(void) {
     uint32_t circuit_h_qubits[1] = {1};
     qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
 
-    QkCircuit *body = build_while_body();
+    QkCircuit *body = build_conditional_body();
 
     QkDurationInfo unused = {0};
     QkExprNode *expr = inner_test_value(QkExprType_Bool, true, unused, 0, 0);
@@ -1561,7 +1561,7 @@ static int test_while_on_register_large_condition(void) {
     QkClassicalRegister *cr = qk_classical_register_new(80, "wide_register");
     qk_circuit_add_classical_register(circuit, cr);
 
-    QkCircuit *body = build_while_body();
+    QkCircuit *body = build_conditional_body();
 
     uint32_t qubits[2] = {0, 1};
     uint32_t clbits[2] = {0, 1};
@@ -1594,6 +1594,381 @@ cleanup:
     return result;
 }
 
+// Test if/else with condition on classical bit:
+// qc.if_else((qc.clbits[1], False), true_body, false_body, [0, 1], [0, 1])
+static int test_if_else_on_bit(void) {
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkCircuit *circuit = qk_circuit_new(2, 2);
+    uint32_t circuit_h_qubits[1] = {1};
+    qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
+
+    QkCircuit *true_body = build_conditional_body();
+    QkCircuit *false_body = build_conditional_body();
+    qk_circuit_measure(false_body, 1, 1);
+
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[2] = {0, 1};
+    QkExitCode exit_code =
+        qk_circuit_if_else_bit(circuit, true_body, false_body, qubits, clbits, 1, false);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 1, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get if else instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
+    if (kind != QkControlFlowKind_IfElse) {
+        fprintf(stderr, "Expected IfElse, got %u\n", kind);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    size_t num_blocks = qk_control_flow_num_blocks(cf_inst);
+    if (num_blocks != 2) {
+        fprintf(stderr, "Expected 2 blocks for IfElse, got %zu\n", num_blocks);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    size_t num_instructions_in_else =
+        qk_circuit_num_instructions(qk_control_flow_block_circuit(cf_inst, 1));
+    if (num_instructions_in_else != 4) {
+        fprintf(stderr, "Expected 4 instructions in else circuit, got %zu\n",
+                num_instructions_in_else);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
+    if (cond_type != QkConditionType_ClBit) {
+        fprintf(stderr, "Expected QkConditionType_ClBit, got %d\n", cond_type);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkConditionBitInfo bit_info = qk_control_flow_condition_bit_info(cf_inst);
+    if (bit_info.clbit != 1) {
+        fprintf(stderr, "Expected clbit 1, got %u\n", bit_info.clbit);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (bit_info.condition != false) {
+        fprintf(stderr, "Expected condition false, got %d\n", bit_info.condition);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test if/else with condition on classical register:
+// qc.if_else((cr, 7), body, None, [0, 1], [0, 1])
+static int test_if_else_on_register(void) {
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkBigUint cond_val_biguint = {NULL, 0};
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    uint32_t circuit_h_qubits[1] = {1};
+    qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
+
+    QkClassicalRegister *cr = qk_classical_register_new(2, "my_register");
+    qk_circuit_add_classical_register(circuit, cr);
+
+    QkCircuit *body = build_conditional_body();
+
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[2] = {0, 1};
+
+    QkExitCode exit_code = qk_circuit_if_else_reg(circuit, body, NULL, qubits, clbits, cr, 7);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 1, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get if else instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
+    if (kind != QkControlFlowKind_IfElse) {
+        fprintf(stderr, "Expected IfElse, got %u\n", kind);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    size_t num_blocks = qk_control_flow_num_blocks(cf_inst);
+    if (num_blocks != 1) {
+        fprintf(stderr, "Expected 1 block for IfElse, got %zu\n", num_blocks);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
+    if (cond_type != QkConditionType_ClReg) {
+        fprintf(stderr, "Expected QkConditionType_ClReg, got %d\n", cond_type);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkClassicalRegister *reg = qk_control_flow_condition_reg(cf_inst);
+    if (reg == NULL) {
+        fprintf(stderr, "Expected non-null classical register\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    uint64_t cond_val = qk_control_flow_condition_reg_cond_uint(cf_inst);
+    if (cond_val != 7) {
+        fprintf(stderr, "Expected condition value 7, got %" PRIu64 "\n", cond_val);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cond_val_biguint = qk_control_flow_condition_reg_cond_biguint(cf_inst);
+    if (!(cond_val_biguint.num_limbs == 1 && cond_val_biguint.limbs[0] == 7)) {
+        fprintf(stderr, "Expected condition value 7, got %" PRIu64 "\n", cond_val);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+
+    qk_biguint_clear(&cond_val_biguint);
+    qk_classical_register_free(cr);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test if/else with condition on expression:
+// qc.if_else(expr.lift(True), body, None, [0, 1], [0, 1])
+static int test_if_else_on_expr(void) {
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+
+    QkCircuit *circuit = qk_circuit_new(2, 2);
+    uint32_t circuit_h_qubits[1] = {1};
+    qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
+
+    QkCircuit *body = build_conditional_body();
+
+    QkDurationInfo unused = {0};
+    QkExprNode *expr = inner_test_value(QkExprType_Bool, true, unused, 0, 0);
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[2] = {0, 1};
+    QkExitCode exit_code = qk_circuit_if_else_expr(circuit, body, NULL, qubits, clbits, expr);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 1, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get if else instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    QkControlFlowKind kind = qk_control_flow_kind(cf_inst);
+    if (kind != QkControlFlowKind_IfElse) {
+        fprintf(stderr, "Expected IfElse, got %u\n", kind);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    size_t num_blocks = qk_control_flow_num_blocks(cf_inst);
+    if (num_blocks != 1) {
+        fprintf(stderr, "Expected 1 block for IfElse, got %zu\n", num_blocks);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkConditionType cond_type = qk_control_flow_condition_type(cf_inst);
+    if (cond_type != QkConditionType_Expr) {
+        fprintf(stderr, "Expected QkConditionType_Expr, got %d\n", cond_type);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkExprNode *ret_expr = qk_control_flow_condition_expr(cf_inst);
+    if (ret_expr == NULL) {
+        fprintf(stderr, "Expected non-null expression\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    bool expr_val = qk_value_bool(qk_expr_as_value(ret_expr));
+    if (!expr_val) {
+        fprintf(stderr, "Expected expression true, got %d\n", expr_val);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test if/else with condition on classical register:
+// qc.if_else((cr, (1 << 80) - 1), body, None, [0, 1], [0, 1])
+static int test_if_else_on_register_large_condition(void) {
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    uint32_t circuit_h_qubits[1] = {1};
+    qk_circuit_gate(circuit, QkGate_H, circuit_h_qubits, NULL);
+
+    QkClassicalRegister *cr = qk_classical_register_new(80, "wide_register");
+    qk_circuit_add_classical_register(circuit, cr);
+
+    QkCircuit *body = build_conditional_body();
+
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[2] = {0, 1};
+
+    uint64_t limbs[2] = {UINT64_MAX, 0xFFFF};
+    QkBigUint value = {limbs, 2};
+    QkExitCode exit_code =
+        qk_circuit_if_else_reg_biguint(circuit, body, NULL, qubits, clbits, cr, &value);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 1, NULL);
+    uint64_t cond_bit_width = qk_control_flow_condition_reg_cond_bit_width(cf_inst);
+    if (cond_bit_width <= 64) {
+        fprintf(stderr, "Expected condition width to be larger than 64 bits, got %" PRIu64 "\n",
+                cond_bit_width);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_classical_register_free(cr);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+// Test the error codes returned when appending an if/else fails.
+static int test_if_else_errors(void) {
+    int result = Ok;
+    QkClassicalRegister *cr = NULL;
+    QkExprNode *expr = NULL;
+    QkCircuit *circuit = qk_circuit_new(2, 2);
+    QkCircuit *body = build_conditional_body();
+
+    uint32_t qubits[2] = {0, 1};
+    uint32_t clbits[2] = {0, 1};
+
+    QkExitCode exit_code = qk_circuit_if_else_bit(circuit, body, NULL, qubits, clbits, 2, true);
+    if (exit_code != QkExitCode_IndexError) {
+        fprintf(stderr, "Expected QkExitCode_IndexError, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    size_t num_instructions = qk_circuit_num_instructions(circuit);
+    if (num_instructions != 0) {
+        fprintf(stderr,
+                "Expected no instructions after a failed qk_circuit_if_else_bit append, got %zu\n",
+                num_instructions);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cr = qk_classical_register_new(2, "my_register");
+    body = build_conditional_body();
+
+    exit_code = qk_circuit_if_else_reg(circuit, body, NULL, qubits, clbits, cr, 3);
+    if (exit_code != QkExitCode_RegisterNotFound) {
+        fprintf(stderr, "Expected QkExitCode_RegisterNotFound, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    body = build_conditional_body();
+    uint64_t limbs[1] = {3};
+    QkBigUint value = {limbs, 1};
+    exit_code = qk_circuit_if_else_reg_biguint(circuit, body, NULL, qubits, clbits, cr, &value);
+    if (exit_code != QkExitCode_RegisterNotFound) {
+        fprintf(stderr, "Expected QkExitCode_RegisterNotFound, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    num_instructions = qk_circuit_num_instructions(circuit);
+    if (num_instructions != 0) {
+        fprintf(stderr,
+                "Expected no instructions after a failed qk_circuit_if_else_reg and "
+                "qk_circuit_if_else_reg_biguint appends, got %zu\n",
+                num_instructions);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    body = build_conditional_body();
+    QkDurationInfo unused = {0};
+    expr = inner_test_value(QkExprType_Uint, false, unused, 0, 5);
+    exit_code = qk_circuit_if_else_expr(circuit, body, NULL, qubits, clbits, expr);
+    if (exit_code != QkExitCode_IncompatibleTypes) {
+        fprintf(stderr, "Expected QkExitCode_IncompatibleTypes, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkCircuit *true_body = build_conditional_body();
+    QkCircuit *false_body = qk_circuit_new(7, 5);
+    exit_code = qk_circuit_if_else_bit(circuit, true_body, false_body, qubits, clbits, 1, true);
+    if (exit_code != QkExitCode_MismatchedBlocks) {
+        fprintf(stderr, "Expected QkExitCode_MismatchedBlocks, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    num_instructions = qk_circuit_num_instructions(circuit);
+    if (num_instructions != 0) {
+        fprintf(stderr,
+                "Expected no instructions after a failed qk_circuit_if_else_expr append, got %zu\n",
+                num_instructions);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    qk_circuit_free(circuit);
+    qk_classical_register_free(cr);
+    return result;
+}
+
 int test_control_flow(void) {
     int num_failed = 0;
 
@@ -1618,6 +1993,11 @@ int test_control_flow(void) {
     num_failed += RUN_TEST(test_build_for_loop_invalid_input);
     num_failed += RUN_TEST(test_build_for_loop_invalid_loop_variable);
     num_failed += RUN_TEST(test_build_for_loop_without_loop_param);
+    num_failed += RUN_TEST(test_if_else_on_bit);
+    num_failed += RUN_TEST(test_if_else_on_register);
+    num_failed += RUN_TEST(test_if_else_on_expr);
+    num_failed += RUN_TEST(test_if_else_on_register_large_condition);
+    num_failed += RUN_TEST(test_if_else_errors);
 
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);
