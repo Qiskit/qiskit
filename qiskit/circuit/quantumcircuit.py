@@ -1925,6 +1925,15 @@ class QuantumCircuit(IR):
             bits = [new_clbit_map[self.find_bit(clbit).index] for clbit in reversed(reg)]
             circ.add_register(ClassicalRegister(bits=bits, name=reg.name))
 
+        for var in self.iter_input_vars():
+            circ.add_input(var)
+        for capture in self.iter_captures():
+            circ.add_capture(capture)
+        for var in self.iter_declared_vars():
+            circ.add_uninitialized_var(var)
+        for stretch in self.iter_declared_stretches():
+            circ.add_stretch(stretch)
+
         for instruction in self.data:
             qubits = [new_qubit_map[self.find_bit(qubit).index] for qubit in instruction.qubits]
             clbits = [new_clbit_map[self.find_bit(clbit).index] for clbit in instruction.clbits]
