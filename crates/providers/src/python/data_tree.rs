@@ -45,10 +45,10 @@ pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 /// The rules apply recursively to the items of each container. A tree does not record the type of
 /// the container that each branch came from, so ``DataTree([1, 2])`` equals ``DataTree((1, 2))``.
 ///
-/// A name cannot be empty, contain a dot, or consist only of digits. You can index a tree by the
-/// position of a child, or by a path string of names and positions that are separated by dots. A
-/// negative position counts from the end. Indexing returns the object in a leaf, or a
-/// :class:`.DataTree` of a branch:
+/// A name cannot be empty, contain a dot, or consist only of digits. It must have fewer than 256
+/// characters. You can index a tree by the position of a child, or by a path string of names and
+/// positions that are separated by dots. A  negative position counts from the end. Indexing
+/// returns the object in a leaf, or a :class:`.DataTree` of a branch:
 ///
 /// >>> tree = DataTree({"counts": [3, 4], "ev": 0.1})
 /// >>> tree["ev"]
