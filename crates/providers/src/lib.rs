@@ -40,5 +40,5 @@ pub use ops::{BoxedOpError, BoxedProgramOp, Constant, ErasedProgramOp, ProgramOp
 pub use program::{
     FunctionError, FunctionEvalError, FunctionId, InstructionId, InstructionRef, InstructionRole,
     InstructionView, ProgramError, ProgramEvalError, ProgramFunction, QuantumProgram, ResolveError,
-    Signature, Value, resolve,
+    Signature, Slot, Value, resolve,
 };
