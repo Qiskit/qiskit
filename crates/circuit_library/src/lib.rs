@@ -24,6 +24,7 @@ pub mod quantum_volume;
 pub mod suzuki_trotter;
 // TODO: Rewrite as Rust native After PauliEvolution Gate ported to Rust
 #[cfg(feature = "py")]
+#[allow(clippy::self_named_module_files)]
 pub mod pauli_evolution;
 #[cfg(feature = "py")]
 mod pauli_feature_map;
