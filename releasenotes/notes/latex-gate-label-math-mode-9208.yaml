@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed LaTeX circuit drawing failing for custom labels with explicitly delimited
+    math mode, such as ``$U^a$``. Fixed `#9208 <https://github.com/Qiskit/qiskit/issues/9208>`__.

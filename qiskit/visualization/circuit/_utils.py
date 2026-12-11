@@ -117,7 +117,8 @@ def get_gate_ctrl_text(op, drawer, style=None):
             or (gate_text == base_name and base_type not in (Gate, Instruction))
         ) and (op_type not in [PauliEvolutionGate, PauliProductMeasurement]):
             gate_text = f"$\\mathrm{{{gate_text.capitalize()}}}$"
-        else:
+        # Explicit math delimiters are handled by generate_latex_label below.
+        elif not re.search(r"(?<!\\)\$.*(?<!\\)\$", gate_text):
             gate_text = f"$\\mathrm{{{gate_text}}}$"
             # Remove mathmode _, ^, and - formatting from user names and labels
             gate_text = gate_text.replace("_", "\\_")
