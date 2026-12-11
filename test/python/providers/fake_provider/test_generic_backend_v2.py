@@ -153,8 +153,8 @@ class TestGenericBackendV2(QiskitTestCase):
         op_names.sort()
         reference = [
             "box",
-            "break",
-            "continue",
+            "break_loop",
+            "continue_loop",
             "delay",
             "ecr",
             "for_loop",
