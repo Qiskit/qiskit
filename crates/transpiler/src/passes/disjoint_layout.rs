@@ -147,19 +147,19 @@ pub fn py_run_pass_over_connected_components(
     };
     let components = {
         let mut borrowed = dag.borrow_mut();
-        distribute_components(borrowed.deref_mut().try_write()?, target)?
+        distribute_components(borrowed.deref_mut().try_write()?, target.inner())?
     };
     let borrowed = dag.borrow();
     match components {
         DisjointSplit::NoneNeeded => {
-            let coupling_map: CouplingMap = match build_coupling_map(target) {
+            let coupling_map: CouplingMap = match build_coupling_map(target.inner()) {
                 Some(map) => map,
                 None => return Ok(None),
             };
             Ok(Some(vec![func(dag, &coupling_map)?]))
         }
         DisjointSplit::TargetSubset(qubits) => {
-            let coupling_map = build_coupling_map(target).unwrap();
+            let coupling_map = build_coupling_map(target.inner()).unwrap();
             let cmap = subgraph(
                 &coupling_map,
                 &qubits.iter().map(|x| NodeIndex::new(x.index())).collect(),
@@ -170,7 +170,7 @@ pub fn py_run_pass_over_connected_components(
             components
                 .into_iter()
                 .map(|component| {
-                    let coupling_map = build_coupling_map(target).unwrap();
+                    let coupling_map = build_coupling_map(target.inner()).unwrap();
                     let cmap = subgraph(
                         &coupling_map,
                         &component

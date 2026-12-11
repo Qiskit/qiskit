@@ -113,7 +113,7 @@ pub fn check_direction_coupling_map(dag: &DAGCircuit, coupling_edges: HashSet<[Q
 #[pyfunction]
 #[pyo3(name = "check_gate_direction_target")]
 fn py_check_direction_target(dag: &PyDAGCircuit, target: &PyTarget) -> PyResult<bool> {
-    Ok(check_direction_target(dag.try_read()?, target))
+    Ok(check_direction_target(dag.try_read()?, target.inner()))
 }
 
 /// Check if the two-qubit gates follow the right direction with respect to instructions supported in the given target.
@@ -255,7 +255,7 @@ pub fn fix_direction_coupling_map(
 #[pyfunction]
 #[pyo3(name = "fix_gate_direction_target")]
 fn py_fix_direction_target(dag: &mut PyDAGCircuit, target: &PyTarget) -> PyResult<()> {
-    Ok(fix_direction_target(dag.try_write()?, target)?)
+    Ok(fix_direction_target(dag.try_write()?, target.inner())?)
 }
 /// Try to swap two-qubit gate directions using pre-defined mapping to follow the right direction with respect to the given target.
 ///

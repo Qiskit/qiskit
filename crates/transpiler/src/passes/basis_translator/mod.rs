@@ -69,7 +69,7 @@ fn py_run_basis_translator(
         dag.try_read()?,
         equiv_lib,
         min_qubits,
-        target.map(|v| &**v),
+        target.map(|v| v.inner()),
         target_basis_ref,
     )?
     // Turn into Python DAG and restore metadata

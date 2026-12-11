@@ -291,7 +291,7 @@ pub fn py_run_constrained_reschedule(
         clbit_write_latency,
         acquire_align,
         pulse_align,
-        target.map(|v| &**v),
+        target.map(|v| v.inner()),
     )?;
     Ok(node_start_time)
 }

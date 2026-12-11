@@ -61,7 +61,7 @@ pub fn py_two_qubit_unitary_peephole_optimize(
 ) -> PyResult<Option<PyDAGCircuit>> {
     let dag_ref = dag.try_read()?;
     let result = py.detach(move || {
-        two_qubit_unitary_peephole_optimize_analysis(dag_ref, target, approximation_degree)
+        two_qubit_unitary_peephole_optimize_analysis(dag_ref, target.inner(), approximation_degree)
     })?;
     let Some(result) = result else {
         return Ok(None);

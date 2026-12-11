@@ -26,7 +26,7 @@ use rustworkx_core::petgraph::visit::{EdgeRef, IntoEdgeReferences};
 /// Estimate the duration of a scheduled circuit in seconds
 #[pyfunction]
 pub(crate) fn compute_estimated_duration(dag: &PyDAGCircuit, target: &PyTarget) -> PyResult<f64> {
-    let dt = target.dt;
+    let dt = target.inner().dt;
     let dag = dag.try_read()?;
     let get_duration =
         |edge: <&StableDiGraph<NodeType, Wire> as IntoEdgeReferences>::EdgeRef| -> PyResult<f64> {
@@ -75,7 +75,7 @@ pub(crate) fn compute_estimated_duration(dag: &PyDAGCircuit, target: &PyTarget) 
                             return Ok(0.);
                         }
                     }
-                    match target.get_duration(name, &physical_qubits) {
+                    match target.inner().get_duration(name, &physical_qubits) {
                         Some(dur) => Ok(dur),
                         None => Err(QiskitError::new_err(format!(
                             "Duration not found for {name} on qubits: {qubits:?}"

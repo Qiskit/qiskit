@@ -32,13 +32,14 @@ pub enum Unroll3qError {
 #[pyfunction]
 #[pyo3(name = "unroll_3q_or_more")]
 pub fn py_unroll_3q_or_more(dag: &mut PyDAGCircuit, target: Option<&PyTarget>) -> PyResult<()> {
-    run_unroll_3q_or_more(dag.try_write()?, target.map(|target| &**target)).map_err(|err| match err
-    {
-        Unroll3qError::NoDefinition(e) => QiskitError::new_err(format!(
-            "Cannot unroll all 3q or more gates. No rule to expand {}",
-            e
-        )),
-        Unroll3qError::SubstitutionError(e) => e.into(),
+    run_unroll_3q_or_more(dag.try_write()?, target.map(|target| target.inner())).map_err(|err| {
+        match err {
+            Unroll3qError::NoDefinition(e) => QiskitError::new_err(format!(
+                "Cannot unroll all 3q or more gates. No rule to expand {}",
+                e
+            )),
+            Unroll3qError::SubstitutionError(e) => e.into(),
+        }
     })
 }
 

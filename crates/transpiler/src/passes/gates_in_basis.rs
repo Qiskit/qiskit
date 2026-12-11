@@ -23,7 +23,7 @@ use rustworkx_core::petgraph::prelude::NodeIndex;
 #[pyfunction]
 #[pyo3(name = "any_gate_missing_from_target")]
 pub fn py_gates_missing_from_target(dag: &PyDAGCircuit, target: &PyTarget) -> PyResult<bool> {
-    gates_missing_from_target(dag.try_read()?, target)
+    gates_missing_from_target(dag.try_read()?, target.inner())
 }
 
 pub fn gates_missing_from_target(dag: &DAGCircuit, target: &Target) -> PyResult<bool> {

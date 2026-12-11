@@ -26,7 +26,6 @@ use pyo3::types::{IntoPyDict, PyIterator};
 pub use qargs::{Qargs, QargsRef};
 pub use qubit_properties::QubitProperties;
 
-use std::ops::{Deref, DerefMut};
 use std::{ops::Index, sync::OnceLock};
 
 use hashbrown::HashMap as _HashMap;
@@ -269,16 +268,16 @@ pub struct PyTarget {
     non_global_basis_strict: OnceLock<Py<PyList>>,
 }
 
-impl Deref for PyTarget {
-    type Target = Target;
-
-    fn deref(&self) -> &Self::Target {
+impl PyTarget {
+    /// Return immutable reference to the inner `Target` instance.
+    pub fn inner(&self) -> &Target {
         &self.inner
     }
-}
 
-impl DerefMut for PyTarget {
-    fn deref_mut(&mut self) -> &mut Self::Target {
+    /// Return mutable reference to the inner `Target` instance.
+    ///
+    /// Calling this method will clear all cached python mappings.
+    pub fn inner_mut(&mut self) -> &mut Target {
         self.gate_map.take();
         self.non_global_basis.take();
         self.non_global_basis_strict.take();
@@ -2058,7 +2057,7 @@ where
 ///     The estimated fidelity. If any operation can't be found in the target it will return None.
 #[pyfunction(name = "estimate_fidelity")]
 pub fn py_estimate_fidelity(circuit: &PyCircuitData, target: &PyTarget) -> Option<f64> {
-    estimate_fidelity(circuit, target)
+    estimate_fidelity(circuit, target.inner())
 }
 
 /// Estimate the fidelity of a circuit by taking the product of the error rates

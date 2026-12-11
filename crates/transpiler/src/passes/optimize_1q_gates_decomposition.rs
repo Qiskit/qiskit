@@ -506,7 +506,7 @@ pub fn py_run_optimize_1q_gates_decomposition(
             parallel_analyze_runs(
                 dag_mut,
                 state,
-                target.map(|target| &**target),
+                target.map(|target| target.inner()),
                 basis_gates,
                 global_decomposers,
             )
@@ -521,7 +521,7 @@ pub fn py_run_optimize_1q_gates_decomposition(
                 &raw_run,
                 dag_mut,
                 state,
-                target.map(|target| &**target),
+                target.map(|target| target.inner()),
                 basis_gates.as_ref(),
                 global_decomposers.as_ref(),
             )?;

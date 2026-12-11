@@ -1184,7 +1184,7 @@ pub fn py_unitary_synthesis(
     let mut state = UnitarySynthesisState::new(config);
     let mut basis_gates_set: IndexSet<&str>;
     let constraint = match target {
-        Some(target) => QpuConstraint::Target(target),
+        Some(target) => QpuConstraint::Target(target.inner()),
         None => {
             basis_gates_set = basis_gates.iter().map(String::as_str).collect();
             basis_gates_set.sort();
@@ -1270,7 +1270,7 @@ pub fn py_synthesize_unitary_matrix(
     let mut state = UnitarySynthesisState::new(config);
     let mut basis_gates_set: IndexSet<&str>;
     let constraint = match target {
-        Some(target) => QpuConstraint::Target(target),
+        Some(target) => QpuConstraint::Target(target.inner()),
         None => {
             basis_gates_set = basis_gates.iter().map(String::as_str).collect();
             basis_gates_set.sort();

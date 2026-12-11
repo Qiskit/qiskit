@@ -54,7 +54,7 @@ pub fn py_sabre_layout_and_routing(
 ) -> PyResult<(PyDAGCircuit, NLayout, NLayout)> {
     sabre_layout_and_routing(
         dag.try_write()?,
-        target,
+        target.inner(),
         heuristic,
         max_iterations,
         num_swap_trials,

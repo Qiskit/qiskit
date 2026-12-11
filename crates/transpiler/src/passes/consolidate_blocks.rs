@@ -547,7 +547,7 @@ fn py_run_consolidate_blocks(
             consolidation_analysis_parallel(
                 dag,
                 decomposer,
-                target.map(|target| &**target),
+                target.map(|target| target.inner()),
                 basis_gates.as_ref(),
                 basis_gate_name,
                 &blocks,
@@ -567,7 +567,7 @@ fn py_run_consolidate_blocks(
             let result = should_substitute(
                 dag,
                 decomposer.as_ref(),
-                target.map(|target| &**target),
+                target.map(|target| target.inner()),
                 basis_gates.as_ref(),
                 basis_gate_name,
                 block,
@@ -592,7 +592,7 @@ fn py_run_consolidate_blocks(
 
             if run.len() == 1
                 && !is_supported(
-                    target.map(|target| &**target),
+                    target.map(|target| target.inner()),
                     basis_gates.as_ref(),
                     first_inst.op.name(),
                     first_qubits,
