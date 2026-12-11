@@ -20,8 +20,9 @@ import numpy as np
 
 from qiskit.circuit.gate import Gate
 from qiskit.circuit.quantumcircuit import ParameterValueType
-from qiskit.quantum_info import Pauli, SparsePauliOp, SparseObservable
+from qiskit.quantum_info import SparsePauliOp, SparseObservable
 from qiskit._accelerate.circuit_library import PauliEvolution
+import qiskit.quantum_info
 
 if TYPE_CHECKING:
     from qiskit.synthesis.evolution import EvolutionSynthesis
@@ -113,10 +114,10 @@ class PauliEvolutionGate(Gate):
     def __init__(
         self,
         operator: (
-            Pauli
+            qiskit.quantum_info.Pauli
             | SparsePauliOp
             | SparseObservable
-            | list[Pauli | SparsePauliOp | SparseObservable]
+            | list[qiskit.quantum_info.Pauli | SparsePauliOp | SparseObservable]
         ),
         time: ParameterValueType = 1.0,
         label: str | None = None,
@@ -166,10 +167,10 @@ class PauliEvolutionGate(Gate):
     def operator(
         self,
         operator: (
-            Pauli
+            qiskit.quantum_info.Pauli
             | SparsePauliOp
             | SparseObservable
-            | list[Pauli | SparsePauliOp | SparseObservable]
+            | list[qiskit.quantum_info.Pauli | SparsePauliOp | SparseObservable]
         ),
     ) -> None:
         """Set the evolution operator.
@@ -365,7 +366,7 @@ def _get_operator_list_types(operator):
 
 
 def _get_operator_type(operator):
-    if isinstance(operator, Pauli):
+    if isinstance(operator, qiskit.quantum_info.Pauli):
         return SparsePauliOp
     else:
         return type(operator)
@@ -429,7 +430,7 @@ def _format_paulis(operator):
 
         return "(" + " + ".join(_format_sparse_label(term) for term in operator) + ")"
 
-    if isinstance(operator, Pauli):
+    if isinstance(operator, qiskit.quantum_info.Pauli):
         return operator.to_label()
 
     # else: is a SparsePauliOp
