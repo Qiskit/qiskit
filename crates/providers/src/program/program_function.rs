@@ -671,7 +671,7 @@ impl ProgramFunction {
     ) -> Result<Vec<Tensor>, FunctionEvalError> {
         let offsets = self.value_offsets();
         let last_use = self.last_use(&offsets);
-        let flat = |value: Value| offsets[value.instruction.index()] as usize + value.slot();
+        let flat = |value: Value| offsets[value.instruction.index()] + value.slot();
 
         // Every operand is present: it was produced by an earlier instruction, and it cannot have
         // been released, because this instruction's use of it is at or before its last.
@@ -687,7 +687,7 @@ impl ProgramFunction {
         };
 
         let total = *offsets.last().expect("offsets always end with the total");
-        let mut env: Vec<Option<Tensor>> = vec![None; total as usize];
+        let mut env: Vec<Option<Tensor>> = vec![None; total];
         let mut outputs: Vec<Option<Tensor>> = vec![None; self.results.len()];
         let mut next_result = 0;
 
@@ -703,7 +703,7 @@ impl ProgramFunction {
                         .iter()
                         .position(|&declared| declared == id)
                         .expect("a parameter instruction is always in `parameters`");
-                    env[offsets[position] as usize] = Some(args[parameter].clone());
+                    env[offsets[position]] = Some(args[parameter].clone());
                 }
                 InstructionBody::Op(op) => {
                     let operands = gather(&instruction.operands, &env);
@@ -722,7 +722,7 @@ impl ProgramFunction {
                         });
                     }
                     for (slot, tensor) in results.into_iter().enumerate() {
-                        env[offsets[position] as usize + slot] = Some(tensor);
+                        env[offsets[position] + slot] = Some(tensor);
                     }
                 }
                 InstructionBody::Call(callee) => {
@@ -740,7 +740,7 @@ impl ProgramFunction {
                         }
                     })?;
                     for (slot, tensor) in results.into_iter().enumerate() {
-                        env[offsets[position] as usize + slot] = Some(tensor);
+                        env[offsets[position] + slot] = Some(tensor);
                     }
                 }
                 InstructionBody::Result => {
@@ -757,7 +757,7 @@ impl ProgramFunction {
                 }
             }
             for slot in 0..instruction.output_types.len() {
-                let index = offsets[position] as usize + slot;
+                let index = offsets[position] + slot;
                 if last_use[index] == Some(position) {
                     env[index] = None;
                 }
@@ -812,28 +812,28 @@ impl ProgramFunction {
     }
 
     /// Return where each instruction's block of values starts in a dense environment.
-    fn value_offsets(&self) -> Vec<u32> {
+    fn value_offsets(&self) -> Vec<usize> {
         let mut offsets = Vec::with_capacity(self.instructions.len() + 1);
         let mut total = 0;
         for instruction in &self.instructions {
             offsets.push(total);
-            total += instruction.output_types.len() as u32;
+            total += instruction.output_types.len();
         }
         offsets.push(total);
         offsets
     }
 
     /// Return, for each value, the instruction position after which it is not used again.
-    fn last_use(&self, offsets: &[u32]) -> Vec<Option<usize>> {
+    fn last_use(&self, offsets: &[usize]) -> Vec<Option<usize>> {
         let total = *offsets.last().expect("offsets always end with the total");
-        let mut last = vec![None; total as usize];
+        let mut last = vec![None; total];
         for (position, instruction) in self.instructions.iter().enumerate() {
             for slot in 0..instruction.output_types.len() {
-                last[offsets[position] as usize + slot] = Some(position);
+                last[offsets[position] + slot] = Some(position);
             }
             // A consumer overwrites the producer's own position, which is strictly later.
             for &value in &instruction.operands {
-                last[offsets[value.instruction.index()] as usize + value.slot()] = Some(position);
+                last[offsets[value.instruction.index()] + value.slot()] = Some(position);
             }
         }
         last
