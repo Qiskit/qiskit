@@ -1315,6 +1315,27 @@ class TestOptimizationOnSize(QiskitTestCase):
         self.assertLess(circ.size(), qc.size())
         self.assertLessEqual(circ.depth(), qc.depth())
 
+    @data(1, 2, 3)
+    def test_newly_adjacent_inverse_gates_cancelled(self, level):
+        """Test that inverse pairs exposed inside the optimization loop are cancelled.
+
+        Regression test for https://github.com/Qiskit/qiskit/issues/17265.
+        """
+        qc = QuantumCircuit(3, 3)
+        qc.ry(0.3, 2)
+        qc.ccx(0, 1, 2)
+        qc.ry(np.pi, 2)
+        qc.ry(-np.pi, 2)
+        qc.ccx(0, 1, 2)
+        qc.ry(-0.3, 2)
+        qc.measure(range(3), range(3))
+
+        circ = transpile(qc, optimization_level=level)
+        unitary_ops = [
+            inst.operation.name for inst in circ.data if inst.operation.name != "measure"
+        ]
+        self.assertEqual(unitary_ops, [])
+
 
 @ddt
 class TestGeneratePresetPassManagers(QiskitTestCase):

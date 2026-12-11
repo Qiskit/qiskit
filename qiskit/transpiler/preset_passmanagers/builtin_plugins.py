@@ -573,6 +573,7 @@ class OptimizationPassManager(PassManagerStagePlugin):
                             else 1.0
                         ),
                     ),
+                    InverseCancellation(),
                     ContractIdleWiresInControlFlow(),
                 ]
                 post_loop = []
@@ -599,6 +600,7 @@ class OptimizationPassManager(PassManagerStagePlugin):
                             else 1.0
                         ),
                     ),
+                    InverseCancellation(),
                     ContractIdleWiresInControlFlow(),
                 ]
                 post_loop = []
