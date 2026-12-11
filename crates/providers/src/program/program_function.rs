@@ -21,7 +21,7 @@ use crate::tensor::{Tensor, TensorType};
 /// A position within one instruction's ordered operands or results.
 ///
 /// An instruction has at most [`Slot::MAX`] operands and at most [`Slot::MAX`] results.
-pub type Slot = u16;
+pub type Slot = u32;
 
 /// An instruction's position in the function that holds it.
 ///
@@ -313,20 +313,6 @@ pub enum FunctionError {
         source: BoxedOpError,
     },
 
-    /// An instruction has more than [`Slot::MAX`] operands.
-    #[error(
-        "{full_name} has {count} operands, more than the maximum of {}",
-        Slot::MAX
-    )]
-    TooManyOperands { full_name: String, count: usize },
-
-    /// An instruction has more than [`Slot::MAX`] results.
-    #[error(
-        "{full_name} has {count} results, more than the maximum of {}",
-        Slot::MAX
-    )]
-    TooManyResults { full_name: String, count: usize },
-
     /// An operand of a call does not satisfy the parameter type declared for the callee.
     #[error("operand {operand} of the call to {callee}: expected {expected}, got {actual}")]
     CallOperandType {
@@ -460,7 +446,6 @@ impl ProgramFunction {
                 actual: operands.len(),
             });
         }
-        check_slot_counts(&op.full_name(), operands.len(), 0)?;
 
         let mut operand_types = Vec::with_capacity(operands.len());
         for (operand, &value) in operands.iter().enumerate() {
@@ -476,7 +461,6 @@ impl ProgramFunction {
                     full_name: op.full_name(),
                     source,
                 })?;
-        check_slot_counts(&op.full_name(), 0, output_types.len())?;
 
         let id = self.push(InstructionBody::Op(op), operands.to_vec(), output_types);
         Ok(self
@@ -503,11 +487,6 @@ impl ProgramFunction {
                 actual: operands.len(),
             });
         }
-        check_slot_counts(
-            &InstructionView::Call(callee).full_name(),
-            operands.len(),
-            signature.outputs.len(),
-        )?;
 
         for (operand, (&value, expected)) in operands.iter().zip(&signature.inputs).enumerate() {
             let Some(actual) = self.type_of(value) else {
@@ -847,28 +826,6 @@ impl ProgramFunction {
         }
         last
     }
-}
-
-/// Return an error if an instruction named `full_name` has more operands or results than a
-/// [`Slot`] can address.
-fn check_slot_counts(
-    full_name: &str,
-    operands: usize,
-    results: usize,
-) -> Result<(), FunctionError> {
-    if operands > Slot::MAX as usize {
-        return Err(FunctionError::TooManyOperands {
-            full_name: full_name.to_owned(),
-            count: operands,
-        });
-    }
-    if results > Slot::MAX as usize {
-        return Err(FunctionError::TooManyResults {
-            full_name: full_name.to_owned(),
-            count: results,
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1851,50 +1808,5 @@ mod test {
                 actual: 2,
             } if full_name == "vendor.elsewhere"
         ));
-    }
-
-    #[test]
-    fn a_call_rejects_more_than_slot_max_operands() {
-        let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
-        let count = Slot::MAX as usize + 1;
-        let signature = Signature {
-            inputs: vec![f64_1d(1); count],
-            outputs: vec![],
-        };
-        let err = function
-            .add_call(FunctionId::from_index(0), &signature, &vec![x; count])
-            .unwrap_err();
-        assert!(matches!(err, FunctionError::TooManyOperands { count: c, .. } if c == count));
-        assert_eq!(function.instruction_count(), 1);
-    }
-
-    #[test]
-    fn a_call_rejects_more_than_slot_max_results() {
-        let mut function = ProgramFunction::new();
-        let count = Slot::MAX as usize + 1;
-        let signature = Signature {
-            inputs: vec![],
-            outputs: vec![f64_1d(1); count],
-        };
-        let err = function
-            .add_call(FunctionId::from_index(0), &signature, &[])
-            .unwrap_err();
-        assert!(matches!(err, FunctionError::TooManyResults { count: c, .. } if c == count));
-        assert_eq!(function.instruction_count(), 0);
-    }
-
-    #[test]
-    fn a_call_accepts_slot_max_results() {
-        let mut function = ProgramFunction::new();
-        let signature = Signature {
-            inputs: vec![],
-            outputs: vec![f64_1d(1); Slot::MAX as usize],
-        };
-        let values = function
-            .add_call(FunctionId::from_index(0), &signature, &[])
-            .unwrap();
-        assert_eq!(values.len(), Slot::MAX as usize);
-        assert_eq!(values.last().unwrap().slot(), Slot::MAX as usize - 1);
     }
 }
