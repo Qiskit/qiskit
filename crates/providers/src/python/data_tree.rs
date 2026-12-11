@@ -32,7 +32,8 @@ pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 /// a `dict` becomes a branch named by its keys in insertion order, and a namedtuple becomes a
 /// branch named by its fields. Anything else is a leaf, unless it defines `__datatree__()`, which
 /// is called to obtain the tree to use in its place. A tree holds no record of which container a
-/// name or a position came from.
+/// name or a position came from. A name must be non-empty, at most 255 bytes in UTF-8, contain no
+/// `.`, and not consist only of digits. Any other name raises `ValueError`.
 ///
 /// A child is addressed by its name or by its position, and any value below it by a dotted path of
 /// the two, so `tree["counts"][1]` and `tree["counts.1"]` read the same value. Reading a child
