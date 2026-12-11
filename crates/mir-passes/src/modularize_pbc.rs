@@ -355,17 +355,6 @@ mod tests {
             .collect::<Option<Vec<_>>>()
             .map(pbc::PauliString::new)
     }
-    fn pauli_to_ascii(p: &[Pauli]) -> String {
-        p.iter()
-            .rev()
-            .map(|p| match p {
-                pbc::Pauli::I => 'I',
-                pbc::Pauli::X => 'X',
-                pbc::Pauli::Y => 'Y',
-                pbc::Pauli::Z => 'Z',
-            })
-            .collect()
-    }
     type Case = (String, Vec<Qid>);
     fn fmt_failures(bad: &[(Case, Case)]) -> String {
         let fmt_single = |(pauli, qids): &Case| {
@@ -457,10 +446,7 @@ mod tests {
                 let MirOp::PauliRotation(rot) = inst.op() else {
                     panic!("modularise produced a non-rotation")
                 };
-                (
-                    pauli_to_ascii(rot.paulis().as_slice()),
-                    inst.qids().inner().to_owned(),
-                )
+                (rot.paulis().to_string(), inst.qids().inner().to_owned())
             })
             .collect::<Vec<_>>();
 
@@ -554,10 +540,7 @@ mod tests {
                 let MirOp::PauliMeasure(ppm) = inst.op() else {
                     panic!("modularise produced a non-ppm")
                 };
-                (
-                    pauli_to_ascii(ppm.paulis().as_slice()),
-                    inst.qids().inner().to_owned(),
-                )
+                (ppm.paulis().to_string(), inst.qids().inner().to_owned())
             })
             .collect::<Vec<_>>();
 
@@ -636,10 +619,7 @@ mod tests {
                 let MirOp::PauliRotation(rot) = inst.op() else {
                     panic!("modularise produced a non-rotation")
                 };
-                (
-                    pauli_to_ascii(rot.paulis().as_slice()),
-                    inst.qids().inner().to_owned(),
-                )
+                (rot.paulis().to_string(), inst.qids().inner().to_owned())
             })
             .collect::<Vec<_>>();
 
@@ -712,10 +692,7 @@ mod tests {
                     panic!("modularise produced a non-rotation")
                 };
                 assert_eq!(rot.angle(), angle, "rotation angle should be unchanged");
-                (
-                    pauli_to_ascii(rot.paulis().as_slice()),
-                    inst.qids().inner().to_owned(),
-                )
+                (rot.paulis().to_string(), inst.qids().inner().to_owned())
             })
             .collect::<Vec<_>>();
 
