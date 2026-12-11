@@ -14,13 +14,14 @@
 
 use std::iter::repeat_n;
 
-use ndarray::{ArcArrayD, ArrayD, IxDyn};
+use ndarray::{ArcArrayD, ArrayD, IxDyn, ShapeError};
 
 use super::TensorError;
 use super::broadcast::broadcast_shape;
+use thiserror::Error;
 
 /// Return the shape of the packed buffer of a tensor of logical shape `shape`.
-fn packed_shape(shape: &[usize]) -> Vec<usize> {
+pub(crate) fn packed_shape(shape: &[usize]) -> Vec<usize> {
     let mut packed = shape.to_vec();
     if let Some(axis) = packed.last_mut() {
         *axis = axis.div_ceil(8);
@@ -74,6 +75,14 @@ pub struct BitTensor {
     data: ArcArrayD<u8>,
     /// Store the entire logical shape so that `shape()` is not an allocation.
     shape: Vec<usize>,
+}
+
+#[derive(Debug, Error)]
+pub enum NewBitTensorError {
+    #[error(transparent)]
+    ShapeError(#[from] ShapeError),
+    #[error("the padding bits of a packed row are zero")]
+    ZeroPadding,
 }
 
 impl BitTensor {
@@ -250,6 +259,23 @@ impl BitTensor {
             "the padding bits of a packed row are zero"
         );
         this
+    }
+
+    /// Return a tensor of logical shape `shape` over `bytes`.
+    ///
+    /// This function is fallible and will return an error if
+    /// `bytes` is not laid out appropriately.
+    pub(crate) fn try_new(bytes: Vec<u8>, shape: Vec<usize>) -> Result<Self, NewBitTensorError> {
+        let packed = packed_shape(&shape);
+        let this = Self {
+            data: ArrayD::from_shape_vec(IxDyn(&packed), bytes)?.into_shared(),
+            shape,
+        };
+        if !this.padding_is_zero() {
+            Err(NewBitTensorError::ZeroPadding)
+        } else {
+            Ok(this)
+        }
     }
 
     /// Return an iterator over the rows of the packed buffer.

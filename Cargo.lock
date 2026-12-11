@@ -2234,6 +2234,7 @@ name = "qiskit-providers"
 version = "2.7.0-dev"
 dependencies = [
  "approx",
+ "binrw",
  "enumflags2",
  "hashbrown 0.17.1",
  "ndarray",
@@ -2241,6 +2242,7 @@ dependencies = [
  "num-traits",
  "pyo3",
  "qiskit-circuit",
+ "qiskit-qpy",
  "qiskit-util",
  "rand 0.10.4",
  "rand_philox",

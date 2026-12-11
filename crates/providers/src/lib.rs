@@ -33,6 +33,7 @@ pub mod program;
 pub mod python;
 pub mod randomization;
 pub mod render;
+pub mod serialization;
 pub mod tensor;
 
 pub use data_tree::{
