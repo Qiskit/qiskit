@@ -1,0 +1,6 @@
+---
+features_quantum_info:
+  - |
+    Added the method :meth:`.QubitSparsePauliList.anticommuting_subset`,
+    which returns a new list containing the elements that anticommute
+    with a given :class:`.QubitSparsePauli`.
