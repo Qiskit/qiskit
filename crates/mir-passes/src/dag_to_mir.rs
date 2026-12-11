@@ -17,14 +17,8 @@ use hashbrown::HashMap;
 use qiskit_circuit::dag_circuit::DAGCircuit;
 use qiskit_circuit::operations::OperationRef;
 use qiskit_mir::{
-    instruction::MirInstruction,
-    mir::Mir,
-    ops::{
-        MirOp,
-        pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString},
-    },
-    qid::{Qid, QidInfo, QidList},
-    symbol_table::{Symbol, SymbolId, SymbolIdList, SymbolType},
+    ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString},
+    prelude::*,
 };
 use qiskit_passmanager::{PassContext, StaticPass};
 

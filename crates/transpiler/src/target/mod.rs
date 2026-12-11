@@ -13,11 +13,13 @@
 #![allow(clippy::too_many_arguments)]
 
 mod bounds;
+mod builder;
 mod errors;
 mod instruction_properties;
 mod qargs;
 mod qubit_properties;
 
+pub use builder::TargetBuilder;
 pub use errors::TargetError;
 use foldhash::fast::RandomState;
 pub use instruction_properties::InstructionProperties;
@@ -31,7 +33,7 @@ use hashbrown::HashMap;
 use hashbrown::HashSet;
 use pyo3::{
     IntoPyObjectExt,
-    exceptions::{PyAttributeError, PyIndexError, PyKeyError, PyValueError},
+    exceptions::{PyAttributeError, PyIndexError, PyKeyError},
     prelude::*,
     pyclass,
     types::{PyDict, PyList, PySet},
@@ -290,7 +292,7 @@ pub struct Target {
 impl Target {
     /// Create a new ``Target`` object
     ///
-    ///Args:
+    /// Args:
     ///    description (str): An optional string to describe the Target.
     ///    num_qubits (int): An optional int to specify the number of qubits
     ///        the backend target has. If not set it will be implicitly set
@@ -324,12 +326,13 @@ impl Target {
     ///    concurrent_measurements(list): A list of sets of qubits that must be
     ///        measured together. This must be provided
     ///        as a nested list like ``[[0, 1], [2, 3, 4]]``.
-    ///Raises:
+    /// Raises:
     ///    ValueError: If both ``num_qubits`` and ``qubit_properties`` are both
     ///        defined and the value of ``num_qubits`` differs from the length of
     ///        ``qubit_properties``.
     #[new]
-    #[pyo3(signature = (
+    #[pyo3(
+        signature = (
         description = None,
         num_qubits = 0,
         dt = None,
@@ -340,9 +343,9 @@ impl Target {
         qubit_properties = None,
         concurrent_measurements = None,
     ))]
-    pub fn new(
+    fn py_new(
         description: Option<String>,
-        mut num_qubits: Option<u32>,
+        num_qubits: Option<u32>,
         dt: Option<f64>,
         granularity: Option<u32>,
         min_length: Option<u32>,
@@ -351,33 +354,37 @@ impl Target {
         qubit_properties: Option<Vec<QubitProperties>>,
         concurrent_measurements: Option<Vec<Vec<PhysicalQubit>>>,
     ) -> PyResult<Self> {
-        if let Some(qubit_properties) = qubit_properties.as_ref() {
-            if num_qubits.is_some_and(|num_qubits| num_qubits > 0) {
-                if num_qubits.unwrap() as usize != qubit_properties.len() {
-                    return Err(PyValueError::new_err(
-                        "The value of num_qubits specified does not match the \
-                            length of the input qubit_properties list",
-                    ));
-                }
-            } else {
-                num_qubits = Some(qubit_properties.len() as u32)
+        let mut builder = Target::builder();
+        if let Some(description) = description {
+            builder = builder.description(description);
+        }
+        if let Some(num_qubits) = num_qubits {
+            builder = builder.num_qubits(num_qubits);
+        }
+        if let Some(qubit_properties) = qubit_properties {
+            builder = builder.qubit_properties(qubit_properties);
+        }
+        if let Some(dt) = dt {
+            builder = builder.dt(dt);
+        }
+        if let Some(granularity) = granularity {
+            builder = builder.granularity(granularity);
+        }
+        if let Some(min_length) = min_length {
+            builder = builder.min_length(min_length);
+        }
+        if let Some(pulse_alignment) = pulse_alignment {
+            builder = builder.pulse_alignment(pulse_alignment);
+        }
+        if let Some(acquire_alignment) = acquire_alignment {
+            builder = builder.acquire_alignment(acquire_alignment);
+        }
+        if let Some(concurrent_measurements) = concurrent_measurements {
+            for measurements in concurrent_measurements {
+                builder = builder.concurrent_measurements(measurements);
             }
         }
-        Ok(Target {
-            description,
-            num_qubits,
-            dt,
-            granularity: granularity.unwrap_or(1),
-            min_length: min_length.unwrap_or(1),
-            pulse_alignment: pulse_alignment.unwrap_or(1),
-            acquire_alignment: acquire_alignment.unwrap_or(1),
-            qubit_properties,
-            concurrent_measurements,
-            gate_map: IndexMap::default(),
-            global_operations: HashMap::default(),
-            qarg_gate_map: IndexMap::default(),
-            has_angle_bounds: false,
-        })
+        Ok(builder.build()?)
     }
 
     /// Add a new instruction to the `Target` after it has been processed in python.
@@ -972,9 +979,28 @@ impl Target {
 
 // Rust native methods
 impl Target {
-    /// Adds a [PackedOperation] to the [Target].
+    /// Returns a [`TargetBuilder`] used to construct a new [`Target`] from its
+    /// specifications.
     ///
-    /// Said addition results in a [NormalOperation] in the [Target] as variadics
+    /// # Examples
+    ///
+    /// ```rust
+    /// use qiskit_transpiler::target::Target;
+    ///
+    /// let target = Target::builder()
+    ///     .description("New Target")
+    ///     .num_qubits(5)
+    ///     .build()
+    ///     .expect("The specifications should be valid.");
+    /// assert_eq!(target.num_qubits, Some(5));
+    /// ```
+    pub fn builder() -> TargetBuilder {
+        TargetBuilder::new()
+    }
+
+    /// Adds a [PackedOperation] to the [`Target`].
+    ///
+    /// Said addition results in a [NormalOperation] in the [`Target`] as variadics
     /// are not yet supported natively. If no properties are specified the operation
     /// is believed to be `Global` with properties `{Qargs::Global: None}`.
     ///
@@ -987,7 +1013,7 @@ impl Target {
     /// * `props_map`: The optional property mapping between [Qargs] and
     ///   [InstructionProperties]. If set to `None` the instruction is treated as a global ideal instruction.
     ///
-    /// # Returns
+    /// # Returns:
     ///
     /// * `Ok`: if the instruction property is successfully added.
     /// * `Err`: (if the instruction already exists or any of the qargs do not match
@@ -1102,7 +1128,7 @@ impl Target {
         Ok(())
     }
 
-    /// Update the property object for an instruction qarg pair already in the [Target].
+    /// Update the property object for an instruction qarg pair already in the [`Target`].
     ///
     /// # Arguments
     ///
@@ -1111,7 +1137,7 @@ impl Target {
     ///   that the instruction operated on.
     /// * `properties` - The properties to use for updating the specified instruction in the target.
     ///
-    /// # Returns
+    /// # Returns:
     ///
     /// * `Ok`: if the instruction property is successfully updated.
     /// * `Err`: (if neither the instruction name or qarg aren't found) [TargetError].
@@ -1197,7 +1223,7 @@ impl Target {
             })
     }
 
-    /// Get the complete [InstructionProperties] from the [Target] for the given instruction key and
+    /// Get the complete [InstructionProperties] from the [`Target`] for the given instruction key and
     /// qargs.
     pub fn get_instruction_properties<'a, T>(
         &self,
@@ -1914,6 +1940,124 @@ mod test {
     }
 
     #[test]
+    fn test_empty_target() {
+        let target = Target::builder()
+            .build()
+            .expect("An empty builder should always be valid.");
+
+        assert_eq!(target.len(), 0);
+        assert_eq!(target.num_qubits, None);
+        assert_eq!(target.description, None);
+        assert_eq!(target.dt, None);
+        assert_eq!(target.granularity, 1);
+        assert_eq!(target.min_length, 1);
+        assert_eq!(target.pulse_alignment, 1);
+        assert_eq!(target.acquire_alignment, 1);
+        assert!(target.qubit_properties.is_none());
+        assert!(target.concurrent_measurements.is_none());
+    }
+
+    #[test]
+    fn test_target_construct() {
+        let concurrent_measurements = vec![
+            vec![PhysicalQubit(0), PhysicalQubit(1)],
+            vec![PhysicalQubit(2), PhysicalQubit(3), PhysicalQubit(4)],
+        ];
+        let mut target = Target::builder()
+            .description("New Target")
+            .num_qubits(6)
+            .dt(0.009201)
+            .granularity(2)
+            .min_length(3)
+            .pulse_alignment(4)
+            .acquire_alignment(5);
+
+        for measurement in &concurrent_measurements {
+            target = target.concurrent_measurements(measurement.clone())
+        }
+
+        let target = target.build().expect("The specifications should be valid.");
+
+        assert_eq!(target.len(), 0);
+        assert_eq!(target.num_qubits, Some(6));
+        assert_eq!(target.description, Some("New Target".to_string()));
+        assert_eq!(target.dt, Some(0.009201));
+        assert_eq!(target.granularity, 2);
+        assert_eq!(target.min_length, 3);
+        assert_eq!(target.pulse_alignment, 4);
+        assert_eq!(target.acquire_alignment, 5);
+        assert!(target.qubit_properties.is_none());
+        assert_eq!(
+            target.concurrent_measurements.as_ref(),
+            Some(concurrent_measurements.as_ref())
+        );
+    }
+
+    #[test]
+    fn test_target_construct_with_qubit_properties() {
+        use super::QubitProperties;
+        let props = vec![
+            QubitProperties {
+                t1: Some(10.0),
+                t2: Some(20.0),
+                frequency: Some(5.0),
+            },
+            QubitProperties::default(),
+        ];
+
+        // A matching number of qubits is accepted.
+        let target = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props.clone())
+            .build()
+            .expect("The number of qubits matches the qubit properties.");
+        assert_eq!(target.num_qubits, Some(2));
+        assert_eq!(target.qubit_properties.as_deref(), Some(props.as_slice()));
+
+        // Without a number of qubits, it is inferred from the qubit properties.
+        let target = Target::builder()
+            .qubit_properties(props.clone())
+            .build()
+            .expect("The number of qubits should be inferred.");
+        assert_eq!(target.num_qubits, Some(2));
+
+        // A number of qubits of 0 is treated as unspecified, matching Python.
+        let target = Target::builder()
+            .num_qubits(0)
+            .qubit_properties(props.clone())
+            .build()
+            .expect("A number of qubits of 0 should be treated as unspecified.");
+        assert_eq!(target.num_qubits, Some(2));
+
+        // Empty qubit properties match a number of qubits of 0.
+        let target = Target::builder()
+            .num_qubits(0)
+            .qubit_properties(vec![])
+            .build()
+            .expect("Empty qubit properties should match 0 qubits.");
+        assert_eq!(target.num_qubits, Some(0));
+    }
+
+    #[test]
+    fn test_target_builder_order_independent() {
+        use super::QubitProperties;
+        let props = vec![QubitProperties::default(); 3];
+
+        let num_qubits_first = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props.clone())
+            .build();
+        let props_first = Target::builder()
+            .qubit_properties(props)
+            .num_qubits(2)
+            .build();
+
+        for result in [num_qubits_first, props_first] {
+            assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 3))));
+        }
+    }
+
+    #[test]
     fn test_add_invalid_qargs_insruction() {
         let qargs: SmallVec<[PhysicalQubit; 2]> = (0..4).map(PhysicalQubit).collect();
         let inst_prop: Option<InstructionProperties> = None;
@@ -2103,17 +2247,10 @@ mod test {
             frequency: Some(5.0),
         }];
         // num_qubits is 2, but only 1 qubit_properties
-        let result = Target::new(
-            None,
-            Some(2),
-            None,
-            Some(1),
-            Some(1),
-            Some(1),
-            Some(1),
-            Some(props),
-            None,
-        );
-        assert!(result.is_err());
+        let result = Target::builder()
+            .num_qubits(2)
+            .qubit_properties(props)
+            .build();
+        assert!(matches!(result, Err(TargetError::NumQubitsMismatch(2, 1))));
     }
 }

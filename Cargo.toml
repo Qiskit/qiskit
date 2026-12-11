@@ -54,6 +54,7 @@ mimalloc = "0.1.52"
 npyz = { version = "0.9.1", features = ["complex"] }
 tempfile = "3.0"
 mem_dbg = { version = "0.4.4", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
 
 # Most of the crates don't need the feature `extension-module`, since only `qiskit-pyext` builds an
 # actual C extension (the feature disables linking in `libpython`, which is forbidden in Python
@@ -72,6 +73,7 @@ qiskit-circuit-library = { path = "crates/circuit_library" }
 qiskit-mir = { path = "crates/mir" }
 qiskit-mir-passes = {path = "crates/mir-passes"}
 qiskit-passmanager = { path = "crates/passmanager" }
+qiskit-providers = { path = "crates/providers" }
 qiskit-qasm2 = { path = "crates/qasm2" }
 qiskit-qasm3 = { path = "crates/qasm3" }
 qiskit-qpy = { path = "crates/qpy" }
@@ -102,3 +104,13 @@ unsafe_op_in_unsafe_fn = "deny"
 [profile.release]
 lto = 'fat'
 codegen-units = 1
+
+# Profile used for integration tests, which we run in a release-like mode.
+[profile.integration]
+inherits = "release"
+debug = true
+debug-assertions = true
+overflow-checks = true
+# We don't need to be as aggressive as full release; this saves time.
+lto = 'thin'
+codegen-units = 16

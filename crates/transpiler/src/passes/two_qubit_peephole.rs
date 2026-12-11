@@ -20,18 +20,23 @@ use num_complex::Complex64;
 use pyo3::Python;
 use pyo3::intern;
 use pyo3::prelude::*;
+use qiskit_circuit::dag_circuit::DAGError;
+use qiskit_synthesis::matrix::two_qubit::VersorFromGateError;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::algo::toposort;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::NodeIndexable;
 
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
 use qiskit_circuit::instruction::Parameters;
-use qiskit_circuit::operations::{Operation, OperationRef, Param, PythonOperation};
+use qiskit_circuit::operations::PythonOperation;
+use qiskit_circuit::operations::{Operation, OperationRef, Param};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::{BlocksMode, Qubit, VarsMode};
 
 use super::unitary_synthesis::Direction2q;
+use crate::passes::unitary_synthesis::UnitarySynthesisError;
 use crate::passes::unitary_synthesis::{
     Approximation, QpuConstraint, TwoQSynthesisResult, fidelity_2q_sequence, synthesize_2q_matrix,
 };
@@ -45,6 +50,33 @@ use qiskit_util::getenv_use_multiple_threads;
 use thread_local::ThreadLocal;
 
 type MappingIterItem = Option<(TwoQSynthesisResult<f64>, [Qubit; 2])>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum TwoQubitUnitaryPeepholeError {
+    #[error(transparent)]
+    UnitarySynthesis(#[from] UnitarySynthesisError),
+    #[error(transparent)]
+    VersorFromGate(#[from] VersorFromGateError),
+    #[error(transparent)]
+    Dag(#[from] DAGError),
+    #[error(transparent)]
+    Python(PyErr),
+}
+
+impl From<TwoQubitUnitaryPeepholeError> for PyErr {
+    fn from(value: TwoQubitUnitaryPeepholeError) -> Self {
+        match value {
+            TwoQubitUnitaryPeepholeError::UnitarySynthesis(unitary_synthesis_error) => {
+                unitary_synthesis_error.into()
+            }
+            TwoQubitUnitaryPeepholeError::VersorFromGate(versor_from_gate_error) => {
+                versor_from_gate_error.into()
+            }
+            TwoQubitUnitaryPeepholeError::Dag(dag_err) => dag_err.into(),
+            TwoQubitUnitaryPeepholeError::Python(py_err) => py_err,
+        }
+    }
+}
 
 /// A python entry-point to the pass function
 ///
@@ -83,7 +115,7 @@ pub fn two_qubit_unitary_peephole_optimize(
     dag: &DAGCircuit,
     target: &Target,
     approximation_degree: Option<f64>,
-) -> PyResult<Option<DAGCircuit>> {
+) -> Result<Option<DAGCircuit>, TwoQubitUnitaryPeepholeError> {
     let result = two_qubit_unitary_peephole_optimize_analysis(dag, target, approximation_degree)?;
     let Some(result) = result else {
         return Ok(None);
@@ -118,7 +150,7 @@ fn two_qubit_unitary_peephole_optimize_analysis(
     dag: &DAGCircuit,
     target: &Target,
     approximation_degree: Option<f64>,
-) -> PyResult<Option<PeepholeResult>> {
+) -> Result<Option<PeepholeResult>, TwoQubitUnitaryPeepholeError> {
     let runs: Vec<Vec<NodeIndex>> = dag.collect_2q_runs().unwrap();
     if runs.is_empty() {
         return Ok(None);
@@ -136,7 +168,7 @@ fn two_qubit_unitary_peephole_optimize_analysis(
     let thread_local_states = ThreadLocal::new();
     let find_best_sequence = |run_index: usize,
                               node_indices: &[NodeIndex]|
-     -> PyResult<MappingIterItem> {
+     -> Result<MappingIterItem, TwoQubitUnitaryPeepholeError> {
         let q_virt = node_indices
             .iter()
             .find_map(|node_index| {
@@ -256,19 +288,20 @@ fn two_qubit_unitary_peephole_optimize_analysis(
         Ok(Some((result, q_virt)))
     };
 
-    let run_mapping: PyResult<Vec<MappingIterItem>> = if getenv_use_multiple_threads() {
-        // Build a vec of all the best synthesized two qubit gate sequences from the collected runs.
-        // This is done in parallel
-        runs.into_par_iter()
-            .enumerate()
-            .map(|(index, sequence)| find_best_sequence(index, sequence.as_slice()))
-            .collect()
-    } else {
-        runs.into_iter()
-            .enumerate()
-            .map(|(index, sequence)| find_best_sequence(index, sequence.as_slice()))
-            .collect()
-    };
+    let run_mapping: Result<Vec<MappingIterItem>, TwoQubitUnitaryPeepholeError> =
+        if getenv_use_multiple_threads() {
+            // Build a vec of all the best synthesized two qubit gate sequences from the collected runs.
+            // This is done in parallel
+            runs.into_par_iter()
+                .enumerate()
+                .map(|(index, sequence)| find_best_sequence(index, sequence.as_slice()))
+                .collect()
+        } else {
+            runs.into_iter()
+                .enumerate()
+                .map(|(index, sequence)| find_best_sequence(index, sequence.as_slice()))
+                .collect()
+        };
     let run_mapping = run_mapping?;
     if run_mapping.iter().any(|run| run.is_some()) {
         Ok(Some(PeepholeResult {
@@ -287,7 +320,7 @@ fn two_qubit_unitary_peephole_optimize_analysis(
 fn two_qubit_unitary_peephole_optimize_apply(
     dag: &DAGCircuit,
     result: PeepholeResult,
-) -> PyResult<Option<DAGCircuit>> {
+) -> Result<Option<DAGCircuit>, TwoQubitUnitaryPeepholeError> {
     // After we've computed all the sequences to execute now serially build up a new dag.
     let mut processed_runs: Vec<bool> = vec![false; result.run_mapping.len()];
     let out_dag = dag.copy_empty_like_with_same_capacity(VarsMode::Alike, BlocksMode::Keep);
@@ -342,7 +375,8 @@ fn two_qubit_unitary_peephole_optimize_apply(
                         let gate = py_gate.py_copy(py)?;
                         gate.ob.setattr(py, intern!(py, "params"), params)?;
                         Ok(PackedOperation::from(gate))
-                    })?,
+                    })
+                    .map_err(TwoQubitUnitaryPeepholeError::Python)?,
                     _ => {
                         panic!("internal logic error: decomposed sequence contains a non-gate")
                     }

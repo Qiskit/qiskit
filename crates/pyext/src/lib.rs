@@ -37,6 +37,8 @@ mod _accelerate {
     #[pymodule_export]
     use ::qiskit_mir_passes::py::mir_passes_mod;
     #[pymodule_export]
+    use ::qiskit_providers::python::program;
+    #[pymodule_export]
     use ::qiskit_qasm2::qasm2;
     #[pymodule_export]
     use ::qiskit_qasm3::qasm3;

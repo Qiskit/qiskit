@@ -17,10 +17,8 @@ use std::sync::Arc;
 use std::{mem, slice};
 
 use qiskit_mir::{
-    mir::Mir,
-    ops::MirOp,
     ops::pbc::{self, Pauli, PauliString},
-    qid::{self, Qid, QidList, ResourceTable},
+    prelude::*,
 };
 use qiskit_passmanager::{PassContext, StaticPass};
 use qiskit_util::IndexMap;
