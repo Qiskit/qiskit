@@ -38,7 +38,7 @@ pub mod tensor;
 pub use data_tree::{ArityMismatch, DataTree, InvalidName, PathEntry, TreeMatchError};
 pub use ops::{BoxedOpError, BoxedProgramOp, Constant, ErasedProgramOp, ProgramOp};
 pub use program::{
-    FunctionError, FunctionEvalError, FunctionId, InstructionId, InstructionRef, InstructionRole,
-    InstructionView, ProgramError, ProgramEvalError, ProgramFunction, QuantumProgram, ResolveError,
-    Signature, Slot, Value, resolve,
+    FunctionError, FunctionEvalError, FunctionId, FunctionIdType, InstructionId, InstructionIdType,
+    InstructionRef, InstructionRole, InstructionView, ProgramError, ProgramEvalError,
+    ProgramFunction, QuantumProgram, ResolveError, Signature, Slot, Value, resolve,
 };

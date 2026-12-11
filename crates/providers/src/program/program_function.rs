@@ -23,18 +23,29 @@ use crate::tensor::{Tensor, TensorType};
 /// An instruction has at most [`Slot::MAX`] operands and at most [`Slot::MAX`] results.
 pub type Slot = u32;
 
+/// The underlying type index of an [`InstructionId`].
+///
+/// A function has at most [`InstructionIdType::MAX`] instructions.
+pub type InstructionIdType = u32;
+
 /// An instruction's position in the function that holds it.
 ///
 /// Ids are dense, never reused, and only meaningful within the function that issued them.
 /// They are also an evaluation order: every operand of an instruction is produced by a strictly
 /// lower id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct InstructionId(u32);
+pub struct InstructionId(InstructionIdType);
 
 impl InstructionId {
     /// Return the underlying index, for use as a dense array subscript.
     pub fn index(self) -> usize {
         self.0 as usize
+    }
+}
+
+impl From<InstructionId> for InstructionIdType {
+    fn from(id: InstructionId) -> Self {
+        id.0
     }
 }
 
@@ -541,10 +552,11 @@ impl ProgramFunction {
             operands.len() <= Slot::MAX as usize && output_types.len() <= Slot::MAX as usize,
             "an instruction has at most Slot::MAX operands and results"
         );
-        let id = InstructionId(
-            u32::try_from(self.instructions.len())
-                .expect("a function has fewer than 2^32 instructions"),
-        );
+        // Check the count after the push, not only the new index, so that the number of
+        // instructions also fits in an `InstructionIdType`.
+        InstructionIdType::try_from(self.instructions.len() + 1)
+            .expect("a function has at most InstructionIdType::MAX instructions");
+        let id = InstructionId(self.instructions.len() as InstructionIdType);
         self.instructions.push(ProgramInstruction {
             body,
             operands,
@@ -608,8 +620,8 @@ impl ProgramFunction {
     ///
     /// By construction, this is in topological order.
     pub fn iter_instructions(&self) -> impl Iterator<Item = InstructionRef<'_>> {
-        // `push` ensures every position fits in a `u32`.
-        (0..self.instructions.len() as u32).map(|id| InstructionRef {
+        // `push` ensures every position fits in an `InstructionIdType`.
+        (0..self.instructions.len() as InstructionIdType).map(|id| InstructionRef {
             function: self,
             id: InstructionId(id),
         })
@@ -680,8 +692,8 @@ impl ProgramFunction {
         let mut next_result = 0;
 
         for (position, instruction) in self.instructions.iter().enumerate() {
-            // `push` ensures every position fits in a `u32`.
-            let id = InstructionId(position as u32);
+            // `push` ensures every position fits in an `InstructionIdType`.
+            let id = InstructionId(position as InstructionIdType);
             match &instruction.body {
                 InstructionBody::Parameter => {
                     // Parameters are the sources of the dataflow: their values come from the caller,
