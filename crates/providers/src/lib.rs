@@ -39,6 +39,6 @@ pub use data_tree::{ArityMismatch, DataTree, InvalidName, PathEntry, TreeMatchEr
 pub use ops::{BoxedOpError, BoxedProgramOp, Constant, ErasedProgramOp, ProgramOp};
 pub use program::{
     FunctionError, FunctionEvalError, FunctionId, InstructionId, InstructionRef, InstructionRole,
-    InstructionView, ProgramError, ProgramEvalError, ProgramFunction, QuantumProgram, ResolveError,
-    Signature, Value, resolve,
+    InstructionView, MAX_NDIM, ProgramError, ProgramEvalError, ProgramFunction, QuantumProgram,
+    ResolveError, Signature, Value, resolve,
 };

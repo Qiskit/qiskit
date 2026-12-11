@@ -91,7 +91,7 @@ impl Synth for RzRx {
         let unitaries = function.add_parameter(TensorType {
             dtype: gate.dtype,
             shape,
-        });
+        })?;
         let angles = function.add_op(EulerAnglesZYZ::default(), &[unitaries])?[0];
         let offset = function.add_op(Constant::new(Tensor::from(Self::OFFSET)), &[])?[0];
         let params = function.add_op(Add, &[angles, offset])?[0];
