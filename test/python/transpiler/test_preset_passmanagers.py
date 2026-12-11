@@ -40,7 +40,16 @@ from qiskit.transpiler import (
     Target,
     InstructionProperties,
 )
-from qiskit.circuit.library import U2Gate, U3Gate, quantum_volume, CXGate, CZGate, XGate
+from qiskit.circuit.library import (
+    U2Gate,
+    U3Gate,
+    quantum_volume,
+    CXGate,
+    CZGate,
+    XGate,
+    SXGate,
+    RZGate,
+)
 from qiskit.transpiler.passes import (
     ALAPScheduleAnalysis,
     PadDynamicalDecoupling,
@@ -1363,6 +1372,28 @@ class TestGeneratePresetPassManagers(QiskitTestCase):
         target = GenericBackendV2(num_qubits=7, coupling_map=LAGOS_CMAP, seed=42)
         pm = generate_preset_pass_manager(optimization_level, target=target.target)
         self.assertIsInstance(pm, PassManager)
+
+    def test_target_takes_priority_over_loose_constraints(self):
+        """Test an explicit target takes priority over conflicting loose constraints."""
+        target = Target(num_qubits=3)
+        target.add_instruction(RZGate(0.1))
+        target.add_instruction(SXGate())
+        target.add_instruction(CXGate(), {(0, 1): None, (1, 2): None})
+
+        qc = QuantumCircuit(3)
+        qc.cx(0, 2)
+        pm = generate_preset_pass_manager(
+            optimization_level=0,
+            target=target,
+            seed_transpiler=1,
+            coupling_map=CouplingMap.from_full(3),
+            initial_layout=[0, 1, 2],
+        )
+        out = pm.run(qc)
+        for inst in out.data:
+            if inst.operation.name == "cx":
+                edge = tuple(out.find_bit(q).index for q in inst.qubits)
+                self.assertTrue(target.instruction_supported(operation_name="cx", qargs=edge))
 
     def test_invalid_optimization_level(self):
         """Assert we fail with an invalid optimization_level."""

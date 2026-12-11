@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed :func:`.generate_translation_passmanager` to prioritize an explicitly supplied
+    :class:`.Target` over conflicting coupling map when considering whether to use
+    the :class:`.CheckGateDirection` pass..
