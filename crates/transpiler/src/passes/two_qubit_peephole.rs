@@ -41,6 +41,7 @@ use crate::passes::unitary_synthesis::{
     Approximation, QpuConstraint, TwoQSynthesisResult, fidelity_2q_sequence, synthesize_2q_matrix,
 };
 use crate::passes::{UnitarySynthesisConfig, UnitarySynthesisState};
+use crate::target::PyTarget;
 use crate::target::Target;
 use qiskit_circuit::PhysicalQubit;
 use qiskit_synthesis::linalg::nalgebra_array_view;
@@ -87,12 +88,12 @@ impl From<TwoQubitUnitaryPeepholeError> for PyErr {
 pub fn py_two_qubit_unitary_peephole_optimize(
     py: Python,
     dag: &PyDAGCircuit,
-    target: &Target,
+    target: &PyTarget,
     approximation_degree: Option<f64>,
 ) -> PyResult<Option<PyDAGCircuit>> {
     let dag_ref = dag.try_read()?;
     let result = py.detach(move || {
-        two_qubit_unitary_peephole_optimize_analysis(dag_ref, target, approximation_degree)
+        two_qubit_unitary_peephole_optimize_analysis(dag_ref, target.inner(), approximation_degree)
     })?;
     let Some(result) = result else {
         return Ok(None);

@@ -27,6 +27,7 @@ use rustworkx_core::petgraph::visit::{IntoEdgeReferences, IntoNodeReferences, No
 use uuid::Uuid;
 
 use crate::TranspilerError;
+use crate::target::PyTarget;
 use crate::target::{Qargs, Target};
 use qiskit_circuit::bit::ShareableQubit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
@@ -114,7 +115,7 @@ fn subgraph(graph: &CouplingMap, node_set: &HashSet<NodeIndex>) -> CouplingMap {
 #[pyfunction(name = "run_pass_over_connected_components")]
 pub fn py_run_pass_over_connected_components(
     dag: Bound<PyDAGCircuit>,
-    target: &Target,
+    target: &PyTarget,
     run_func: Bound<PyAny>,
 ) -> PyResult<Option<Vec<Py<PyAny>>>> {
     let py = dag.py();
@@ -146,19 +147,19 @@ pub fn py_run_pass_over_connected_components(
     };
     let components = {
         let mut borrowed = dag.borrow_mut();
-        distribute_components(borrowed.deref_mut().try_write()?, target)?
+        distribute_components(borrowed.deref_mut().try_write()?, target.inner())?
     };
     let borrowed = dag.borrow();
     match components {
         DisjointSplit::NoneNeeded => {
-            let coupling_map: CouplingMap = match build_coupling_map(target) {
+            let coupling_map: CouplingMap = match build_coupling_map(target.inner()) {
                 Some(map) => map,
                 None => return Ok(None),
             };
             Ok(Some(vec![func(dag, &coupling_map)?]))
         }
         DisjointSplit::TargetSubset(qubits) => {
-            let coupling_map = build_coupling_map(target).unwrap();
+            let coupling_map = build_coupling_map(target.inner()).unwrap();
             let cmap = subgraph(
                 &coupling_map,
                 &qubits.iter().map(|x| NodeIndex::new(x.index())).collect(),
@@ -169,7 +170,7 @@ pub fn py_run_pass_over_connected_components(
             components
                 .into_iter()
                 .map(|component| {
-                    let coupling_map = build_coupling_map(target).unwrap();
+                    let coupling_map = build_coupling_map(target.inner()).unwrap();
                     let cmap = subgraph(
                         &coupling_map,
                         &component
