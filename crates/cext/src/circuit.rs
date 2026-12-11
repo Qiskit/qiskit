@@ -4108,10 +4108,12 @@ pub unsafe extern "C" fn qk_circuit_eq(a: *const CircuitData, b: *const CircuitD
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let b = unsafe { &*b };
 
-    let dag_a = DAGCircuit::from_circuit_data(a, true, None, None)
-        .expect("Error occurred while converting CircuitData to DAGCircuit");
-    let dag_b = DAGCircuit::from_circuit_data(b, true, None, None)
-        .expect("Error occurred while converting CircuitData to DAGCircuit");
+    let Ok(dag_a) = DAGCircuit::from_circuit_data(a, true, None, None) else {
+        return false;
+    };
+    let Ok(dag_b) = DAGCircuit::from_circuit_data(b, true, None, None) else {
+        return false;
+    };
     dag_a.try_eq(&dag_b).unwrap_or(false)
 }
 
