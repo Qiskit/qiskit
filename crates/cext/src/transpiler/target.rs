@@ -643,13 +643,14 @@ pub unsafe extern "C" fn qk_target_entry_new_fixed(
     let name_fixed: Option<String> = if name.is_null() {
         None
     } else {
-        Some(
-            // SAFETY: per documentation, name points to a valid UTF-8 null-terminated string.
-            unsafe { CStr::from_ptr(name) }
-                .to_str()
-                .expect("Error while extracting the given name.")
-                .to_string(),
-        )
+        // SAFETY: per documentation, name points to a valid UTF-8 null-terminated string.
+        let name = unsafe { CStr::from_ptr(name) };
+        // If there is a problem retrieving the string from C, the entry
+        // will not be created.
+        let Ok(name) = name.to_str() else {
+            return null_mut();
+        };
+        Some(name.to_string())
     };
     TargetEntry::new_fixed(
         operation,
@@ -794,12 +795,11 @@ pub unsafe extern "C" fn qk_target_entry_set_name(
     let name_set: Option<String> = if name.is_null() {
         None
     } else {
-        Some(unsafe {
-            CStr::from_ptr(name)
-                .to_str()
-                .expect("Error while extracting the given name.")
-                .to_string()
-        })
+        let name = unsafe { CStr::from_ptr(name) };
+        let Ok(name) = name.to_str() else {
+            return ExitCode::CInputError;
+        };
+        Some(name.to_string())
     };
     entry.name = name_set;
     ExitCode::Success
@@ -1015,9 +1015,12 @@ pub unsafe extern "C" fn qk_target_instruction_supported(
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target = unsafe { &*target };
     // SAFETY: Per documentation, the pointer for operation name points to a valid null terminated string.
-    let name = unsafe { CStr::from_ptr(operation_name) }
-        .to_str()
-        .expect("Error extracting gate name from target.");
+    let name = unsafe { CStr::from_ptr(operation_name) };
+
+    let Ok(name) = name.to_str() else {
+        // If the string cannot be retrieved, then we can fast-return false.
+        return false;
+    };
     let Some(operation) = target.operation_from_name(name) else {
         return false;
     };
@@ -1074,16 +1077,17 @@ pub unsafe extern "C" fn qk_target_op_index(target: *const Target, name: *const 
     let target_borrowed = unsafe { &*target };
     // SAFETY: Per documentation, this should point to a valid, null-terminated
     // string.
-    let name = unsafe { CStr::from_ptr(name) }
-        .to_str()
-        .expect("Users must only pass valid UTF-8 strings");
+    let name = unsafe { CStr::from_ptr(name) };
+    let Ok(name) = name.to_str() else {
+        return usize::MAX;
+    };
 
     target_borrowed.get_gate_index(name).unwrap_or(usize::MAX)
 }
 
 /// @ingroup QkTarget
 /// Return the name of the operation stored at that index in the ``QkTarget`` instance's
-/// gate map.
+/// gate map. If no operation is within that index, a null pointer is returned.
 ///
 /// @param target A pointer to the ``QkTarget``.
 /// @param index The index at which the gate is stored.
@@ -1108,16 +1112,19 @@ pub unsafe extern "C" fn qk_target_op_index(target: *const Target, name: *const 
 pub unsafe extern "C" fn qk_target_op_name(target: *const Target, index: usize) -> *mut c_char {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
-    let (name, _) = target_borrowed
-        .get_by_index(index)
-        .expect("Operation index should exist in the Target");
+    // If no name is associated with that operation, a null string is returned.
+    let Some((name, _)) = target_borrowed.get_by_index(index) else {
+        return null_mut();
+    };
     util::cstring_from_utf8_lossy(name).into_raw()
 }
 
 /// @ingroup QkTarget
 /// Return the number of properties defined for the specified operation in
-/// the ``QkTarget`` instance, a.k.a. the length of the property map. Panics
-/// if the operation index is not present.
+/// the ``QkTarget`` instance, a.k.a. the length of the property map.
+///
+/// If no operation is present at the specified index, the function will also
+/// return `0`.
 ///
 /// @param target A pointer to the ``QkTarget``.
 /// @param index The index in which the gate is stored.
@@ -1144,7 +1151,9 @@ pub unsafe extern "C" fn qk_target_op_num_properties(target: *const Target, inde
     target_borrowed
         .get_by_index(index)
         .map(|(_, v)| v.len())
-        .expect("Operation indices must be present in the Target")
+        // If no property is found, it is okay to default to 0 as there are no
+        // entries available and therefore no properties to show for it.
+        .unwrap_or_default()
 }
 
 /// @ingroup QkTarget
@@ -1182,9 +1191,11 @@ pub unsafe extern "C" fn qk_target_op_qargs_index(
 ) -> usize {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
-    let (_, inst_map) = target_borrowed
-        .get_by_index(op_idx)
-        .expect("Operation indices must be present in the Target");
+    // If no operation is found at that index, we can still return the invalid
+    // ``SIZE_MAX``.
+    let Some((_, inst_map)) = target_borrowed.get_by_index(op_idx) else {
+        return usize::MAX;
+    };
     let op = target_borrowed.get_op_by_index(op_idx).unwrap();
     // SAFETY: Per the documentation the qubits pointer is an array of the size
     // associated with the operation or a NULL pointer.
@@ -1242,13 +1253,15 @@ pub unsafe extern "C" fn qk_target_op_qargs(
 ) {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
-    let (_, props_map) = target_borrowed
-        .get_by_index(op_idx)
-        .expect("Operation indices must be present in the Target.");
-    let (retrieved_qargs, _) = props_map
-        .get_index(qarg_idx)
-        .expect("Qarg indices must be present in the operation's property map");
-    let (qargs_ptr, qargs_length) = qargs_to_ptr(retrieved_qargs);
+    let Some((_, props_map)) = target_borrowed.get_by_index(op_idx) else {
+        return;
+    };
+    let Some((retrieved_qargs, _)) = props_map.get_index(qarg_idx) else {
+        return;
+    };
+    let Some((qargs_ptr, qargs_length)) = qargs_to_ptr(retrieved_qargs) else {
+        return;
+    };
 
     // SAFETY: Per documentation, the pointer is not-null goes to an address
     // with enough capacity for this array.
@@ -1295,12 +1308,12 @@ pub unsafe extern "C" fn qk_target_op_props(
 ) {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
-    let (_, props_map) = target_borrowed
-        .get_by_index(op_idx)
-        .expect("Operation indices must be present in the Target");
-    let (_, retrieved_props) = props_map
-        .get_index(qarg_idx)
-        .expect("Qarg indices must be present in the operation's property map");
+    let Some((_, props_map)) = target_borrowed.get_by_index(op_idx) else {
+        return;
+    };
+    let Some((_, retrieved_props)) = props_map.get_index(qarg_idx) else {
+        return;
+    };
     // SAFETY: Per documentation, the pointer goes to an address
     // pre-allocated for a ``CInstructionProperties`` object.
     if let Some(props) = retrieved_props {
@@ -1398,9 +1411,13 @@ pub unsafe extern "C" fn qk_target_op_get(
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
 
-    let operation = target_borrowed
-        .get_op_by_index(index)
-        .expect("Operation index should be present in the Target.");
+    let Some(operation) = target_borrowed.get_op_by_index(index) else {
+        return;
+    };
+    let Some((retreived_name, _)) = target_borrowed.get_by_index(index) else {
+        return;
+    };
+    let name = util::cstring_from_utf8_lossy(retreived_name).into_raw();
     match operation {
         TargetOperation::Normal(operation) => {
             let kind = match operation.operation.view() {
@@ -1421,13 +1438,6 @@ pub unsafe extern "C" fn qk_target_op_get(
                 | OperationRef::CustomOperation(_)
                 | OperationRef::Store(_) => COperationKind::Unknown,
             };
-            let name = util::cstring_from_utf8_lossy(
-                target_borrowed
-                    .get_by_index(index)
-                    .expect("An operation name should already exist.")
-                    .0,
-            )
-            .into_raw();
             let num_params = operation.params_view().len() as u32;
             let mut params: Option<Box<[*const Param]>> = (num_params > 0).then_some(
                 operation
@@ -1453,13 +1463,6 @@ pub unsafe extern "C" fn qk_target_op_get(
             let _ = params.map(Box::into_raw);
         }
         TargetOperation::Variadic(_) => {
-            let name = util::cstring_from_utf8_lossy(
-                target_borrowed
-                    .get_by_index(index)
-                    .expect("An operation name should already exist.")
-                    .0,
-            )
-            .into_raw();
             // SAFETY: As per documentation, `out_op` is a pointer to a sufficient allocation.
             unsafe {
                 out_op.write(CTargetOp {
@@ -1476,8 +1479,9 @@ pub unsafe extern "C" fn qk_target_op_get(
 
 /// @ingroup QkTarget
 /// Tries to retrieve a ``QkGate`` based on the operation stored in an index.
-/// The user is responsible for checking whether this operation is a gate in the ``QkTarget``
-/// via using ``qk_target_op_get``. If not, this function will panic.
+/// The user is responsible for checking whether this operation is a gate in
+/// the ``QkTarget`` via using ``qk_target_op_get``. If not, this function may
+/// return a ``QkGate_I`` in all other cases.
 ///
 /// @param target A pointer to the ``Target`` instance.
 /// @param index The index at which the operation is located.
@@ -1514,15 +1518,17 @@ pub unsafe extern "C" fn qk_target_op_gate(target: *const Target, index: usize) 
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let target_borrowed = unsafe { &*target };
 
-    match target_borrowed
-        .get_op_by_index(index)
-        .expect("Invalid index")
-    {
+    let Some(op) = target_borrowed.get_op_by_index(index) else {
+        // We default to returning an identity gate whenever the gate stored
+        // isn't a standard gate or the index is out of range.
+        return StandardGate::I;
+    };
+    match op {
         qiskit_transpiler::target::TargetOperation::Normal(normal_operation) => normal_operation
             .operation
             .try_standard_gate()
-            .expect("Not a standard gate."),
-        qiskit_transpiler::target::TargetOperation::Variadic(_) => panic!("Not a standard gate."),
+            .unwrap_or(StandardGate::I),
+        qiskit_transpiler::target::TargetOperation::Variadic(_) => StandardGate::I,
     }
 }
 
@@ -1630,17 +1636,12 @@ pub unsafe fn parse_params(gate: StandardGate, params: *const f64) -> SmallVec<[
 ///
 /// A tuple with a mutable pointer to an array of `u32` members and the length
 /// as a `i32`.
-fn qargs_to_ptr(qargs: &Qargs) -> (*mut PhysicalQubit, u32) {
+fn qargs_to_ptr(qargs: &Qargs) -> Option<(*mut PhysicalQubit, u32)> {
     match qargs {
-        Qargs::Global => (null_mut(), u32::MAX),
-        Qargs::Concrete(small_vec) => (
+        Qargs::Global => Some((null_mut(), u32::MAX)),
+        Qargs::Concrete(small_vec) => Some((
             small_vec.as_ptr().cast_mut(),
-            small_vec.len().try_into().unwrap_or_else(|_| {
-                panic!(
-                    "The length of these qargs exceeds the capacity of {}",
-                    u32::MAX
-                )
-            }),
-        ),
+            small_vec.len().try_into().ok()?,
+        )),
     }
 }
