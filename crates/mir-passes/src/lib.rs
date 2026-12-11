@@ -17,4 +17,5 @@ pub mod dag_to_mir;
 pub mod modularize_pbc;
 #[cfg(feature = "py")]
 pub mod py;
+pub mod small_angle_synthesis;
 pub mod trivial_mir_layout;
