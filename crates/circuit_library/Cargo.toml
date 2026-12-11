@@ -53,4 +53,4 @@ features = ["nalgebra"]
 approx = { workspace = true, features = ["num-complex"] }
 
 [features]
-py = ["qiskit-circuit/py", "dep:pyo3", "dep:numpy"]
+py = ["qiskit-circuit/py", "dep:pyo3", "dep:numpy", "qiskit-synthesis/py"]

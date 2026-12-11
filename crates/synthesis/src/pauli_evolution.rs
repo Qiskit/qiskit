@@ -432,7 +432,6 @@ fn cx_cascade(qubits: Vec<Qubit>) -> Box<dyn DoubleEndedIterator<Item = Instruct
     if num_terms < 2 {
         return Box::new(std::iter::empty());
     }
-
     // Reduce the parity onto qubits[0] in ceil(log2(num_terms)) layers. In the layer with a given
     // `stride`, the qubit at index `i + stride` is accumulated into the one at index `i`, for
     // every index `i` that is still "alive", i.e. a multiple of `2 * stride`.
