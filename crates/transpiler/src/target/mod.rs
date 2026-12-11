@@ -263,31 +263,9 @@ memory.
 #[derive(Debug, Clone)]
 pub struct PyTarget {
     inner: Target,
-    gate_map: OnceLock<Py<PyDict>>,
-    non_global_basis: OnceLock<Py<PyList>>,
-    non_global_basis_strict: OnceLock<Py<PyList>>,
-}
-
-impl PyTarget {
-    /// Return immutable reference to the inner [`Target`] instance.
-    pub fn inner(&self) -> &Target {
-        &self.inner
-    }
-
-    /// Return mutable reference to the inner [`Target`] instance.
-    ///
-    /// Calling this method will clear all cached python mappings.
-    pub fn inner_mut(&mut self) -> &mut Target {
-        self.gate_map.take();
-        self.non_global_basis.take();
-        self.non_global_basis_strict.take();
-        &mut self.inner
-    }
-
-    /// Consumes the wrapper, returns the inner [`Target`]
-    pub fn into_inner(self) -> Target {
-        self.inner
-    }
+    gate_map: Option<Py<PyDict>>,
+    non_global_basis: Option<Py<PyList>>,
+    non_global_basis_strict: Option<Py<PyList>>,
 }
 
 #[derive(Clone, Debug)]
@@ -608,7 +586,7 @@ impl PyTarget {
     /// Returns:
     ///     list: The list of qargs the gate instance applies to.
     fn qargs_for_operation_name<'py>(
-        &self,
+        &mut self,
         py: Python<'py>,
         operation: &str,
     ) -> PyResult<Bound<'py, PyAny>> {
@@ -711,28 +689,34 @@ impl PyTarget {
     ///     List[str]: A list of operation names for operations that aren't global in this target
     #[pyo3(signature=(strict_direction = false))]
     fn get_non_global_operation_names(
-        &self,
+        &mut self,
         py: Python<'_>,
         strict_direction: bool,
     ) -> PyResult<&Py<PyList>> {
         if strict_direction {
-            if let Some(list) = self.non_global_basis_strict.get() {
-                Ok(list)
-            } else {
+            if self.non_global_basis_strict.is_none() {
                 let list = PyList::new(
                     py,
                     self.inner.get_non_global_operation_names(strict_direction),
                 )?;
-                Ok(self.non_global_basis_strict.get_or_init(|| list.unbind()))
+                self.non_global_basis_strict = list.unbind().into();
             }
-        } else if let Some(list) = self.non_global_basis.get() {
-            Ok(list)
+            Ok(self
+                .non_global_basis_strict
+                .as_ref()
+                .expect("option has just been initialized"))
         } else {
-            let list = PyList::new(
-                py,
-                self.inner.get_non_global_operation_names(strict_direction),
-            )?;
-            Ok(self.non_global_basis.get_or_init(|| list.unbind()))
+            if self.non_global_basis.is_none() {
+                let list = PyList::new(
+                    py,
+                    self.inner.get_non_global_operation_names(strict_direction),
+                )?;
+                self.non_global_basis = list.unbind().into();
+            }
+            Ok(self
+                .non_global_basis
+                .as_ref()
+                .expect("option has just been initialized"))
         }
     }
 
@@ -983,7 +967,7 @@ impl PyTarget {
     }
     /// Get the operation names in the target.
     #[getter]
-    fn operation_names<'py>(&'py self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn operation_names<'py>(&'py mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.get_py_gate_map_bound(py)?.call_method0("keys")
     }
 
@@ -1005,7 +989,7 @@ impl PyTarget {
         Ok(self.inner.len())
     }
 
-    fn __getstate__(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+    fn __getstate__(&mut self, py: Python<'_>) -> PyResult<Py<PyDict>> {
         let result_list = PyDict::new(py);
         result_list.set_item("description", self.inner.description.clone())?;
         result_list.set_item("num_qubits", self.inner.num_qubits)?;
@@ -1019,7 +1003,7 @@ impl PyTarget {
             "concurrent_measurements",
             self.inner.concurrent_measurements.clone(),
         )?;
-        let bound_map = self.get_py_gate_map_bound(py)?;
+        let bound_map = self.get_py_gate_map_bound(py)?.clone();
         let gate_map: Vec<(String, Bound<PyDict>)> = self
             .inner
             .gate_map
@@ -1157,35 +1141,35 @@ impl PyTarget {
         Ok(self.inner.supported_angle_bound(name, angles)?)
     }
 
-    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+    fn __iter__<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
         self.get_py_gate_map_bound(py)?.as_any().try_iter()
     }
 
     fn __getitem__<'py>(
-        &self,
+        &mut self,
         py: Python<'py>,
         key: Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         self.get_py_gate_map_bound(py)?.as_any().get_item(key)
     }
 
-    fn __contains__<'py>(&self, py: Python<'py>, key: Bound<'py, PyAny>) -> PyResult<bool> {
+    fn __contains__<'py>(&mut self, py: Python<'py>, key: Bound<'py, PyAny>) -> PyResult<bool> {
         self.get_py_gate_map_bound(py)?.contains(key)
     }
 
-    fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn keys<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.get_py_gate_map_bound(py)?
             .as_any()
             .call_method0("keys")
     }
 
-    fn values<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn values<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.get_py_gate_map_bound(py)?
             .as_any()
             .call_method0("values")
     }
 
-    fn items<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    fn items<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.get_py_gate_map_bound(py)?
             .as_any()
             .call_method0("items")
@@ -2119,33 +2103,56 @@ pub fn estimate_fidelity(circuit: &CircuitData, target: &Target) -> Option<f64> 
 }
 
 impl PyTarget {
-    pub fn from_target(target: Target, py: Python<'_>) -> PyResult<Self> {
-        let gate_map = target
-            .gate_map
-            .iter()
-            .map(|(name, props)| (name.clone(), props.properties.clone()))
-            .into_py_dict(py)?;
-        Ok(Self {
+    /// Return immutable reference to the inner [`Target`] instance.
+    pub fn inner(&self) -> &Target {
+        &self.inner
+    }
+
+    /// Return mutable reference to the inner [`Target`] instance.
+    ///
+    /// Calling this method will clear all cached python mappings.
+    pub fn inner_mut(&mut self) -> &mut Target {
+        self.clear_cache();
+        &mut self.inner
+    }
+
+    /// Consumes the wrapper, returns the inner [`Target`]
+    pub fn into_inner(self) -> Target {
+        self.inner
+    }
+
+    pub fn from_target(target: Target) -> Self {
+        Self {
             inner: target,
-            gate_map: gate_map.unbind().into(),
+            gate_map: Default::default(),
             non_global_basis: Default::default(),
             non_global_basis_strict: Default::default(),
-        })
+        }
+    }
+
+    #[inline]
+    fn clear_cache(&mut self) {
+        self.gate_map.take();
+        self.non_global_basis.take();
+        self.non_global_basis_strict.take();
     }
 
     /// Safer way of initializing gate_map.
-    fn get_py_gate_map_bound<'py>(&self, py: Python<'py>) -> PyResult<&Bound<'py, PyDict>> {
-        if let Some(map) = self.gate_map.get() {
-            Ok(map.bind(py))
-        } else {
-            let gate_map = self
+    fn get_py_gate_map_bound<'py>(&mut self, py: Python<'py>) -> PyResult<&Bound<'py, PyDict>> {
+        if self.gate_map.is_none() {
+            let new_map = self
                 .inner
                 .gate_map
                 .iter()
                 .map(|(name, props)| (name.clone(), props.properties.clone()))
                 .into_py_dict(py)?;
-            Ok(self.gate_map.get_or_init(|| gate_map.unbind()).bind(py))
+            self.gate_map = Some(new_map.unbind())
         }
+        Ok(self
+            .gate_map
+            .as_ref()
+            .expect("The map will have been set")
+            .bind(py))
     }
 }
 
