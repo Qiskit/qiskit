@@ -726,9 +726,9 @@ as:
 ```yaml
 fixes:
   - |
-    Fixes a race condition in the function ``foo()``. Refer to
-    `#12345 <https://github.com/Qiskit/qiskit/issues/12345>` for more
-    details.
+    Fixed a race condition in the function ``foo()``.
+    
+    See `#12345 <https://github.com/Qiskit/qiskit/issues/12345>`__.
 ```
 
 #### Generating the release notes
