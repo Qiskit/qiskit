@@ -98,7 +98,9 @@ jobs:
 
       - name: Generate rust test coverage report
         run: |
-          cargo test
+          set -e
+          cargo test --lib --bins --examples --all-features
+          cargo test --profile integration --test '*' --all-features
         env:
           RUSTFLAGS: "-Cinstrument-coverage -Cincremental=false"
           LLVM_PROFILE_FILE: "qiskit-%p-%m.profraw"
@@ -112,7 +114,7 @@ jobs:
           # keeping the `crates/*` files; we don't care about coverage in dependencies.
           # `--excl-line` takes a Rust regex; lines calling these defensive macros are never
           # expected to execute during testing, so keep them out of the coverage report.
-          grcov . --binary-path target/debug/ --source-dir . --output-type lcov --output-path rust.info --llvm --branch --parallel --keep-only 'crates/*' \
+          grcov . --binary-path target/ --source-dir . --output-type lcov --output-path rust.info --llvm --branch --parallel --keep-only 'crates/*' \
             --excl-line '(unreachable!|panic!|todo!|unimplemented!)'
       - name: Convert to lcov and combine data
         run: |
