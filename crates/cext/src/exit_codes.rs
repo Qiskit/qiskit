@@ -11,6 +11,7 @@
 // that they have been altered from the originals.
 
 use qiskit_circuit::parameter::parameter_expression::ParameterError;
+use qiskit_circuit::var_stretch_container::VarStretchContainerError;
 use qiskit_quantum_info::sparse_observable::ArithmeticError;
 use qiskit_transpiler::target::TargetError;
 use thiserror::Error;
@@ -90,6 +91,14 @@ pub enum ExitCode {
     IncorrectDelayUnit = 801,
     /// Requested register does not exist in the circuit.
     RegisterNotFound = 802,
+    /// The variable or stretch is already in the circuit.
+    DuplicateIdentifier = 803,
+    /// The name of the variable or stretch shadows an existing identifier in the circuit.
+    NameConflict = 804,
+    /// Input variables cannot be mixed with captured variables or stretches in the same circuit.
+    IncompatibleVarScope = 805,
+    /// Invalid `QkVarKind`, e.g. a non-standalone variable where a standalone one is expected.
+    InvalidVarKind = 806,
     /// CustomOperation error
     CustomOperation = 900,
     /// Repeated vtable slot error
@@ -131,6 +140,22 @@ impl From<TargetError> for ExitCode {
                 arguments: _,
             } => ExitCode::TargetInvalidQargsKey,
             _ => ExitCode::TargetError,
+        }
+    }
+}
+
+impl From<VarStretchContainerError> for ExitCode {
+    fn from(value: VarStretchContainerError) -> Self {
+        match value {
+            VarStretchContainerError::DuplicateVar | VarStretchContainerError::DuplicateStretch => {
+                ExitCode::DuplicateIdentifier
+            }
+            VarStretchContainerError::VarShadowing | VarStretchContainerError::StretchShadowing => {
+                ExitCode::NameConflict
+            }
+            VarStretchContainerError::CaptureWithInputVars
+            | VarStretchContainerError::InputWithCaptureVars => ExitCode::IncompatibleVarScope,
+            VarStretchContainerError::VarWrappingClbit => ExitCode::InvalidVarKind,
         }
     }
 }

@@ -179,6 +179,8 @@ mod circuit {
             export_fn!(qk_circuit_while_loop_reg),
             export_fn!(qk_circuit_while_loop_reg_biguint),
             export_fn!(qk_circuit_while_loop_expr),
+            export_fn!(qk_circuit_add_var),
+            export_fn!(qk_circuit_add_stretch),
         ]
     });
 }
