@@ -392,7 +392,7 @@ def _map_operator_in(operator):
             except TypeError:
                 raise ValueError("operator coeffs are parameterized")
             return SparseObservable.from_sparse_pauli_op(operator)
-        case Pauli():
+        case qiskit.quantum_info.Pauli():
             return SparseObservable.from_pauli(operator)
         case _:
             raise TypeError("operator type is invalid")
