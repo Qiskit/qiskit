@@ -2195,10 +2195,13 @@ name = "qiskit-mir-passes"
 version = "2.7.0-dev"
 dependencies = [
  "anyhow",
+ "fixedbitset 0.5.9",
  "hashbrown 0.17.1",
+ "itertools 0.15.0",
  "pyo3",
  "qiskit-circuit",
  "qiskit-mir",
+ "qiskit-mir-targets",
  "qiskit-passmanager",
  "qiskit-util",
  "thiserror 2.0.21",
