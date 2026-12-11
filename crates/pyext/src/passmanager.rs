@@ -220,8 +220,7 @@ pub struct PyPass(Option<PyPassInner>);
 impl PyPass {
     /// Take the inner pass out of the handle.
     ///
-    /// [`PyPassInner`] owns a boxed exposer, so it cannot be cloned out and has to be moved.
-    /// Callers must pass a freshly constructed handle, which makes the failure unreachable.
+    /// Callers should pass a freshly constructed handle to avoid an error return.
     fn steal(slf: &Bound<Self>) -> PyResult<PyPassInner> {
         slf.borrow_mut()
             .0
@@ -249,7 +248,7 @@ impl PyPass {
 
     fn __repr__(&self) -> String {
         match self.0.as_ref() {
-            None => "<PyPass: consumed>".to_owned(),
+            None => "<consumed PyPass>".to_owned(),
             Some(inner) => format!("<PyPass: {}>", inner.name),
         }
     }
