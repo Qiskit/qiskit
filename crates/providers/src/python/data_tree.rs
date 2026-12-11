@@ -26,17 +26,29 @@ use crate::python::value_error;
 /// A data tree whose leaves are arbitrary Python objects.
 pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 
-/// A leaf holding one value, or a branch of ordered children.
+/// An immutable tree of Python objects.
 ///
-/// Constructing a tree parses `object`: a `list` or `tuple` becomes a branch of unnamed children,
-/// a `dict` becomes a branch named by its keys in insertion order, and a namedtuple becomes a
-/// branch named by its fields. Anything else is a leaf, unless it defines `__datatree__()`, which
-/// is called to obtain the tree to use in its place. A tree holds no record of which container a
-/// name or a position came from.
+/// Each node of a data tree is either a *leaf*, which holds one Python object, or a *branch*,
+/// which holds an ordered sequence of child nodes. A branch names all of its children or none of
+/// them.
 ///
-/// A child is addressed by its name or by its position, and any value below it by a dotted path of
-/// the two, so `tree["counts"][1]` and `tree["counts.1"]` read the same value. Reading a child
-/// gives the value of a leaf, or a `DataTree` over a subtree:
+/// The constructor converts ``object`` to a tree with these rules:
+///
+/// * A :class:`list` or a :class:`tuple` becomes a branch of unnamed children.
+/// * A :class:`dict` becomes a branch of named children, in insertion order.
+/// * A named tuple becomes a branch with one named child for each field.
+/// * An object whose type defines a ``__datatree__()`` method becomes the :class:`.DataTree` that
+///   the method returns.
+/// * A :class:`.DataTree` becomes an equal tree.
+/// * Any other object becomes a leaf.
+///
+/// The rules apply recursively to the items of each container. A tree does not record the type of
+/// the container that each branch came from, so ``DataTree([1, 2])`` equals ``DataTree((1, 2))``.
+///
+/// A name cannot be empty, contain a dot, or consist only of digits. It must have fewer than 256
+/// characters. You can index a tree by the position of a child, or by a path string of names and
+/// positions that are separated by dots. A  negative position counts from the end. Indexing
+/// returns the object in a leaf, or a :class:`.DataTree` of a branch:
 ///
 /// >>> tree = DataTree({"counts": [3, 4], "ev": 0.1})
 /// >>> tree["ev"]
@@ -50,17 +62,17 @@ pub(super) type ObjectTree = DataTree<Py<PyAny>>;
 /// >>> tree[-1]
 /// 0.1
 ///
-/// Length, iteration and `in` include the children of a branch, of which a leaf has none: its value
-/// is read through `leaf`, with `is_leaf` to ask first. A branch names all of its children or none
-/// of them, and `is_mapping` says which. One that names them has a mapping form, described by
-/// `keys()`, `values()` and `items()`, so `dict(tree)` and `**tree` work. Those three raise on a
-/// branch that has none.
+/// If :attr:`is_mapping` is ``True``, the tree also has the methods :meth:`keys`, :meth:`values`,
+/// and :meth:`items`, so ``dict(tree)`` and ``**tree`` work.
 ///
-/// Reading a leaf, by indexing, iterating or through `leaf`, returns the object the tree holds, not
-/// a copy of it. Reading a branch returns a new `DataTree` each time, which is a view of the same
-/// tree and copies nothing, so it costs the same however large the branch is. A view keeps the
-/// whole tree it was read from alive, as a NumPy view keeps its base array alive.
-#[pyclass(name = "DataTree", module = "qiskit.quantum_program", frozen, mapping)]
+/// Args:
+///     object: The object to convert to a tree.
+///
+/// Raises:
+///     TypeError: If a key of a :class:`dict` is not a string, or if a ``__datatree__()`` method
+///         does not return a :class:`.DataTree`.
+///     ValueError: If a name is not valid.
+#[pyclass(name = "DataTree", module = "qiskit.program", frozen, mapping)]
 pub struct PyDataTree {
     /// The whole tree, shared by every view read from it. Nothing can change it, so a path into it
     /// stays valid for as long as the tree lives.
@@ -81,13 +93,16 @@ impl PyDataTree {
         Ok(Self::from_tree(parse(object)?))
     }
 
-    /// Whether this is a leaf, as opposed to a branch of children.
+    /// Whether the root of this tree is a leaf.
     #[getter]
     fn is_leaf(&self) -> bool {
         matches!(self.node(), DataTree::Leaf(_))
     }
 
-    /// The value this leaf holds. Raises `TypeError` on a branch.
+    /// The object in the root of this tree, if the root is a leaf.
+    ///
+    /// Raises:
+    ///     TypeError: If the root is a branch.
     #[getter]
     fn leaf(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         match self.node() {
@@ -98,8 +113,10 @@ impl PyDataTree {
         }
     }
 
-    /// Whether this branch names its children. A branch that names them has a mapping form, and a
-    /// leaf has no children to name.
+    /// Whether the root of this tree is a branch of named children.
+    ///
+    /// A branch with no children counts as a branch of named children. This attribute is ``False``
+    /// for a leaf.
     #[getter]
     fn is_mapping(&self) -> PyResult<bool> {
         if self.is_leaf() {
@@ -108,7 +125,7 @@ impl PyDataTree {
         branch_is_mapping(&self.children())
     }
 
-    /// Return the number of children, of which a leaf has none.
+    /// Return the number of children of the root. A leaf has no children.
     fn __len__(&self) -> usize {
         match self.node() {
             DataTree::Leaf(_) => 0,
@@ -116,7 +133,9 @@ impl PyDataTree {
         }
     }
 
-    /// Iterate over the children, in order.
+    /// Iterate over the children of the root in order.
+    ///
+    /// Each item is the object in a leaf, or a :class:`.DataTree` of a branch.
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
         let children = (0..self.__len__())
             .map(|position| self.value_at(py, &[position]))
@@ -124,33 +143,31 @@ impl PyDataTree {
         PyList::new(py, children)?.try_iter()
     }
 
-    /// Return the value `key` addresses.
+    /// Return the node at a path or a position.
     ///
     /// Args:
-    ///     key: A dotted path if it is a string, and a position among the children if it is an
-    ///         integer, counting back from the end when negative.
+    ///     key: A path string, or the position of a child of the root. A negative position counts
+    ///         from the end.
     ///
     /// Returns:
-    ///     The value if it is a leaf, and a data tree if it is a branch.
+    ///     The object in the node if the node is a leaf, or a :class:`.DataTree` of the node if the
+    ///     node is a branch.
     ///
     /// Raises:
-    ///     KeyError: If no value sits at that path.
-    ///     IndexError: If no child sits at that position.
-    ///     TypeError: If the key is neither a string nor an integer.
+    ///     KeyError: If ``key`` is a path that is empty or that does not exist in the tree.
+    ///     IndexError: If ``key`` is a position that is out of range.
+    ///     TypeError: If ``key`` is not a string or an integer.
     fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         self.value_at(key.py(), &self.addressed(key)?)
     }
 
-    /// Return whether `key` addresses a value, reading it as `__getitem__` does.
+    /// Return whether the tree has a node at a path or a position.
     ///
     /// Args:
-    ///     key: A dotted path, or a position among the children.
-    ///
-    /// Returns:
-    ///     Whether anything sits there.
+    ///     key: A path string, or the position of a child of the root, as in indexing.
     ///
     /// Raises:
-    ///     TypeError: If the key is neither a string nor an integer.
+    ///     TypeError: If ``key`` is not a string or an integer.
     fn __contains__(&self, key: &Bound<'_, PyAny>) -> PyResult<bool> {
         let py = key.py();
         match self.addressed(key) {
@@ -165,37 +182,35 @@ impl PyDataTree {
         }
     }
 
-    /// Return the name of every child, in order.
-    ///
-    /// Returns:
-    ///     The names, in the order the children sit in.
+    /// Return the names of the children of the root in order.
     ///
     /// Raises:
-    ///     TypeError: If this is a leaf, or a branch naming none of its children.
+    ///     TypeError: If :attr:`is_mapping` is ``False``.
     fn keys(&self) -> PyResult<Vec<String>> {
         Ok(self.names()?.into_iter().map(str::to_owned).collect())
     }
 
-    /// Return every child, in order.
+    /// Return the children of the root in order.
     ///
     /// Returns:
-    ///     The value of each child that is a leaf, and a data tree over each that is a branch.
+    ///     A list with the object in each leaf child, and a :class:`.DataTree` of each branch
+    ///     child.
     ///
     /// Raises:
-    ///     TypeError: If this is a leaf, or a branch naming none of its children.
+    ///     TypeError: If :attr:`is_mapping` is ``False``.
     fn values(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         (0..self.names()?.len())
             .map(|position| self.value_at(py, &[position]))
             .collect()
     }
 
-    /// Return every child with its name, in order.
+    /// Return the name and the value of each child of the root in order.
     ///
     /// Returns:
-    ///     A pair per child, of its name and the value `values()` gives for it.
+    ///     A list of ``(name, value)`` pairs, where ``value`` is the same as in :meth:`values`.
     ///
     /// Raises:
-    ///     TypeError: If this is a leaf, or a branch naming none of its children.
+    ///     TypeError: If :attr:`is_mapping` is ``False``.
     fn items(&self, py: Python<'_>) -> PyResult<Vec<(String, Py<PyAny>)>> {
         self.names()?
             .into_iter()
@@ -204,8 +219,11 @@ impl PyDataTree {
             .collect()
     }
 
-    /// Return whether `other` is a data tree put together the same way, name for name, holding
-    /// equal leaves. Two trees differing only in which children are named are unequal.
+    /// Return whether ``other`` is a :class:`.DataTree` with the same structure and equal leaves.
+    ///
+    /// Two trees have the same structure if they have the same leaves and branches in the same
+    /// order, with the same names. A branch of named children does not equal a branch of unnamed
+    /// children.
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> PyResult<bool> {
         let py = other.py();
         let Ok(other) = other.cast::<Self>() else {

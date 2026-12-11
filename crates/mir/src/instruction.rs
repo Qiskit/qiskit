@@ -113,10 +113,10 @@ impl MirInstruction {
         // Perform op-specific verification
         match &self.op {
             PauliRotation(pauli_rotation) => {
-                self.verify_pauli_op(pauli_rotation.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_rotation.paulis(), resource_table, 0)?;
             }
             PauliMeasure(pauli_measure) => {
-                self.verify_pauli_op(pauli_measure.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_measure.paulis(), resource_table, 1)?;
             }
             MirOp::CustomOperation(custom_op) => {
                 self.verify_custom_op(custom_op.as_ref(), resource_table, symbol_table)?;
@@ -139,10 +139,15 @@ impl MirInstruction {
     /// operation. This also prevents any [`Qid`] from having an
     /// [`BitLayout::Abstract`] layout (i.e., the [`Qid`] must have a known
     /// width).
+    ///
+    /// Pauli operations must have no arguments.
+    /// [PauliRotation](crate::ops::pbc::PauliRotation) must have no returns, while
+    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) must have exactly one return.
     fn verify_pauli_op(
         &self,
         paulis: &PauliString,
         resource_table: &ResourceTable,
+        len_returns: u32,
     ) -> Result<(), InstructionVerificationError> {
         // Walk the QidList and check all Qids exist in the ResourceTable, are
         // not Abstract, and collect the total number.
@@ -160,6 +165,16 @@ impl MirInstruction {
             return Err(InstructionVerificationError::QidWidthMismatch {
                 len1: total_qids,
                 len2: paulis.len() as u32,
+            });
+        }
+
+        // Ensure args is empty and returns is len_returns
+        if !self.args().is_empty() || self.returns().len() as u32 != len_returns {
+            return Err(InstructionVerificationError::OperandCountMismatch {
+                expected_args: 0,
+                expected_returns: len_returns,
+                found_args: self.args().len() as u32,
+                found_returns: self.returns().len() as u32,
             });
         }
 
@@ -619,6 +634,39 @@ mod tests {
             instr_with_qids.verify(&resource_table, &symbol_table),
             Err(InstructionVerificationError::QidWidthMismatch { len1: 1, len2: 0 })
         ));
+    }
+
+    #[test]
+    fn test_pauli_op_operand_counts() {
+        // MirInstruction::verify() should enforce PauliRotation and PauliMeasure
+        // have no args, and either no returns for PauliRotation or one return for PauliMeasure.
+        let mut resource_table = ResourceTable::new(QidSpace::Virtual);
+        let mut symbol_table = SymbolTable::default();
+        let qid = resource_table.add_qid(QidInfo::base(1)).unwrap();
+        let sym = symbol_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+        let rotation = create_pauli_rotation_op(Pauli::X, 1, 0.5);
+        let measure = MirOp::PauliMeasure(PauliMeasure::new(PauliString::new(vec![Pauli::Z])));
+
+        for (op, args, returns) in [
+            (&rotation, 1, 0),
+            (&rotation, 0, 1),
+            (&measure, 1, 1),
+            (&measure, 0, 2),
+            (&measure, 0, 0),
+        ] {
+            let instr = MirInstruction {
+                op: op.clone(),
+                qids: QidList::new(vec![qid]),
+                args: SymbolIdList::new(vec![sym; args]),
+                returns: SymbolIdList::new(vec![sym; returns]),
+            };
+            assert!(matches!(
+                instr.verify(&resource_table, &symbol_table),
+                Err(InstructionVerificationError::OperandCountMismatch { .. })
+            ));
+        }
     }
 
     #[cfg(feature = "serde")]

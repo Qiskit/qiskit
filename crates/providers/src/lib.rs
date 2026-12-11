@@ -35,7 +35,9 @@ pub mod randomization;
 pub mod render;
 pub mod tensor;
 
-pub use data_tree::{ArityMismatch, DataTree, InvalidName, PathEntry, TreeMatchError};
+pub use data_tree::{
+    ArityMismatch, DataTree, InvalidName, MAX_NAME_LEN, PathEntry, TreeMatchError,
+};
 pub use ops::{BoxedOpError, BoxedProgramOp, Constant, ErasedProgramOp, ProgramOp};
 pub use program::{
     FunctionError, FunctionEvalError, FunctionId, InstructionId, InstructionRef, InstructionRole,
