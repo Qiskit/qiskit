@@ -181,6 +181,20 @@ class TestGateDefinitions(QiskitTestCase):
         rv = RVGate(0, 0, 0)
         self.assertTrue(np.array_equal(rv.to_matrix(), np.array([[1, 0], [0, 1]])))
 
+    def test_rv_circuit_equality(self):
+        """Test circuit equality with R(v) gates compares params and basis."""
+
+        def rv_circuit(params, basis="U"):
+            circuit = QuantumCircuit(1)
+            circuit.append(RVGate(*params, basis=basis), [0])
+            return circuit
+
+        circuit = rv_circuit([0.1, 0.2, 0.3])
+        self.assertEqual(circuit, circuit.copy())
+        self.assertEqual(circuit, rv_circuit([0.1, 0.2, 0.3]))
+        self.assertNotEqual(circuit, rv_circuit([0.3, 0.2, 0.1]))
+        self.assertNotEqual(circuit, rv_circuit([0.1, 0.2, 0.3], basis="ZYZ"))
+
     def test_xx_minus_yy_definition(self):
         """Test XX-YY gate decomposition."""
         theta, beta = np.random.uniform(-10, 10, size=2)
@@ -356,6 +370,7 @@ class TestGateEquivalenceEqual(QiskitTestCase):
         "SingletonControlledGate",
         "_U0Gate",
         "_DefinedGate",
+        "GateFromRust",
         "_SingletonGateOverrides",
         "_SingletonControlledGateOverrides",
         "QFTGate",
