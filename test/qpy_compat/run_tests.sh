@@ -47,6 +47,12 @@ python -m venv "$qiskit_venv"
 # `packaging` is needed for the `get_versions.py` script.
 "$qiskit_venv/bin/pip" install -c "$repo_root/constraints.txt" "$qiskit_dev_wheel" packaging "symengine<0.14" "sympy>1.3"
 
+pushd "$repo_root"
+make c
+gcc "$our_dir/test_qpy.c" -o "$our_dir/test_qpy" -O3 -I dist/c/include -L dist/c/lib -l qiskit
+popd
+export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$repo_root/dist/c/lib"
+
 # Run all of the tests of cross-Qiskit-version compatibility.
 if $no_docker; then
     "$qiskit_python" "$our_dir/get_versions.py" --no-docker | parallel -j 2 --halt soon,fail=1 --colsep=" " bash "$our_dir/process_version_with_venv.sh" -p "$qiskit_python"
@@ -60,8 +66,10 @@ mkdir -p "dev-files/base"
 pushd "dev-files/base"
 "$qiskit_python" "$our_dir/test_qpy.py" generate --version="$dev_version"
 "$qiskit_python" "$our_dir/test_qpy.py" load --version="$dev_version"
+for filename in *.qpy ; do
+    "${our_dir}/test_qpy" "$dev_version" "$filename"
+done
 popd
-
 
 # Test dev compatibility with all supported combinations of symengine between generator and loader.
 # This will likely duplicate the base dev-compatibility test, but the tests are fairly fast, and
@@ -117,7 +125,7 @@ qpy_oldest=$("$qiskit_python" -c "from qiskit.qpy.common import QPY_COMPATIBILIT
 echo "Supported QPY versions: $qpy_oldest to $qpy_latest"
 
 # Generate QPY files for each supported format version
-for qpy_ver in $(seq "$qpy_oldest" "$qpy_latest"); do   
+for qpy_ver in $(seq "$qpy_oldest" "$qpy_latest"); do
     files_dir="$(pwd -P)/forward-qpy-files/qpy${qpy_ver}"
     mkdir -p "$files_dir"
     pushd "$files_dir"
