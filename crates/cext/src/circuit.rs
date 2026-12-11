@@ -4183,9 +4183,7 @@ mod test {
 
     #[test]
     fn test_eq() {
-        let qubits = (0..5)
-            .map(|_| ShareableQubit::new_anonymous())
-            .collect();
+        let qubits = (0..5).map(|_| ShareableQubit::new_anonymous()).collect();
         let mut circuit_a = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
         circuit_a
             .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
@@ -4196,9 +4194,7 @@ mod test {
         circuit_a
             .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
             .unwrap();
-        let qubits = (0..5)
-            .map(|_| ShareableQubit::new_anonymous())
-            .collect();
+        let qubits = (0..5).map(|_| ShareableQubit::new_anonymous()).collect();
         let mut circuit_b = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
         circuit_b
             .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
@@ -4214,9 +4210,7 @@ mod test {
 
     #[test]
     fn test_neq() {
-        let qubits = (0..5)
-            .map(|_| ShareableQubit::new_anonymous())
-            .collect();
+        let qubits = (0..5).map(|_| ShareableQubit::new_anonymous()).collect();
         let mut circuit_a = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
         circuit_a
             .push_standard_gate(StandardGate::CX, &[], &[Qubit(0), Qubit(1)])
@@ -4227,9 +4221,7 @@ mod test {
         circuit_a
             .push_standard_gate(StandardGate::T, &[], &[Qubit(4)])
             .unwrap();
-        let qubits = (0..4)
-            .map(|_| ShareableQubit::new_anonymous())
-            .collect();
+        let qubits = (0..4).map(|_| ShareableQubit::new_anonymous()).collect();
         let mut circuit_b = CircuitData::new(Some(qubits), None, Param::Float(0.0)).unwrap();
         circuit_b
             .push_standard_gate(StandardGate::CX, &[], &[Qubit(2), Qubit(3)])
