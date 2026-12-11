@@ -21,7 +21,7 @@ use crate::tensor::{Tensor, TensorType};
 /// A position within one instruction's ordered operands or results.
 type Slot = u16;
 
-/// The maximum number of axes of a parameter or a result of an instruction. This is the 
+/// The maximum number of axes of a parameter or a result of an instruction. This is the
 /// same limit as NumPy to make interop more convenient.
 pub const MAX_NDIM: usize = 64;
 
