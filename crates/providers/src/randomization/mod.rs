@@ -12,10 +12,12 @@
 
 //! Generate randomizations of quantum circuits and programs.
 
+pub mod absorb_dressings;
 pub mod annotations;
 pub mod distributions;
 pub mod emissions;
 pub mod lower_annotations;
+pub mod merge_collects;
 pub mod navigation;
 pub mod partition;
 pub mod synths;
