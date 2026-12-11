@@ -1,0 +1,3 @@
+---
+features_c:
+  - Added a new function, :c:func:`qk_circuit_eq` to compare the equality of two ``QkCircuit`` objects.

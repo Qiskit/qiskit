@@ -1905,6 +1905,46 @@ cleanup:
     return result;
 }
 
+static int test_circuit_eq(void) {
+    int result = Ok;
+    QkCircuit *qc_a = qk_circuit_new(1, 0);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+
+    QkCircuit *qc_b = qk_circuit_new(1, 0);
+    qk_circuit_gate(qc_b, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_b, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_b, QkGate_X, (uint32_t[]){0}, NULL);
+
+    if (!qk_circuit_eq(qc_a, qc_b)) {
+        result = EqualityError;
+    }
+    qk_circuit_free(qc_a);
+    qk_circuit_free(qc_b);
+    return result;
+}
+
+static int test_circuit_neq(void) {
+    int result = Ok;
+    QkCircuit *qc_a = qk_circuit_new(1, 0);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_a, QkGate_X, (uint32_t[]){0}, NULL);
+
+    QkCircuit *qc_b = qk_circuit_new(1, 0);
+    qk_circuit_gate(qc_b, QkGate_Z, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_b, QkGate_Z, (uint32_t[]){0}, NULL);
+    qk_circuit_gate(qc_b, QkGate_Z, (uint32_t[]){0}, NULL);
+
+    if (qk_circuit_eq(qc_a, qc_b)) {
+        result = EqualityError;
+    }
+    qk_circuit_free(qc_a);
+    qk_circuit_free(qc_b);
+    return result;
+}
+
 int test_circuit(void) {
     int num_failed = 0;
     num_failed += RUN_TEST(test_empty);
@@ -1941,6 +1981,8 @@ int test_circuit(void) {
     num_failed += RUN_TEST(test_estimate_fidelity_non_physical);
     num_failed += RUN_TEST(test_basic_register_queries);
     num_failed += RUN_TEST(test_register_bits);
+    num_failed += RUN_TEST(test_circuit_eq);
+    num_failed += RUN_TEST(test_circuit_neq);
 
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);
