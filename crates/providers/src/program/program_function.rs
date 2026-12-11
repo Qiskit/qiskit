@@ -28,6 +28,10 @@ pub type Slot = u32;
 /// A function has at most [`InstructionIdType::MAX`] instructions.
 pub type InstructionIdType = u32;
 
+/// The maximum number of axes of a parameter or a result of an instruction. This is the
+/// same limit as NumPy to make interop more convenient.
+pub const MAX_NDIM: usize = 64;
+
 /// An instruction's position in the function that holds it.
 ///
 /// Ids are dense, never reused, and only meaningful within the function that issued them.
@@ -324,6 +328,9 @@ pub enum FunctionError {
         source: BoxedOpError,
     },
 
+    #[error("a tensor type has {ndim} axes, more than the maximum of {MAX_NDIM}")]
+    TooManyAxes { ndim: usize },
+
     /// An operand of a call does not satisfy the parameter type declared for the callee.
     #[error("operand {operand} of the call to {callee}: expected {expected}, got {actual}")]
     CallOperandType {
@@ -426,13 +433,14 @@ impl ProgramFunction {
     }
 
     /// Declare a parameter of the given type, returning its value.
-    pub fn add_parameter(&mut self, ty: TensorType) -> Value {
+    pub fn add_parameter(&mut self, ty: TensorType) -> Result<Value, FunctionError> {
+        check_ndim([&ty])?;
         let id = self.push(InstructionBody::Parameter, Vec::new(), vec![ty]);
         self.parameters.push(id);
-        Value {
+        Ok(Value {
             instruction: id,
             slot: 0,
-        }
+        })
     }
 
     /// Apply `op` to `operands`, returning the values it produces in result order.
@@ -472,6 +480,7 @@ impl ProgramFunction {
                     full_name: op.full_name(),
                     source,
                 })?;
+        check_ndim(&output_types)?;
 
         let id = self.push(InstructionBody::Op(op), operands.to_vec(), output_types);
         Ok(self
@@ -512,6 +521,8 @@ impl ProgramFunction {
                 });
             }
         }
+
+        check_ndim(&signature.outputs)?;
 
         let id = self.push(
             InstructionBody::Call(callee),
@@ -840,6 +851,16 @@ impl ProgramFunction {
     }
 }
 
+/// Return an error if any of `types` has more than [`MAX_NDIM`] axes.
+fn check_ndim<'a>(types: impl IntoIterator<Item = &'a TensorType>) -> Result<(), FunctionError> {
+    match types.into_iter().find(|ty| ty.shape.len() > MAX_NDIM) {
+        Some(ty) => Err(FunctionError::TooManyAxes {
+            ndim: ty.shape.len(),
+        }),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod test {
     use std::sync::Arc;
@@ -865,8 +886,8 @@ mod test {
     #[test]
     fn a_function_adds_two_parameters_and_evaluates() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(3));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(3)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap();
         assert_eq!(sum.len(), 1);
         function.add_result(sum[0]).unwrap();
@@ -884,8 +905,8 @@ mod test {
     #[test]
     fn a_signature_is_available_without_evaluating() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[sum]).unwrap()[0];
         function.add_result(mean).unwrap();
@@ -908,8 +929,8 @@ mod test {
         // The two parameters have distinct types, so the order in which they reach the instruction
         // is observable in the result.
         let mut function = ProgramFunction::new();
-        let short = function.add_parameter(f64_1d(1));
-        let long = function.add_parameter(f64_1d(2));
+        let short = function.add_parameter(f64_1d(1)).unwrap();
+        let long = function.add_parameter(f64_1d(2)).unwrap();
         assert_eq!(
             function.parameter_values().collect::<Vec<_>>(),
             vec![short, long]
@@ -941,7 +962,7 @@ mod test {
     #[test]
     fn a_value_may_be_consumed_more_than_once() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let doubled = function.add_op(Add, &[x, x]).unwrap()[0];
         let quadrupled = function.add_op(Add, &[doubled, doubled]).unwrap()[0];
         function.add_result(quadrupled).unwrap();
@@ -955,7 +976,7 @@ mod test {
     #[test]
     fn an_instruction_whose_results_nothing_uses_does_not_disturb_the_rest() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         function.add_op(Mean::new(0), &[x]).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(sum).unwrap();
@@ -969,7 +990,7 @@ mod test {
     #[test]
     fn reducing_a_zero_length_axis_yields_a_non_finite_value() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(0));
+        let x = function.add_parameter(f64_1d(0)).unwrap();
         let mean = function.add_op(Mean::new(0), &[x]).unwrap()[0];
         function.add_result(mean).unwrap();
 
@@ -995,7 +1016,7 @@ mod test {
             .add_op(Constant::new(Tensor::from([2.0_f64, 2.0])), &[])
             .unwrap();
         assert_eq!(two.len(), 1);
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, two[0]]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1018,7 +1039,7 @@ mod test {
     #[test]
     fn a_function_reports_the_instructions_it_holds() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         function.add_op(Add, &[x, x]).unwrap();
         let second = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(second).unwrap();
@@ -1047,7 +1068,7 @@ mod test {
     #[test]
     fn a_functions_boundary_is_made_of_instructions() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1089,7 +1110,7 @@ mod test {
     #[test]
     fn a_value_names_the_instruction_and_slot_that_produced_it() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
 
         assert_eq!(x.instruction(), function.parameters()[0]);
@@ -1113,7 +1134,7 @@ mod test {
     #[test]
     fn an_ops_payload_is_read_back_by_downcasting() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let mean = function.add_op(Mean::new(0), &[x]).unwrap()[0];
         let cast = function.add_op(Cast::new(DType::I64), &[mean]).unwrap()[0];
         function.add_result(cast).unwrap();
@@ -1148,7 +1169,7 @@ mod test {
     fn a_call_names_a_function_by_id_and_one_body_serves_several_sites() {
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let once = function
             .add_call(callee, &double_signature(2), &[x])
             .unwrap();
@@ -1195,7 +1216,7 @@ mod test {
     fn a_call_operand_is_checked_against_the_parameter_declared_for_it() {
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
 
         let Err(err) = function.add_call(callee, &double_signature(3), &[x]) else {
             panic!("an F64[2] operand cannot fill an F64[3] parameter")
@@ -1230,8 +1251,8 @@ mod test {
         // A value from another function is unknown here, so long as this one has no instruction at
         // its index.
         let mut other = ProgramFunction::new();
-        other.add_parameter(f64_1d(2));
-        let stranger = other.add_parameter(f64_1d(2));
+        other.add_parameter(f64_1d(2)).unwrap();
+        let stranger = other.add_parameter(f64_1d(2)).unwrap();
         let Err(err) = function.add_call(callee, &double_signature(2), &[stranger]) else {
             panic!("an operand from another function is rejected")
         };
@@ -1249,8 +1270,8 @@ mod test {
         };
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let fixed = function.add_parameter(f64_1d(3));
-        let loose = function.add_parameter(bounded.clone());
+        let fixed = function.add_parameter(f64_1d(3)).unwrap();
+        let loose = function.add_parameter(bounded.clone()).unwrap();
 
         let signature = Signature {
             inputs: vec![bounded],
@@ -1282,7 +1303,7 @@ mod test {
     #[test]
     fn a_function_holding_a_call_cannot_be_evaluated_on_its_own() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let called = function
             .add_call(FunctionId::from_index(0), &double_signature(1), &[x])
             .unwrap()[0];
@@ -1305,7 +1326,7 @@ mod test {
     #[test]
     fn the_wrong_operand_count_is_rejected() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = function.add_op(Add, &[x]) else {
             panic!("a one-operand add is rejected")
@@ -1323,11 +1344,11 @@ mod test {
     #[test]
     fn an_unknown_operand_is_rejected_naming_its_position() {
         let mut known = ProgramFunction::new();
-        let x = known.add_parameter(f64_1d(1));
+        let x = known.add_parameter(f64_1d(1)).unwrap();
 
         let mut other = ProgramFunction::new();
-        other.add_parameter(f64_1d(1));
-        let stranger = other.add_parameter(f64_1d(1));
+        other.add_parameter(f64_1d(1)).unwrap();
+        let stranger = other.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = known.add_op(Add, &[x, stranger]) else {
             panic!("an operand from another function is rejected")
@@ -1342,7 +1363,7 @@ mod test {
     fn an_unknown_result_is_rejected() {
         let mut known = ProgramFunction::new();
         let mut other = ProgramFunction::new();
-        let stranger = other.add_parameter(f64_1d(1));
+        let stranger = other.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = known.add_result(stranger) else {
             panic!("a result from another function is rejected")
@@ -1353,8 +1374,8 @@ mod test {
     #[test]
     fn a_rejected_operand_type_is_reported_when_the_instruction_is_added() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(4));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(4)).unwrap();
 
         let Err(err) = function.add_op(Add, &[x, y]) else {
             panic!("shapes that do not broadcast are rejected")
@@ -1378,10 +1399,12 @@ mod test {
         // An instruction accepts only the dtypes its implementation covers, so a function that
         // type-checks cannot then fail on a dtype as it runs.
         let mut function = ProgramFunction::new();
-        let bit = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(2)],
-        });
+        let bit = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(2)],
+            })
+            .unwrap();
 
         let Err(err) = function.add_op(Add, &[bit, bit]) else {
             panic!("`add` has no Bit implementation, so a Bit operand is rejected")
@@ -1402,7 +1425,7 @@ mod test {
     #[test]
     fn a_reduction_out_of_bounds_axis_is_reported_when_the_instruction_is_added() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
 
         let Err(err) = function.add_op(Mean::new(1), &[x]) else {
             panic!("an out-of-bounds axis is rejected")
@@ -1423,11 +1446,13 @@ mod test {
     #[test]
     fn arithmetic_promotes_its_operand_dtypes() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(TensorType {
-            dtype: DType::F32,
-            shape: vec![Dim::Fixed(3)],
-        });
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function
+            .add_parameter(TensorType {
+                dtype: DType::F32,
+                shape: vec![Dim::Fixed(3)],
+            })
+            .unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1450,8 +1475,8 @@ mod test {
     #[test]
     fn arithmetic_broadcasts_its_operand_shapes() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(1)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1467,10 +1492,12 @@ mod test {
     #[test]
     fn averaging_a_bit_tensor_yields_a_float() {
         let mut function = ProgramFunction::new();
-        let shots = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(4)],
-        });
+        let shots = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(4)],
+            })
+            .unwrap();
         let mean = function.add_op(Mean::new(0), &[shots]).unwrap()[0];
         function.add_result(mean).unwrap();
 
@@ -1494,10 +1521,12 @@ mod test {
     fn mean_cast_and_broadcast_combined() {
         // Smoke test with mean, cast, and broadcast combined.
         let mut function = ProgramFunction::new();
-        let shots = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(4), Dim::Fixed(2)],
-        });
+        let shots = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(4), Dim::Fixed(2)],
+            })
+            .unwrap();
         let mean = function.add_op(Mean::new(0), &[shots]).unwrap()[0];
         let whole = function.add_op(Cast::new(DType::I64), &[mean]).unwrap()[0];
         let per_shot = function
@@ -1538,8 +1567,8 @@ mod test {
             shape: vec![Dim::Bounded { max: 8 }],
         };
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(bounded.clone());
-        let y = function.add_parameter(bounded);
+        let x = function.add_parameter(bounded.clone()).unwrap();
+        let y = function.add_parameter(bounded).unwrap();
 
         let Err(err) = function.add_op(Add, &[x, y]) else {
             panic!("two bounded axes cannot be paired up")
@@ -1557,11 +1586,13 @@ mod test {
     #[test]
     fn a_bounded_axis_broadcasts_against_a_fixed_one() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![Dim::Bounded { max: 8 }, Dim::Fixed(2)],
-        });
-        let y = function.add_parameter(f64_1d(2));
+        let x = function
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![Dim::Bounded { max: 8 }, Dim::Fixed(2)],
+            })
+            .unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let scaled = function.add_op(Add, &[x, y]).unwrap()[0];
 
         assert_eq!(
@@ -1580,8 +1611,8 @@ mod test {
     #[test]
     fn the_wrong_argument_count_is_rejected() {
         let mut function = ProgramFunction::new();
-        function.add_parameter(f64_1d(1));
-        function.add_parameter(f64_1d(1));
+        function.add_parameter(f64_1d(1)).unwrap();
+        function.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = function.eval(&[Tensor::from([1.0_f64])]) else {
             panic!("one argument for two parameters is rejected")
@@ -1598,7 +1629,7 @@ mod test {
     #[test]
     fn an_argument_of_the_wrong_type_is_rejected_naming_both_types() {
         let mut function = ProgramFunction::new();
-        function.add_parameter(f64_1d(3));
+        function.add_parameter(f64_1d(3)).unwrap();
 
         let Err(err) = function.eval(&[Tensor::from([1.0_f64, 2.0])]) else {
             panic!("an argument of the wrong shape is rejected")
@@ -1619,10 +1650,12 @@ mod test {
     #[test]
     fn a_bounded_parameter_admits_any_argument_within_its_bound() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![Dim::Bounded { max: 4 }],
-        });
+        let x = function
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![Dim::Bounded { max: 4 }],
+            })
+            .unwrap();
         let doubled = function.add_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(doubled).unwrap();
 
@@ -1706,7 +1739,7 @@ mod test {
     #[test]
     fn a_function_of_built_in_instructions_is_locally_evaluable() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         assert!(
             function.has_builtin_eval(),
             "an empty function has nothing that cannot run"
@@ -1719,7 +1752,7 @@ mod test {
     fn one_instruction_without_a_built_in_implementation_makes_the_function_not_locally_evaluable()
     {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
 
@@ -1783,7 +1816,7 @@ mod test {
     fn a_function_that_needs_a_backend_evaluates_nothing_at_all() {
         let evaluations = Arc::new(AtomicUsize::new(0));
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let counted = function
             .add_op(Tally(Arc::clone(&evaluations)), &[x])
             .unwrap()[0];
@@ -1804,7 +1837,7 @@ mod test {
     #[test]
     fn an_instruction_defined_outside_the_crate_is_type_checked_like_any_other() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(4));
+        let x = function.add_parameter(f64_1d(4)).unwrap();
         let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
 
         assert_eq!(function.type_of(out), Some(&f64_1d(4)));
@@ -1820,5 +1853,53 @@ mod test {
                 actual: 2,
             } if full_name == "vendor.elsewhere"
         ));
+    }
+
+    /// Return the type of an `F64` tensor with `ndim` axes of size 1.
+    fn f64_ones(ndim: usize) -> TensorType {
+        TensorType {
+            dtype: DType::F64,
+            shape: vec![Dim::Fixed(1); ndim],
+        }
+    }
+
+    #[test]
+    fn a_parameter_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        assert!(function.add_parameter(f64_ones(MAX_NDIM)).is_ok());
+        assert!(matches!(
+            function.add_parameter(f64_ones(MAX_NDIM + 1)),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 1);
+    }
+
+    #[test]
+    fn an_op_result_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        let x = function.add_parameter(f64_ones(1)).unwrap();
+        let to = |ndim| BroadcastTo::new(vec![Dim::Fixed(1); ndim]);
+        assert!(function.add_op(to(MAX_NDIM), &[x]).is_ok());
+        assert!(matches!(
+            function.add_op(to(MAX_NDIM + 1), &[x]),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 2);
+    }
+
+    #[test]
+    fn a_call_result_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        let signature = |ndim| Signature {
+            inputs: vec![],
+            outputs: vec![f64_ones(1), f64_ones(ndim)],
+        };
+        let callee = FunctionId::from_index(0);
+        assert!(function.add_call(callee, &signature(MAX_NDIM), &[]).is_ok());
+        assert!(matches!(
+            function.add_call(callee, &signature(MAX_NDIM + 1), &[]),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 1);
     }
 }

@@ -183,8 +183,8 @@ pub enum ProgramEvalError {
 ///
 /// let ty = TensorType { dtype: DType::F64, shape: vec![Dim::Fixed(1)] };
 /// let mut function = ProgramFunction::new();
-/// let x = function.add_parameter(ty.clone());
-/// let y = function.add_parameter(ty.clone());
+/// let x = function.add_parameter(ty.clone())?;
+/// let y = function.add_parameter(ty.clone())?;
 /// let sum = function.add_op(Add, &[x, y])?[0];
 /// function.add_result(sum)?;
 ///
@@ -494,8 +494,8 @@ mod test {
     /// Build `f(x, y) = x + y` over one-element `F64` tensors: two parameters, one result.
     fn add_function() -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
-        let y = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
+        let y = function.add_parameter(f64_1d(1)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
         function
@@ -504,7 +504,7 @@ mod test {
     /// Build `f(x) = x + x` over one-element `F64` tensors: one parameter, one result.
     fn double_function() -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let doubled = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(doubled).unwrap();
         function
@@ -769,7 +769,7 @@ mod test {
     /// the signature the callee has.
     fn calling_function(callee: FunctionId, signature: &Signature) -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(signature.inputs[0].clone());
+        let x = function.add_parameter(signature.inputs[0].clone()).unwrap();
         let called = function.add_call(callee, signature, &[x]).unwrap()[0];
         function.add_result(called).unwrap();
         function
@@ -781,7 +781,7 @@ mod test {
         let callee = double_function();
         let signature = callee.signature();
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         let doubled = entry
             .add_call(FunctionId::from_index(0), &signature, &[x])
             .unwrap()[0];
@@ -795,7 +795,7 @@ mod test {
 
         // The same computation with the body written out where it is called.
         let mut inlined = ProgramFunction::new();
-        let x = inlined.add_parameter(f64_1d(1));
+        let x = inlined.add_parameter(f64_1d(1)).unwrap();
         let doubled = inlined.add_op(Add, &[x, x]).unwrap()[0];
         let sum = inlined.add_op(Add, &[doubled, doubled]).unwrap()[0];
         inlined.add_result(sum).unwrap();
@@ -840,7 +840,7 @@ mod test {
         // @0 is dead code, and fails if it is ever evaluated, so the program evaluating at all is
         // what shows the entry point @1 never reaches it.
         let mut unreachable = ProgramFunction::new();
-        let x = unreachable.add_parameter(f64_1d(1));
+        let x = unreachable.add_parameter(f64_1d(1)).unwrap();
         let out = unreachable
             .add_op(Elsewhere { builtin: true }, &[x])
             .unwrap()[0];
@@ -967,7 +967,7 @@ mod test {
             outputs: vec![f64_1d(1)],
         };
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         let called = entry
             .add_call(FunctionId::from_index(0), &two_parameters, &[x, x])
             .unwrap()[0];
@@ -1030,7 +1030,7 @@ mod test {
             outputs: vec![],
         };
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         assert!(
             entry
                 .add_call(FunctionId::from_index(0), &no_results, &[x])
@@ -1208,7 +1208,7 @@ mod test {
     /// Build a one-parameter, one-result function holding a single [`Elsewhere`].
     fn vendor_function(builtin: bool) -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let out = function.add_op(Elsewhere { builtin }, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
         function

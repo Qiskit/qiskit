@@ -10,7 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Bindings for the `qiskit.quantum_program` Python package.
+//! Bindings for the `qiskit.program` Python package.
 
 mod data_tree;
 
@@ -38,9 +38,9 @@ fn value_error(error: &dyn std::error::Error) -> PyErr {
     PyValueError::new_err(chain(error))
 }
 
-/// The `qiskit._accelerate.quantum_program` submodule, which `qiskit.quantum_program` re-exports.
+/// The `qiskit._accelerate.program` submodule, which `qiskit.program` re-exports.
 #[pymodule(submodule, module = "qiskit._accelerate")]
-pub mod quantum_program {
+pub mod program {
     #[pymodule_export]
     use super::PyDataTree;
 }

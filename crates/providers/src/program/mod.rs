@@ -19,7 +19,7 @@ mod resolve;
 
 pub use program_function::{
     FunctionError, FunctionEvalError, InstructionId, InstructionIdType, InstructionRef,
-    InstructionRole, InstructionView, ProgramFunction, Signature, Slot, Value,
+    InstructionRole, InstructionView, MAX_NDIM, ProgramFunction, Signature, Slot, Value,
 };
 pub use quantum_program::{
     FunctionId, FunctionIdType, ProgramError, ProgramEvalError, QuantumProgram,

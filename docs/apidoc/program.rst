@@ -1,6 +1,6 @@
-.. _qiskit-quantum-program:
+.. _qiskit-program:
 
-.. automodule:: qiskit.quantum_program
+.. automodule:: qiskit.program
    :no-members:
    :no-inherited-members:
    :no-special-members:

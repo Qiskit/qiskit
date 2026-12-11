@@ -77,7 +77,7 @@ fn build_bell_pbc_dag() -> DAGCircuit {
     };
     circuit
         .push_packed_operation(
-            rotation(vec![false], vec![true], PI / 2.0),
+            rotation(vec![true], vec![true], PI / 2.0),
             None,
             &[Qubit(0)],
             &[],
@@ -93,7 +93,7 @@ fn build_bell_pbc_dag() -> DAGCircuit {
         .unwrap();
     circuit
         .push_packed_operation(
-            rotation(vec![true, false], vec![false, true], PI / 2.0),
+            rotation(vec![false, true], vec![true, false], PI / 2.0),
             None,
             &[Qubit(0), Qubit(1)],
             &[],
@@ -140,9 +140,9 @@ const BELL_HEADER: &str = "mir, @bell_circuit\n";
 const BELL_RESOURCE_TABLE: &str = concat!("v0, Base(1)\n", "v1, Base(1)\n");
 const BELL_SYMBOL_TABLE: &str = concat!("%0, c0, Bool\n", "%1, c1, Bool\n");
 const BELL_INSTRUCTIONS: &str = concat!(
-    "[] = PauliRotation(Z, 0.5), [v0]\n",
+    "[] = PauliRotation(Y, 0.5), [v0]\n",
     "[] = PauliRotation(X, 1.0), [v0]\n",
-    "[] = PauliRotation(XZ, 0.5), [v0,v1]\n",
+    "[] = PauliRotation(ZX, 0.5), [v0,v1]\n",
     "[] = PauliRotation(Z, -0.5), [v0]\n",
     "[] = PauliRotation(X, -0.5), [v1]\n",
     "[%0] = PauliMeasure(Z), [v0]\n",
