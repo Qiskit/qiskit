@@ -300,6 +300,17 @@ class TestDecompose(QiskitTestCase):
 
         self.assertEqual(decomposed, block)
 
+    def test_decompose_with_store(self):
+        """Test decomposing a circuit containing a Store instruction."""
+        qc = QuantumCircuit(1)
+        qc.add_var("ready", True)
+        qc.h(0)
+
+        decomposed = qc.decompose()
+
+        self.assertEqual(decomposed.count_ops()["store"], 1)
+        self.assertEqual(decomposed.count_ops()["u"], 1)
+
     def test_decompose_synthesis(self):
         """Test a high-level object with only a synthesis and no definition is correctly decomposed."""
         qc = QuantumCircuit(1)
