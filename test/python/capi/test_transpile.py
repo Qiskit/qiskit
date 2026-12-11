@@ -19,8 +19,8 @@ import ddt
 import rustworkx as rx
 
 from qiskit import capi
-from qiskit.circuit import QuantumCircuit, QuantumRegister, ClassicalRegister
-from qiskit.circuit.library import CXGate
+from qiskit.circuit import QuantumCircuit, QuantumRegister, ClassicalRegister, Gate
+from qiskit.circuit.library import CXGate, HGate
 from qiskit.transpiler import CouplingMap
 from qiskit.quantum_info import Operator
 
@@ -217,6 +217,50 @@ class TestTranspile(QiskitTestCase):
         result = ffi.transpile_from_c(circuit, target, level, 1.0, 123)
         self.assertIsInstance(result, QuantumCircuit)
         self.assertEqual(Operator.from_circuit(result), Operator(circuit))
+
+    def test_transpile_custom_1q_gate(self):
+        """Test transpiling a circuit with a custom 1-qubit gate with definition."""
+        qc_def = QuantumCircuit(1)
+        qc_def.h(0)
+        custom_gate = Gate("my_h", 1, [])
+        custom_gate.definition = qc_def
+
+        circuit = QuantumCircuit(2)
+        circuit.append(custom_gate, [0])
+        circuit.cx(0, 1)
+
+        target = capi.qk_target_new(2)
+        capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(HGate._standard_gate)))
+        capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(CXGate._standard_gate)))
+
+        self.addCleanup(capi.qk_target_free, target)
+        result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
+
+        expected = QuantumCircuit(2)
+        expected.h(0)
+        expected.cx(0, 1)
+        self.assertEqual(result, expected)
+
+    def test_transpile_custom_2q_gate(self):
+        """Test transpiling a circuit with a custom 2-qubit gate with definition."""
+        qc_def = QuantumCircuit(2)
+        qc_def.cx(0, 1)
+        custom_gate = Gate("my_cx", 2, [])
+        custom_gate.definition = qc_def
+
+        circuit = QuantumCircuit(2)
+        circuit.append(custom_gate, [0, 1])
+
+        target = capi.qk_target_new(2)
+        capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(HGate._standard_gate)))
+        capi.qk_target_add_instruction(target, capi.qk_target_entry_new(int(CXGate._standard_gate)))
+
+        self.addCleanup(capi.qk_target_free, target)
+        result = ffi.transpile_from_c(circuit, target, None, 1.0, 123)
+
+        expected = QuantumCircuit(2)
+        expected.cx(0, 1)
+        self.assertEqual(result, expected)
 
 
 @ddt.ddt
