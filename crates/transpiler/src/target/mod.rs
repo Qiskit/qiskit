@@ -269,12 +269,12 @@ pub struct PyTarget {
 }
 
 impl PyTarget {
-    /// Return immutable reference to the inner `Target` instance.
+    /// Return immutable reference to the inner [`Target`] instance.
     pub fn inner(&self) -> &Target {
         &self.inner
     }
 
-    /// Return mutable reference to the inner `Target` instance.
+    /// Return mutable reference to the inner [`Target`] instance.
     ///
     /// Calling this method will clear all cached python mappings.
     pub fn inner_mut(&mut self) -> &mut Target {
@@ -282,6 +282,11 @@ impl PyTarget {
         self.non_global_basis.take();
         self.non_global_basis_strict.take();
         &mut self.inner
+    }
+
+    /// Consumes the wrapper, returns the inner [`Target`]
+    pub fn into_inner(self) -> Target {
+        self.inner
     }
 }
 
