@@ -588,6 +588,7 @@ impl PyPassManager {
     /// Raises:
     ///     TypeError: if `task` is not a `Pass`, `TaskSequence` or `TaskStages`, if it is
     ///         ill-typed internally, or if it does not follow on from the pipeline so far.
+    ///     ValueError: if `task` contains itself, or is nested too deeply.
     pub fn push_task(&mut self, task: &Bound<PyAny>) -> PyResult<()> {
         match self.0.try_push_task(task_from_py(task)?) {
             Ok(()) => Ok(()),

@@ -119,6 +119,7 @@ AnyIR: TypeAlias = IR | _BuiltinIR
 # Using `typing_extensions.TypeVar` because `default` is only Python 3.13+.
 IRIn = TypeVar("IRIn", bound=AnyIR)
 IROut = TypeVar("IROut", bound=AnyIR, default=IRIn)
+_T = TypeVar("_T")
 
 
 @typing.final
@@ -404,7 +405,17 @@ class TaskStages(LoweringTask, Mapping):
         """Return the position of the stage called ``name``."""
         return self._index_of(name)
 
-    def get(self, name: str, default: LoweringTask | None = None, /) -> LoweringTask | None:
+    @typing.overload
+    def get(self, name: object, /) -> LoweringTask | None: ...
+
+    @typing.overload
+    def get(self, name: object, default: LoweringTask, /) -> LoweringTask: ...
+
+    @typing.overload
+    def get(self, name: object, default: _T, /) -> LoweringTask | _T: ...
+
+    # `name` is `object` rather than `str` to be compatible with `Mapping.get`.
+    def get(self, name, default=None, /):
         """Return the task of the stage called ``name``, or ``default`` if there is none."""
         index = self._positions.get(name)
         return default if index is None else self._stages[index][1]
@@ -424,10 +435,12 @@ class TaskStages(LoweringTask, Mapping):
     @typing.overload
     def __getitem__(self, index: str | int) -> LoweringTask: ...
 
-    # TODO: once the minimum supported Python is 3.15, parametrize this as
-    # `slice[str | int, str | int, int]`.  `slice` is not subscriptable before then.
+    # `slice` is not subscriptable at runtime before Python 3.15, so these hints rely on
+    # `from __future__ import annotations` and cannot be evaluated by `typing.get_type_hints`.
     @typing.overload
-    def __getitem__(self, index: slice) -> TaskStages: ...
+    def __getitem__(
+        self, index: slice[str | int | None, str | int | None, int | None]
+    ) -> TaskStages: ...
 
     def __getitem__(self, index):
         """Get the task of a stage, or new task stages of the stages in a slice."""
@@ -439,7 +452,9 @@ class TaskStages(LoweringTask, Mapping):
     def __setitem__(self, pos: str | int, value: LoweringTask): ...
 
     @typing.overload
-    def __setitem__(self, pos: slice, value: StagesLike): ...
+    def __setitem__(
+        self, pos: slice[str | int | None, str | int | None, int | None], value: StagesLike
+    ): ...
 
     def __setitem__(self, pos, value):
         """Replace the task of the stage at ``pos``, or replace the stages in a slice.
@@ -463,7 +478,7 @@ class TaskStages(LoweringTask, Mapping):
         index = self._index_of(pos)
         self._stages[index] = (self._stages[index][0], value)
 
-    def __delitem__(self, pos: str | int | slice):
+    def __delitem__(self, pos: str | int | slice[str | int | None, str | int | None, int | None]):
         """Remove the stage at ``pos``, or the stages in a slice."""
         if isinstance(pos, slice):
             removed = range(*self._slice_of(pos).indices(len(self._stages)))
