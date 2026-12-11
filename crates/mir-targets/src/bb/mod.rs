@@ -15,10 +15,12 @@
 mod bit;
 mod gf2;
 pub mod measurement_table;
+pub mod ops;
 pub mod pauli;
 mod target;
 
 pub use measurement_table::MeasurementTable;
+pub use ops::Automorphism;
 pub use target::{GrossModule, GrossModuleConfig, GrossTarget, TargetBuildError};
 
 use pauli::Pauli;

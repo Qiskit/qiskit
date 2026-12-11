@@ -100,6 +100,25 @@ impl<const N: usize> Pauli<N> {
         }
     }
 
+    /// Build a Pauli from a slice of single-qubit Paulis, where element `i` acts on qubit `i`.    
+    pub fn from_singles(singles: &[SinglePauli]) -> Option<Self> {
+        if singles.len() != N {
+            return None;
+        }
+        let (mut x, mut z) = (0u8, 0u8);
+        for (i, p) in singles.iter().enumerate() {
+            let bits = *p as u8;
+            x |= (bits & 1) << i;
+            z |= ((bits >> 1) & 1) << i;
+        }
+        Some(Self::new(x, z))
+    }
+
+    /// The single-qubit Paulis of this Pauli, in bit order.
+    pub fn to_singles(self) -> [SinglePauli; N] {
+        std::array::from_fn(|i| self.at(i as u8))
+    }
+
     /// Iterate over all the Paulis.
     pub fn all() -> impl Iterator<Item = Self> {
         (0..=gf2::Str::<N>::MASK).flat_map(|x| {

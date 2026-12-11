@@ -62,11 +62,8 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
     /// Operation name within the namespace (e.g., "automorphism", "measure")
     fn name(&self) -> &str;
 
-    /// Total width of the Qids this operation acts on
-    fn qid_width(&self) -> u32;
-
     /// Op-specific validation of code parameters, layout constraints, etc.
-    /// Called by MirInstruction::verify after the generic checks have passed.
+    /// Called by MirInstruction::verify after the generic checks have passed.    
     fn verify(
         &self,
         instruction: &MirInstruction,
@@ -204,8 +201,8 @@ impl fmt::Display for MirOp {
         match self {
             MirOp::PauliRotation(rotation) => write!(f, "{rotation}"),
             MirOp::PauliMeasure(measurement) => write!(f, "{measurement}"),
-            MirOp::CustomOperation(op) => write!(f, "{op}"),
             MirOp::BoolNot => write!(f, "BoolNot()"),
+            MirOp::CustomOperation(op) => write!(f, "{op}"),
         }
     }
 }
@@ -240,6 +237,28 @@ pub(crate) mod test_custom_operations {
     use crate::qid::{QidInfo, QidList, QidSpace};
     use crate::symbol_table::{Symbol, SymbolIdList, SymbolType};
 
+    fn check_width(
+        instruction: &MirInstruction,
+        resources: &ResourceTable,
+        expected: usize,
+    ) -> Result<(), InstructionVerificationError> {
+        let mut found = 0;
+        for q in instruction.qids().inner() {
+            found += resources
+                .info(*q)
+                .ok_or(InstructionVerificationError::QidNotFound { qid: *q })?
+                .width()
+                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
+        }
+        if found != expected as u32 {
+            return Err(InstructionVerificationError::QidWidthMismatch {
+                len1: found,
+                len2: expected as u32,
+            });
+        }
+        Ok(())
+    }
+
     #[derive(Debug, Clone, PartialEq)]
     pub struct CustomPauliRotation(pub PauliRotation);
 
@@ -256,17 +275,13 @@ pub(crate) mod test_custom_operations {
             "CustomPauliRotation"
         }
 
-        fn qid_width(&self) -> u32 {
-            self.0.paulis().len() as u32
-        }
-
         fn verify(
             &self,
-            _instruction: &MirInstruction,
-            _resources: &ResourceTable,
+            instruction: &MirInstruction,
+            resources: &ResourceTable,
             _symbols: &SymbolTable,
         ) -> Result<(), InstructionVerificationError> {
-            Ok(())
+            check_width(instruction, resources, self.0.paulis().len())
         }
     }
 
@@ -286,16 +301,13 @@ pub(crate) mod test_custom_operations {
             "CustomPauliMeasure"
         }
 
-        fn qid_width(&self) -> u32 {
-            self.0.paulis().len() as u32
-        }
-
         fn verify(
             &self,
             instruction: &MirInstruction,
-            _resources: &ResourceTable,
+            resources: &ResourceTable,
             _symbols: &SymbolTable,
         ) -> Result<(), InstructionVerificationError> {
+            check_width(instruction, resources, self.0.paulis().len())?;
             if !instruction.args().is_empty() || instruction.returns().len() != 1 {
                 return Err(InstructionVerificationError::OperandCountMismatch {
                     expected_args: 0,
@@ -332,10 +344,6 @@ pub(crate) mod test_custom_operations {
 
         fn name(&self) -> &str {
             "CustomBoolNot"
-        }
-
-        fn qid_width(&self) -> u32 {
-            0
         }
 
         fn verify(
