@@ -36,6 +36,7 @@ from qiskit.circuit.library import (
     SwapGate,
     CCZGate,
 )
+from qiskit.exceptions import QiskitError
 from qiskit.quantum_info.operators import Operator
 from qiskit.quantum_info.operators.dihedral import CNOTDihedral
 from qiskit.quantum_info import random_cnotdihedral, random_pauli
@@ -921,6 +922,76 @@ class TestCNOTDihedral(unittest.TestCase):
         circ.cx(0, 1)
         value = CNOTDihedral(circ)
         self.assertEqual(value, target)
+
+    def test_synth_two_qubits_errors(self):
+        """Test error handling in synth_cnotdihedral_two_qubits."""
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(CNOTDihedral(num_qubits=3))
+
+        elem1 = CNOTDihedral(num_qubits=1)
+        elem1.poly.weight_0 = 1
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(elem1)
+
+        elem1 = CNOTDihedral(num_qubits=1)
+        elem1.linear[0, 0] = 0
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(elem1)
+
+        elem2 = CNOTDihedral(num_qubits=2)
+        elem2.poly.weight_0 = 2
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(elem2)
+
+        elem2 = CNOTDihedral(num_qubits=2)
+        elem2.poly.weight_2[0] = 3
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(elem2)
+
+        elem2 = CNOTDihedral(num_qubits=2)
+        elem2.linear = np.array([[1, 1], [1, 1]], dtype=np.int8)
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_two_qubits(elem2)
+
+    def test_synth_general_errors(self):
+        """Test error handling in synth_cnotdihedral_general."""
+        elem = CNOTDihedral(num_qubits=3)
+        elem.linear[2, 2] = 0
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_general(elem)
+
+        elem = CNOTDihedral(num_qubits=3)
+        elem.poly.weight_0 = 1
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_general(elem)
+
+        elem = CNOTDihedral(num_qubits=3)
+        elem.poly.weight_2[0] = 1
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_general(elem)
+
+        elem = CNOTDihedral(num_qubits=3)
+        elem.poly.weight_3[0] = 2
+        with self.assertRaises(QiskitError):
+            synth_cnotdihedral_general(elem)
+
+    def test_synth_composed_and_strided_inputs(self):
+        """Test synthesis on composed elements (float64 weights, list shift) and strided arrays."""
+        rng = np.random.default_rng(42)
+        for num_qubits in (2, 4):
+            elem1 = random_cnotdihedral(num_qubits, seed=rng)
+            elem2 = random_cnotdihedral(num_qubits, seed=rng)
+            composed = elem1.compose(elem2)
+            self.assertEqual(CNOTDihedral(synth_cnotdihedral_full(composed)), composed)
+
+        elem = random_cnotdihedral(4, seed=rng)
+        strided = elem.copy()
+        strided.linear = np.asfortranarray(elem.linear)
+        strided.shift = np.repeat(elem.shift, 2)[::2]
+        strided.poly.weight_1 = np.repeat(elem.poly.weight_1.astype(np.int8), 2)[::2]
+        strided.poly.weight_2 = np.repeat(elem.poly.weight_2.astype(np.int8), 2)[::2]
+        strided.poly.weight_3 = np.repeat(elem.poly.weight_3.astype(np.int8), 2)[::2]
+        self.assertEqual(CNOTDihedral(synth_cnotdihedral_general(strided)), elem)
 
 
 if __name__ == "__main__":
