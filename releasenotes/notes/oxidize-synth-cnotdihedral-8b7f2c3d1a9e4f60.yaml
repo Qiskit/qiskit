@@ -1,0 +1,6 @@
+---
+features_synthesis:
+  - |
+    Ported :func:`.synth_cnotdihedral_two_qubits`, :func:`.synth_cnotdihedral_general`, and
+    :func:`.synth_cnotdihedral_full` to Rust, improving synthesis performance for
+    :class:`.CNOTDihedral` elements.
