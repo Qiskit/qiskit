@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -16,14 +16,17 @@
 //! [`SparseObservable`].
 //!
 //! The circuit is constructed as:
-//! 1. An initial state preparation (default: `H` on all qubits, i.e. `|+>^{⊗n}`),
+//! 1. Initial state preparation using Hadamard gates on all qubits,
+//!    producing `|+>^{⊗n}`,
 //! 2. `reps` alternating applications of:
 //!    - cost evolution `exp(-i * γ_k * C)`
 //!    - mixer evolution `exp(-i * β_k * B)`
+//! The initial state is the maximum eigenstate of the default X mixer.
+//! When using a custom mixer, the initial state remains unchanged.
 //!
-//! Cost and (optional) custom mixer evolutions are compiled term-by-term using
-//! [`qiskit_synthesis::pauli_evolution::sparse_term_evolution`], which synthesizes a Pauli-string evolution
-//! into standard gates (basis change + CX propagation + rotation + uncompute).
+//! Cost and optional custom mixer evolutions are compiled term-by-term using
+//! [`qiskit_synthesis::pauli_evolution::sparse_term_evolution`], which synthesizes
+//! supported sparse-observable term evolutions into circuit instructions.
 //!
 //! # Semantics note: term-by-term product decomposition
 //! For an observable `H = Σ_k c_k P_k`, this implementation builds the evolution block as a product
@@ -46,7 +49,7 @@ use qiskit_circuit::parameter::{
 };
 use qiskit_circuit::{Clbit, Qubit};
 use qiskit_quantum_info::sparse_observable::SparseObservable;
-use qiskit_synthesis::pauli_evolution::sparse_term_evolution;
+use qiskit_synthesis::pauli_evolution::{CXStructure, sparse_term_evolution};
 use smallvec::{SmallVec, smallvec};
 use thiserror::Error;
 
@@ -92,7 +95,7 @@ pub fn qaoa_ansatz(
         return Err(QaoaError::RepsMustBePositive);
     }
 
-    // Validate observables are Pauli-only and coefficients are real.
+    // Validate that the cost and mixer contain only real coefficients.
     validate_real_coefficients(cost)?;
     if let Some(m) = mixer {
         validate_real_coefficients(m)?;
@@ -201,7 +204,7 @@ fn append_observable_evolution(
             continue;
         }
 
-        // Rotation angle used by the gates:" for Pauli rotations, Qiskit uses
+        // For Pauli rotations, Qiskit uses
         // R{P}(θ) = exp(-i θ/2 * P). We want exp(-i t * coeff * P),
         // so set θ = 2 * t * coeff.
         let angle = multiply_param(&t, 2.0 * coeff.re);
@@ -228,7 +231,7 @@ fn append_observable_evolution(
             indices,
             angle,
             /*phase_gate_for_paulis=*/ false,
-            /*do_fountain=*/ false,
+            CXStructure::Chain,
         );
         out.extend(evo);
     }
