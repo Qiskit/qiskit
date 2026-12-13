@@ -12,6 +12,7 @@
 
 use std::f64::consts::PI;
 
+use fixedbitset::FixedBitSet;
 use ndarray::{ArrayView1, ArrayView2};
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
@@ -121,53 +122,6 @@ impl<'a> CNOTDihedralView<'a> {
             weight2,
             weight3,
         })
-    }
-}
-
-/// Compact row-major bit-packed binary matrix for fast GF(2) Gaussian
-/// elimination in [`synth_cnotdihedral_general_inner`].
-struct BitMatrix {
-    rows: Vec<u64>,
-    words: usize,
-}
-
-impl BitMatrix {
-    fn from_bool_array(mat: ArrayView2<bool>) -> Self {
-        let n = mat.nrows();
-        let words = n.div_ceil(64);
-        let mut rows = vec![0u64; n * words];
-        for (r, row) in mat.rows().into_iter().enumerate() {
-            let base = r * words;
-            for (c, &val) in row.iter().enumerate() {
-                if val {
-                    rows[base + (c >> 6)] |= 1u64 << (c & 63);
-                }
-            }
-        }
-        Self { rows, words }
-    }
-
-    #[inline]
-    fn get(&self, r: usize, c: usize) -> bool {
-        (self.rows[r * self.words + (c >> 6)] >> (c & 63)) & 1 != 0
-    }
-
-    #[inline]
-    fn swap_rows(&mut self, r1: usize, r2: usize) {
-        let base1 = r1 * self.words;
-        let base2 = r2 * self.words;
-        for w in 0..self.words {
-            self.rows.swap(base1 + w, base2 + w);
-        }
-    }
-
-    #[inline]
-    fn xor_row(&mut self, src: usize, dst: usize) {
-        let src_base = src * self.words;
-        let dst_base = dst * self.words;
-        for w in 0..self.words {
-            self.rows[dst_base + w] ^= self.rows[src_base + w];
-        }
     }
 }
 
@@ -400,7 +354,20 @@ pub fn synth_cnotdihedral_general_inner(
     // Because `X` and `CX` only act on the affine part (leaving the phase
     // polynomial unchanged), and `X` zeroes `shift` before any `CX` is applied,
     // we only need to track `linear` during Gaussian elimination.
-    let mut mat = BitMatrix::from_bool_array(elem.linear);
+    let mut rows: Vec<FixedBitSet> = elem
+        .linear
+        .rows()
+        .into_iter()
+        .map(|row| {
+            let mut bits = FixedBitSet::with_capacity(num_qubits);
+            for (c, &val) in row.iter().enumerate() {
+                if val {
+                    bits.insert(c);
+                }
+            }
+            bits
+        })
+        .collect();
     let mut affine_gates = Vec::with_capacity(num_qubits * num_qubits);
 
     // Apply X for each qubit i where shift[i] == 1.
@@ -414,8 +381,8 @@ pub fn synth_cnotdihedral_general_inner(
     // among rows `i..num_qubits`, the linear part is singular.
     for i in 0..num_qubits {
         let qi = Qubit::new(i);
-        if !mat.get(i, i) {
-            let Some(j) = ((i + 1)..num_qubits).find(|&j| mat.get(j, i)) else {
+        if !rows[i][i] {
+            let Some(j) = ((i + 1)..num_qubits).find(|&j| rows[j][i]) else {
                 return Err(CNOTDihedralSynthesisError::LinearNotInvertible);
             };
             let qj = Qubit::new(j);
@@ -423,13 +390,21 @@ pub fn synth_cnotdihedral_general_inner(
             affine_gates.push(AffineGate::Cx(qj, qi));
             affine_gates.push(AffineGate::Cx(qi, qj));
             affine_gates.push(AffineGate::Cx(qj, qi));
-            mat.swap_rows(i, j);
+            rows.swap(i, j);
         }
         // Zero all other entries in column i.
-        for j in 0..num_qubits {
-            if j != i && mat.get(j, i) {
+        let (before, rest) = rows.split_at_mut(i);
+        let (pivot, after) = rest.split_first_mut().expect("i is within 0..num_qubits");
+        for (j, row) in before.iter_mut().enumerate() {
+            if row[i] {
                 affine_gates.push(AffineGate::Cx(qi, Qubit::new(j)));
-                mat.xor_row(i, j);
+                *row ^= &*pivot;
+            }
+        }
+        for (offset, row) in after.iter_mut().enumerate() {
+            if row[i] {
+                affine_gates.push(AffineGate::Cx(qi, Qubit::new(i + 1 + offset)));
+                *row ^= &*pivot;
             }
         }
     }
@@ -740,6 +715,8 @@ mod tests {
     fn test_exhaustive_two_qubits() {
         // Exhaustively verify all 6 * 4 * 64 * 4 = 6,144 elements of the
         // 2-qubit CNOT-dihedral group and check CX optimality for each coset.
+        // Under Miri, sample each linear coset, shift parity, and weight-2
+        // class so the test stays fast while exercising every branch.
         let invertible_2x2 = [
             ([[true, false], [false, true]], None),
             ([[true, false], [true, true]], Some(1)),
@@ -748,12 +725,23 @@ mod tests {
             ([[true, true], [true, false]], Some(2)),
             ([[false, true], [true, false]], Some(3)),
         ];
+        let s1_values: &[bool] = if cfg!(miri) { &[false] } else { &[false, true] };
+        let w10_values: &[u8] = if cfg!(miri) {
+            &[0]
+        } else {
+            &[0, 1, 2, 3, 4, 5, 6, 7]
+        };
+        let w11_values: &[u8] = if cfg!(miri) {
+            &[3]
+        } else {
+            &[0, 1, 2, 3, 4, 5, 6, 7]
+        };
         let mut count = 0usize;
         for (lin, expected_cx) in invertible_2x2 {
             for s0 in [false, true] {
-                for s1 in [false, true] {
-                    for w10 in 0u8..8 {
-                        for w11 in 0u8..8 {
+                for &s1 in s1_values {
+                    for &w10 in w10_values {
+                        for &w11 in w11_values {
                             for w2 in [0u8, 2, 4, 6] {
                                 let mut elem = CNOTDihedral::identity(2);
                                 elem.linear[[0, 0]] = lin[0][0];
@@ -815,13 +803,15 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 6144);
+        let expected_count = if cfg!(miri) { 48 } else { 6144 };
+        assert_eq!(count, expected_count);
     }
 
     #[test]
     fn test_general_roundtrip() {
-        for num_qubits in 1..8 {
-            for seed in 0..25 {
+        let (max_qubits, seeds) = if cfg!(miri) { (4, 2) } else { (8, 25) };
+        for num_qubits in 1..max_qubits {
+            for seed in 0..seeds {
                 let elem = pseudo_random_elem(num_qubits, seed);
                 let circuit = synth_cnotdihedral_general_inner(&elem.view()).unwrap();
                 assert_eq!(replay(&circuit), elem, "n={num_qubits}, seed={seed}");
@@ -829,9 +819,10 @@ mod tests {
         }
     }
 
+    #[cfg(not(miri))]
     #[test]
-    fn test_general_multi_word_bitmatrix() {
-        // Exercise BitMatrix across the 64-qubit word boundary (n = 66).
+    fn test_general_multi_word_rows() {
+        // Exercise multi-word FixedBitSet rows across the 64-qubit word boundary (n = 66).
         let num_qubits = 66;
         let mut elem = CNOTDihedral::identity(num_qubits);
         elem.append_x(0);
@@ -851,8 +842,9 @@ mod tests {
 
     #[test]
     fn test_full_roundtrip() {
-        for num_qubits in 1..7 {
-            for seed in 0..20 {
+        let (max_qubits, seeds) = if cfg!(miri) { (4, 2) } else { (7, 20) };
+        for num_qubits in 1..max_qubits {
+            for seed in 0..seeds {
                 let elem = pseudo_random_elem(num_qubits, seed);
                 let circuit = synth_cnotdihedral_full_inner(&elem.view()).unwrap();
                 assert_eq!(replay(&circuit), elem, "n={num_qubits}, seed={seed}");
