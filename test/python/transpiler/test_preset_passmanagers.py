@@ -360,6 +360,7 @@ class TestPresetPassManager(QiskitTestCase):
         gate_cases = [
             ("ccx", lambda qc: (qc.ccx(0, 1, 2), qc.ccx(0, 1, 2))),
             ("ccz", lambda qc: (qc.ccz(0, 1, 2), qc.ccz(0, 1, 2))),
+            ("rccx", lambda qc: (qc.rccx(0, 1, 2), qc.rccx(0, 1, 2))),
             ("cswap", lambda qc: (qc.cswap(0, 1, 2), qc.cswap(0, 1, 2))),
             (
                 "c3x",
