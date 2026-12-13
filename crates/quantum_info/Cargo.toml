@@ -16,7 +16,6 @@ num-complex.workspace = true
 num-traits.workspace = true
 nalgebra.workspace = true
 itertools.workspace = true
-rustworkx-core.workspace = true
 thiserror.workspace = true
 rayon.workspace = true
 bytemuck.workspace = true
@@ -49,6 +48,7 @@ workspace = true
 
 [features]
 python = ["qiskit-util/py", "dep:pyo3", "dep:numpy"]
+type_stubs = ["python", "pyo3/experimental-inspect"]
 
 
 [dev-dependencies]

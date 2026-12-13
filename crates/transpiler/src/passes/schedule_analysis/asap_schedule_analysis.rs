@@ -10,8 +10,9 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use crate::TranspilerError;
-use crate::passes::schedule_analysis::{NodeDurations, PyNodeDurations, TimeOps};
+use crate::passes::schedule_analysis::{
+    NodeDurations, PyNodeDurations, ScheduleAnalysisError, TimeOps,
+};
 use hashbrown::HashMap;
 use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit, Wire};
@@ -24,11 +25,9 @@ pub fn run_asap_schedule_analysis<T: TimeOps>(
     dag: &DAGCircuit,
     clbit_write_latency: T,
     node_durations: &IndexMap<NodeIndex, T>,
-) -> PyResult<IndexMap<NodeIndex, T>> {
+) -> Result<IndexMap<NodeIndex, T>, ScheduleAnalysisError> {
     if dag.qregs().len() != 1 || !dag.qregs_data().contains_key("q") {
-        return Err(TranspilerError::new_err(
-            "ASAP schedule runs on physical circuits only",
-        ));
+        return Err(ScheduleAnalysisError::NonPhysicalCircuit("ASAP"));
     }
 
     let mut node_start_time: IndexMap<NodeIndex, T> = IndexMap::default();
@@ -60,12 +59,9 @@ pub fn run_asap_schedule_analysis<T: TimeOps>(
             .map(|&c| Wire::Clbit(c))
             .collect();
 
-        let &op_duration = node_durations.get(&node_index).ok_or_else(|| {
-            TranspilerError::new_err(format!(
-                "No duration found for node at index {}",
-                node_index.index()
-            ))
-        })?;
+        let &op_duration = node_durations
+            .get(&node_index)
+            .ok_or_else(|| ScheduleAnalysisError::MissingDuration(node_index.index()))?;
         let op_view = op.op.view();
         let is_gate_or_delay = matches!(
             op_view,
@@ -180,7 +176,12 @@ pub fn py_run_asap_schedule_analysis(
     Ok(node_durations)
 }
 
-pub fn asap_schedule_analysis_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_asap_schedule_analysis))?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "asap_schedule_analysis"
+)]
+pub mod asap_schedule_analysis_mod {
+    #[pymodule_export]
+    use super::py_run_asap_schedule_analysis;
 }
