@@ -62,7 +62,7 @@ impl Distribution for UniformPauli {
         let keys = function.add_parameter(TensorType {
             dtype: DType::Key(kind),
             shape,
-        });
+        })?;
         let paulis = function.add_op(draw, &[keys])?[0];
         function.add_result(paulis)?;
         Ok(function)

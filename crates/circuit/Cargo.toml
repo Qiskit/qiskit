@@ -34,7 +34,7 @@ nom-unicode.workspace = true
 nom-language.workspace = true
 crossterm = "0.29.0"
 unicode-width = "0.2"
-ahash = "0.8.12"
+ahash = { version = "0.8.12", optional = true }
 unicode-segmentation = "1.13"
 lexical-core = "1.0.6"
 lexical-write-float = "1.0.6"
@@ -68,6 +68,6 @@ optional = true
 
 [features]
 passmanager = ["dep:qiskit-passmanager"]
-py = ["dep:pyo3", "dep:numpy", "qiskit-util/py", "qiskit-quantum-info/python"]
+py = ["dep:pyo3", "dep:numpy", "qiskit-util/py", "qiskit-quantum-info/python", "dep:ahash"]
 cache_pygates = ["py"]
 type_stubs = ["py", "pyo3/experimental-inspect"]
