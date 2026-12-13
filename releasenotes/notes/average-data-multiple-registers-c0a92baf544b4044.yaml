@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed ``qiskit.quantum_info.analysis.average_data`` returning a wrong value for counts
+    from circuits with several classical registers.  The outcomes of these circuits have a
+    space between registers, such as ``"1 0"``, and the function ignored them.
