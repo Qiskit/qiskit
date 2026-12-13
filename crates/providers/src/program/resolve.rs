@@ -224,7 +224,12 @@ where
         let mut function = ProgramFunction::new();
         let values = unit
             .iter()
-            .map(|&value| (value, function.add_parameter(type_of(value))))
+            .map(|&value| {
+                let parameter = function
+                    .add_parameter(type_of(value))
+                    .expect("the type of a value in a function has at most MAX_NDIM axes");
+                (value, parameter)
+            })
             .collect();
         functions.push(function);
         moved.push(values);
@@ -265,7 +270,12 @@ where
     let mut new_entry = ProgramFunction::new();
     let mut lifted: HashMap<Value, Value> = entry
         .parameter_values()
-        .map(|value| (value, new_entry.add_parameter(type_of(value))))
+        .map(|value| {
+            let parameter = new_entry
+                .add_parameter(type_of(value))
+                .expect("the type of a value in a function has at most MAX_NDIM axes");
+            (value, parameter)
+        })
         .collect();
     let mut next_kept = 0;
     for unit in units.iter().enumerate().map(Some).chain([None]) {
@@ -372,8 +382,8 @@ mod test {
     /// Build `f(x, y) = x + y` over `len`-element `F64` tensors.
     fn add_function(len: usize) -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(len));
-        let y = function.add_parameter(f64_1d(len));
+        let x = function.add_parameter(f64_1d(len)).unwrap();
+        let y = function.add_parameter(f64_1d(len)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
         function
@@ -429,7 +439,9 @@ mod test {
     fn independent_instructions_of_one_category_become_one_unit() {
         // Two sums over four parameters, with no path between them.
         let mut function = ProgramFunction::new();
-        let values: Vec<Value> = (0..4).map(|_| function.add_parameter(f64_1d(1))).collect();
+        let values: Vec<Value> = (0..4)
+            .map(|_| function.add_parameter(f64_1d(1)).unwrap())
+            .collect();
         let first = function.add_op(Add, &[values[0], values[1]]).unwrap()[0];
         let second = function.add_op(Add, &[values[2], values[3]]).unwrap()[0];
         function.add_result(first).unwrap();
@@ -459,8 +471,8 @@ mod test {
         // `add` twice over a `mean` between them, so the two sums cannot share a unit. A unit the
         // mean's result re-entered could not be run whole.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[sum]).unwrap()[0];
         let doubled = function.add_op(Add, &[mean, mean]).unwrap()[0];
@@ -486,8 +498,8 @@ mod test {
         // `multiply` and `mean` are undeclared, so the entry point performs them itself rather than
         // handing them anywhere.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         let product = function.add_op(Multiply, &[x, y]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[y]).unwrap()[0];
@@ -525,7 +537,7 @@ mod test {
     fn one_input_may_fan_out_to_several_units() {
         // Both units read `x`, and the sum reads it twice.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
         let product = function.add_op(Multiply, &[x, x]).unwrap()[0];
         function.add_result(sum).unwrap();
@@ -569,7 +581,7 @@ mod test {
         // a unit. The entry point must therefore perform both means before calling that unit, which
         // the order the original holds its instructions in would not do.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let first = function.add_op(Mean::new(0), &[x]).unwrap()[0];
         let sum = function.add_op(Add, &[first, first]).unwrap()[0];
         let second = function.add_op(Mean::new(0), &[x]).unwrap()[0];
@@ -612,8 +624,8 @@ mod test {
         // operand is accepted only if it already exists in the function being built, so a unit
         // reading a later unit could not have been built at all.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         let product = function.add_op(Multiply, &[x, y]).unwrap()[0];
         let both = function.add_op(Add, &[sum, product]).unwrap()[0];
@@ -666,7 +678,7 @@ mod test {
         // A chain of alternating categories, which is the worst case for the heuristic: every
         // instruction is its own unit.
         let mut function = ProgramFunction::new();
-        let mut value = function.add_parameter(f64_1d(2));
+        let mut value = function.add_parameter(f64_1d(2)).unwrap();
         for step in 0..6 {
             value = if step % 2 == 0 {
                 function.add_op(Add, &[value, value]).unwrap()[0]
@@ -713,7 +725,7 @@ mod test {
         // A constant of its own category, so its unit reads nothing at all; an instruction whose
         // result nothing reads; a parameter returned directly; and one value returned twice.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let two = function
             .add_op(Constant::new(Tensor::from([2.0_f64, 2.0])), &[])
             .unwrap()[0];
@@ -763,7 +775,7 @@ mod test {
     #[test]
     fn a_program_with_nothing_to_resolve_keeps_only_its_entry_point() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         function.add_result(x).unwrap();
         let original = program(vec![function]);
 
@@ -831,8 +843,8 @@ mod test {
         // Only the difference is read by the other unit, so the value that crosses is the second
         // result of its producer, and the unit returns that one alone.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let both = function.add_op(SumAndDifference, &[x, y]).unwrap();
         let scaled = function.add_op(Multiply, &[both[1], both[1]]).unwrap()[0];
         function.add_result(both[0]).unwrap();
@@ -878,8 +890,8 @@ mod test {
         let callee = add_function(1);
         let signature = callee.signature();
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
-        let y = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
+        let y = entry.add_parameter(f64_1d(1)).unwrap();
         let called = entry
             .add_call(FunctionId::from_index(0), &signature, &[x, y])
             .unwrap()[0];
@@ -962,7 +974,7 @@ mod test {
     #[test]
     fn an_op_left_in_the_entry_point_must_run_in_process() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let sampled = function.add_op(NeedsHardware, &[x]).unwrap()[0];
         function.add_result(sampled).unwrap();
         let original = program(vec![function]);

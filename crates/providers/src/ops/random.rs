@@ -2340,10 +2340,12 @@ mod test {
 
         // A caller supplies the key as an argument.
         let mut function = ProgramFunction::default();
-        let parameter = function.add_parameter(TensorType {
-            dtype: DType::Key(kind),
-            shape: vec![],
-        });
+        let parameter = function
+            .add_parameter(TensorType {
+                dtype: DType::Key(kind),
+                shape: vec![],
+            })
+            .unwrap();
         let drawn = function.add_op(draw.clone(), &[parameter]).unwrap();
         function.add_result(drawn[0]).unwrap();
         let from_parameter = function.eval(std::slice::from_ref(&key)).unwrap();
@@ -2538,10 +2540,12 @@ mod test {
         use crate::program::{ProgramFunction, QuantumProgram};
 
         let mut function = ProgramFunction::new();
-        let key = function.add_parameter(TensorType {
-            dtype: DType::Key(PrngKind::Philox4x32),
-            shape: vec![],
-        });
+        let key = function
+            .add_parameter(TensorType {
+                dtype: DType::Key(PrngKind::Philox4x32),
+                shape: vec![],
+            })
+            .unwrap();
         let u = function
             .add_op(Uniform::new(DType::F64, vec![1000]).unwrap(), &[key])
             .unwrap()[0];
