@@ -1198,11 +1198,10 @@ class TestUnitarySynthesisTarget(QiskitTestCase):
 
         Regression test for #17218.
         """
-        from qiskit import transpile
-
         target = Target.from_configuration(["u", "cx", "cz", "ecr"], num_qubits=2)
         qc = QuantumCircuit(2)
         qc.ensure_physical()
+        qc.unitary(random_unitary(4, seed=0), [0, 1])
         for k in range(4):
             qc.cx(k % 2, (k + 1) % 2)
             qc.ry(0.3 + k, 0)
