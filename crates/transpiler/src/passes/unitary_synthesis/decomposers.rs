@@ -915,10 +915,11 @@ fn get_candidate_2q_operations(
 ) -> Vec<Candidate2q<'_>> {
     let rev_qubits = [qubits[1], qubits[0]];
     let mut candidates = Vec::new();
-    let forwards_names = target
+    let mut forwards_names: Vec<&str> = target
         .operation_names_for_qargs(&qubits)
-        .unwrap_or_default();
-    let mut forwards_names: Vec<&str> = forwards_names.into_iter().collect();
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     forwards_names.sort_unstable();
     let mut reverse_names = target
         .operation_names_for_qargs(&rev_qubits)
@@ -963,9 +964,9 @@ fn get_candidate_2q_operations(
             error,
         });
     }
-    let mut remaining_reverse: Vec<&str> = reverse_names.into_iter().collect();
-    remaining_reverse.sort_unstable();
-    for name in remaining_reverse {
+    let mut reverse_names: Vec<&str> = reverse_names.into_iter().collect();
+    reverse_names.sort_unstable();
+    for name in reverse_names {
         let Some(TargetOperation::Normal(op)) = target.operation_from_name(name) else {
             continue;
         };
