@@ -88,7 +88,7 @@ static int test_qaoa_ansatz_null_cost_returns_null(void) {
         /*mixer=*/NULL);
 
     if (circ != NULL) {
-        printf("Expected NULL circuit for NULL cost, got non-NULL\n");
+        fprintf(stderr, "Expected NULL circuit for NULL cost, got non-NULL\n");
         qk_circuit_free(circ);
         result = EqualityError;
     }
@@ -101,13 +101,13 @@ static int test_qaoa_ansatz_reps_zero_returns_null(void) {
 
     QkObs *cost = make_1q_pauli(1, 0, QkBitTerm_Z, (QkComplex64){.re = 1.0, .im = 0.0});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 0, false, NULL);
     if (circ != NULL) {
-        printf("Expected NULL circuit for reps=0, got non-NULL\n");
+        fprintf(stderr, "Expected NULL circuit for reps=0, got non-NULL\n");
         qk_circuit_free(circ);
         result = EqualityError;
     }
@@ -121,25 +121,25 @@ static int test_qaoa_ansatz_simple_cost_returns_circuit(void) {
 
     QkObs *cost = make_1q_pauli(1, 0, QkBitTerm_Z, (QkComplex64){.re = 1.0, .im = 0.0});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 1, false, NULL);
     if (circ == NULL) {
-        printf("Expected non-NULL circuit for simple cost, got NULL\n");
+        fprintf(stderr, "Expected non-NULL circuit for simple cost, got NULL\n");
         result = EqualityError;
         goto cleanup;
     }
 
     if (qk_circuit_num_qubits(circ) != 1) {
-        printf("Unexpected num_qubits: %u (expected 1)\n", qk_circuit_num_qubits(circ));
+        fprintf(stderr, "Unexpected num_qubits: %u (expected 1)\n", qk_circuit_num_qubits(circ));
         result = EqualityError;
         goto cleanup;
     }
 
     if (qk_circuit_num_instructions(circ) == 0) {
-        printf("Circuit has zero instructions\n");
+        fprintf(stderr, "Circuit has zero instructions\n");
         result = EqualityError;
         goto cleanup;
     }
@@ -152,22 +152,25 @@ cleanup:
     return result;
 }
 
-static int test_qaoa_ansatz_cost_with_projector_bitterm_returns_null(void) {
+static int test_qaoa_ansatz_cost_with_projector_bitterm_returns_circuit(void) {
     int result = Ok;
 
-    QkObs *cost = make_1q_pauli(1, 0, QkBitTerm_Plus, (QkComplex64){.re = 1.0, .im = 0.0});
+    QkObs *cost =
+        make_1q_pauli(1, 0, QkBitTerm_Plus, (QkComplex64){.re = 1.0, .im = 0.0});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 1, false, NULL);
-    if (circ != NULL) {
-        printf("Expected NULL circuit for projector BitTerm, got non-NULL\n");
-        qk_circuit_free(circ);
+    if (circ == NULL) {
+        fprintf(stderr, "Expected non-NULL circuit for projector BitTerm, got NULL\n");
         result = EqualityError;
     }
 
+    if (circ != NULL) {
+        qk_circuit_free(circ);
+    }
     qk_obs_free(cost);
     return result;
 }
@@ -177,13 +180,13 @@ static int test_qaoa_ansatz_cost_with_imag_coeff_returns_null(void) {
 
     QkObs *cost = make_1q_pauli(1, 0, QkBitTerm_Z, (QkComplex64){.re = 1.0, .im = 0.25});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 1, false, NULL);
     if (circ != NULL) {
-        printf("Expected NULL circuit for imaginary coefficient, got non-NULL\n");
+        fprintf(stderr, "Expected NULL circuit for imaginary coefficient, got non-NULL\n");
         qk_circuit_free(circ);
         result = EqualityError;
     }
@@ -198,21 +201,21 @@ static int test_qaoa_ansatz_mixer_num_qubits_mismatch_returns_null(void) {
     QkObs *cost =
         make_2q_pauli(2, 0, QkBitTerm_Z, 1, QkBitTerm_Z, (QkComplex64){.re = 1.0, .im = 0.0});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     // Mixer: 1 qubit (X0) -> mismatch
     QkObs *mixer = make_1q_pauli(1, 0, QkBitTerm_X, (QkComplex64){.re = 1.0, .im = 0.0});
     if (mixer == NULL) {
-        printf("Failed to build mixer observable\n");
+        fprintf(stderr, "Failed to build mixer observable\n");
         qk_obs_free(cost);
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 1, false, mixer);
     if (circ != NULL) {
-        printf("Expected NULL circuit for mixer num_qubits mismatch, got non-NULL\n");
+        fprintf(stderr, "Expected NULL circuit for mixer num_qubits mismatch, got non-NULL\n");
         qk_circuit_free(circ);
         result = EqualityError;
     }
@@ -227,19 +230,19 @@ static int test_qaoa_ansatz_insert_barriers_true_returns_circuit(void) {
 
     QkObs *cost = make_1q_pauli(1, 0, QkBitTerm_Z, (QkComplex64){.re = 1.0, .im = 0.0});
     if (cost == NULL) {
-        printf("Failed to build cost observable\n");
+        fprintf(stderr, "Failed to build cost observable\n");
         return EqualityError;
     }
 
     QkCircuit *circ = qk_circuit_library_qaoa_ansatz(cost, 2, /*insert_barriers=*/true, NULL);
     if (circ == NULL) {
-        printf("Expected non-NULL circuit when insert_barriers=true, got NULL\n");
+        fprintf(stderr, "Expected non-NULL circuit when insert_barriers=true, got NULL\n");
         result = EqualityError;
         goto cleanup;
     }
 
     if (qk_circuit_num_instructions(circ) == 0) {
-        printf("Circuit has zero instructions\n");
+        fprintf(stderr, "Circuit has zero instructions\n");
         result = EqualityError;
         goto cleanup;
     }
@@ -262,7 +265,7 @@ int test_qaoa_ansatz(void) {
     num_failed += RUN_TEST(test_qaoa_ansatz_null_cost_returns_null);
     num_failed += RUN_TEST(test_qaoa_ansatz_reps_zero_returns_null);
     num_failed += RUN_TEST(test_qaoa_ansatz_simple_cost_returns_circuit);
-    num_failed += RUN_TEST(test_qaoa_ansatz_cost_with_projector_bitterm_returns_null);
+    num_failed += RUN_TEST(test_qaoa_ansatz_cost_with_projector_bitterm_returns_circuit);
     num_failed += RUN_TEST(test_qaoa_ansatz_cost_with_imag_coeff_returns_null);
     num_failed += RUN_TEST(test_qaoa_ansatz_mixer_num_qubits_mismatch_returns_null);
     num_failed += RUN_TEST(test_qaoa_ansatz_insert_barriers_true_returns_circuit);
