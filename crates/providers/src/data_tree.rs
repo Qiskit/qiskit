@@ -19,6 +19,9 @@ use hashbrown::HashMap;
 use std::borrow::Borrow;
 use thiserror::Error;
 
+/// The maximum length of a name in a [`DataTree`] in bytes of UTF-8.
+pub const MAX_NAME_LEN: usize = u8::MAX as usize;
+
 /// The validated name of one child within a branch of a [`DataTree`].
 ///
 /// The rule a name satisfies is on [`InvalidName`]. A name taken from an existing tree is
@@ -32,6 +35,8 @@ impl Name {
         let name = name.into();
         if name.is_empty() {
             Err(InvalidName::Empty)
+        } else if name.len() > MAX_NAME_LEN {
+            Err(InvalidName::TooLong(name))
         } else if name.contains('.') {
             Err(InvalidName::ContainsDot(name))
         } else if is_positional(&name) {
@@ -56,11 +61,14 @@ impl Borrow<str> for Name {
 /// Returned when a string cannot be used as the name of a child in a [`DataTree`].
 ///
 /// A name must be non-empty, contain no `.`, and not consist only of digits. These exclusions make
-/// dotted paths unambiguous as read by [`DataTree::get_by_str_key`].
+/// dotted paths unambiguous as read by [`DataTree::get_by_str_key`]. A name must also be at most
+/// [`MAX_NAME_LEN`] bytes long.
 #[derive(Debug, Error)]
 pub enum InvalidName {
     #[error("a name cannot be empty")]
     Empty,
+    #[error("the name '{}' is longer than the maximum length of {MAX_NAME_LEN} bytes", .0)]
+    TooLong(String),
     #[error("name \"{0}\" contains \".\"")]
     ContainsDot(String),
     #[error("name \"{0}\" cannot consist only of digits")]
@@ -1549,6 +1557,19 @@ mod test {
             Name::new("007"),
             Err(InvalidName::OnlyDigits(name)) if name == "007"
         ));
+    }
+
+    #[test]
+    fn test_name_rejects_more_than_max_len_bytes() {
+        assert!(Name::new("a".repeat(MAX_NAME_LEN)).is_ok());
+        assert!(matches!(
+            Name::new("a".repeat(MAX_NAME_LEN + 1)),
+            Err(InvalidName::TooLong(name)) if name.len() == MAX_NAME_LEN + 1
+        ));
+        // The limit counts bytes, not characters: each "🎩" is 4 bytes of UTF-8.
+        let hats = "🎩".repeat(MAX_NAME_LEN / 4 + 1);
+        assert!(hats.chars().count() < MAX_NAME_LEN);
+        assert!(matches!(Name::new(hats), Err(InvalidName::TooLong(_))));
     }
 
     #[test]

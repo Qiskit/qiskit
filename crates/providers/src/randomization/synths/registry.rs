@@ -83,6 +83,11 @@ impl SynthRegistry {
     pub fn get(&self, name: &SynthName) -> Option<&dyn Synth> {
         self.synths.get(name).map(Arc::as_ref)
     }
+
+    /// Return the synth under `name` if it is present.
+    pub fn get_shared(&self, name: &SynthName) -> Option<Arc<dyn Synth>> {
+        self.synths.get(name).cloned()
+    }
 }
 
 impl Default for SynthRegistry {

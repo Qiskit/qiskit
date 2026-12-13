@@ -97,15 +97,15 @@ impl hash::Hash for ContinuousPauliConstructor {
 impl ContinuousPauliConstructor {
     fn try_build(&self) -> PyResult<TwoQubitControlledUDecomposer> {
         match self.source {
-            RXXEquivalent::Standard(gate) => TwoQubitControlledUDecomposer::new_inner(
+            RXXEquivalent::Standard(gate) => Ok(TwoQubitControlledUDecomposer::new_inner(
                 RXXEquivalent::Standard(gate),
                 self.euler.as_str(),
-            ),
+            )?),
             RXXEquivalent::CustomPython(ref gate) => Python::attach(|py| {
-                TwoQubitControlledUDecomposer::new_inner(
+                Ok(TwoQubitControlledUDecomposer::new_inner(
                     RXXEquivalent::CustomPython(gate.clone_ref(py)),
                     self.euler.as_str(),
-                )
+                )?)
             }),
         }
     }
@@ -211,14 +211,14 @@ impl StaticKakConstructor {
             .source
             .try_cow_array()
             .ok_or_else(|| PyValueError::new_err("no matrix can be found for KAK gate"))?;
-        TwoQubitBasisDecomposer::new_inner(
+        Ok(TwoQubitBasisDecomposer::new_inner(
             self.source.gate.clone(),
             self.source.params.clone(),
             matrix.view(),
             self.fidelity.get(),
             self.euler,
             self.use_pulse_optimizer.to_py_pulse_optimize(),
-        )
+        )?)
     }
 }
 
@@ -297,7 +297,7 @@ pub enum Decomposer2q {
 impl Decomposer2q {
     pub fn decompose(&self, matrix: ArrayView2<Complex64>) -> PyResult<TwoQubitGateSequence> {
         match self {
-            Self::ContinuousPauli(decomposer) => decomposer.call_inner(matrix, None),
+            Self::ContinuousPauli(decomposer) => Ok(decomposer.call_inner(matrix, None)?),
             Self::DiscretePauli { decomposer, kwargs } => Python::attach(|py| {
                 let circuit = decomposer
                     .bind(py)
@@ -309,7 +309,7 @@ impl Decomposer2q {
             Self::StaticKak {
                 decomposer,
                 fidelity,
-            } => decomposer.call_inner(matrix, None, fidelity.get() < 1.0, None),
+            } => Ok(decomposer.call_inner(matrix, None, fidelity.get() < 1.0, None)?),
         }
     }
 }

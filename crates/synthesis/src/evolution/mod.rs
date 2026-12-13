@@ -10,19 +10,30 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 mod chunks;
+#[cfg(feature = "py")]
 mod mcts;
+#[cfg(feature = "py")]
 mod pauli_network;
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{PyList, PyString, PyTuple};
 
-use qiskit_circuit::circuit_data::{CircuitDataError, PyCircuitData};
+use qiskit_circuit::circuit_data::CircuitDataError;
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+#[cfg(feature = "py")]
 use qiskit_circuit::operations::Param;
 use qiskit_quantum_info::clifford::PauliListError;
 
+#[cfg(feature = "py")]
 use crate::QiskitError;
+#[cfg(feature = "py")]
 use crate::evolution::mcts::pauli_network_mcts_inner;
+#[cfg(feature = "py")]
 use crate::evolution::pauli_network::pauli_network_synthesis_inner;
 
 use thiserror::Error;
@@ -46,6 +57,7 @@ pub enum EvolutionSynthesisError {
     ErrorInvalidInputArguments(String),
 }
 
+#[cfg(feature = "py")]
 impl From<EvolutionSynthesisError> for PyErr {
     fn from(error: EvolutionSynthesisError) -> Self {
         match error {
@@ -63,6 +75,7 @@ impl From<EvolutionSynthesisError> for PyErr {
 ///
 /// For example: for the input `sparse_pauli = "XY", qubits = [1, 3], num_qubits = 6`,
 /// the function returns `"IXIYII"`.
+#[cfg(feature = "py")]
 fn expand_pauli(num_qubits: usize, sparse_pauli: String, qubits: Vec<u32>) -> String {
     let mut v: Vec<char> = vec!['I'; num_qubits];
     for (q, p) in qubits.iter().zip(sparse_pauli.chars()) {
@@ -73,9 +86,11 @@ fn expand_pauli(num_qubits: usize, sparse_pauli: String, qubits: Vec<u32>) -> St
 
 /// The input to Pauli network synthesis algorithm in Rust.
 /// This includes a list of Paulis in the sparse format and a list of rotation angles.
+#[cfg(feature = "py")]
 type PauliNetworkInput = (Vec<(String, Vec<u32>)>, Vec<Param>);
 
 /// Extracts sparse paulis and angles.
+#[cfg(feature = "py")]
 fn extract_sparse_paulis(pauli_network: &Bound<PyList>) -> PyResult<PauliNetworkInput> {
     let mut sparse_paulis: Vec<(String, Vec<u32>)> = Vec::with_capacity(pauli_network.len());
     let mut angles: Vec<Param> = Vec::with_capacity(pauli_network.len());
@@ -106,6 +121,7 @@ fn extract_sparse_paulis(pauli_network: &Bound<PyList>) -> PyResult<PauliNetwork
 }
 
 // Converts sparse pauli representation into dense pauli representation.
+#[cfg(feature = "py")]
 fn paulis_to_dense(num_qubits: usize, sparse_paulis: Vec<(String, Vec<u32>)>) -> Vec<String> {
     sparse_paulis
         .into_iter()
@@ -116,6 +132,7 @@ fn paulis_to_dense(num_qubits: usize, sparse_paulis: Vec<(String, Vec<u32>)>) ->
 /// Calls Rustiq's Pauli network synthesis algorithm.
 ///
 /// See python documentation for ``synth_pauli_network_rustiq`` for details.
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(signature = (num_qubits, pauli_network, optimize_count=true, preserve_order=true, upto_clifford=false, upto_phase=false, resynth_clifford_method=1))]
 #[allow(clippy::too_many_arguments)]
@@ -148,6 +165,7 @@ pub fn pauli_network_synthesis(
 /// Calls Monte Carlo Tree Search Pauli network synthesis algorithm.
 ///
 /// See python documentation for ``synth_pauli_network_mcts`` for details.
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(signature = (num_qubits, pauli_network, preserve_order=true, upto_clifford=false, upto_phase=false, num_simulations=1, max_parallel_simulations=None))]
 #[allow(clippy::too_many_arguments)]
@@ -175,6 +193,7 @@ pub fn pauli_network_mcts(
     .map_err(Into::into)
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod evolution {
     #[pymodule_export]

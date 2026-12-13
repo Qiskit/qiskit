@@ -106,7 +106,7 @@ impl PauliString {
 
 impl fmt::Display for PauliString {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let items: Vec<String> = self.0.iter().map(|p| p.to_string()).collect();
+        let items: Vec<String> = self.0.iter().rev().map(|p| p.to_string()).collect();
         write!(f, "{}", items.join(""))
     }
 }

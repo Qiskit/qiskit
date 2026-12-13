@@ -51,10 +51,10 @@ Primitives and providers:
    :maxdepth: 1
 
    primitives
+   program
    providers
    providers_basic_provider
    providers_fake_provider
-   quantum_program
 
 Results and visualizations:
 
