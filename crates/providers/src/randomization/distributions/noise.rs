@@ -12,9 +12,10 @@
 
 //! Pauli-Lindblad noise.
 
-use crate::program::ProgramFunction;
+use crate::program::{FunctionError, ProgramFunction};
 use crate::randomization::partition::Partition;
 use crate::randomization::virtual_type::VirtualType;
+use crate::tensor::{Dim, PrngKind};
 
 use super::Distribution;
 
@@ -55,7 +56,11 @@ impl Distribution for Noise {
         &self.factorization
     }
 
-    fn program_function(&self) -> ProgramFunction {
+    fn program_function(
+        &self,
+        _kind: PrngKind,
+        _leading: &[Dim],
+    ) -> Result<ProgramFunction, FunctionError> {
         todo!("sampling a Pauli-Lindblad map is not implemented yet")
     }
 }

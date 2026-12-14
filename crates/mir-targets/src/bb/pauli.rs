@@ -13,39 +13,8 @@
 //! Small Pauli representations and actions.
 
 use super::{bit, gf2};
+pub use qiskit_mir::ops::pbc::Pauli as SinglePauli;
 use std::fmt;
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum SinglePauli {
-    I = 0,
-    X = 1,
-    Y = 3,
-    Z = 2,
-}
-impl SinglePauli {
-    /// The Paulis in index order: `I, X, Z, Y`.
-    pub const INDEX_ORDER: [Self; 4] = [Self::I, Self::X, Self::Z, Self::Y];
-
-    pub fn from_u8(v: u8) -> Self {
-        match v & 0x3 {
-            0 => Self::I,
-            1 => Self::X,
-            2 => Self::Z,
-            3 => Self::Y,
-            _ => unreachable!(),
-        }
-    }
-}
-impl fmt::Display for SinglePauli {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::I => f.write_str("I"),
-            Self::X => f.write_str("X"),
-            Self::Y => f.write_str("Y"),
-            Self::Z => f.write_str("Z"),
-        }
-    }
-}
 
 /// Simple phaseless Pauli in the XZ convention.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -105,13 +74,7 @@ impl<const N: usize> Pauli<N> {
     /// Get the single Pauli at a given index.
     #[inline]
     pub const fn at(self, idx: u8) -> SinglePauli {
-        match (((self.z.get() >> idx) << 1) | ((self.x.get() >> idx) & 0x1)) & 0x3 {
-            0 => SinglePauli::I,
-            1 => SinglePauli::X,
-            3 => SinglePauli::Y,
-            2 => SinglePauli::Z,
-            _ => unreachable!(),
-        }
+        SinglePauli::from_u8(((self.z.get() >> idx) << 1) | ((self.x.get() >> idx) & 0x1))
     }
 
     /// True iff the two Paulis commute.

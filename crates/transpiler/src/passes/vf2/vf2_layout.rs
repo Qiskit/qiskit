@@ -179,6 +179,9 @@ impl<'py> IntoPyObject<'py> for Vf2PassReturn {
     type Output = <Self::Target as IntoPyObject<'py>>::Output;
     type Error = <Self::Target as IntoPyObject<'py>>::Error;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <VF2PassReturn as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         VF2PassReturn(self).into_pyobject(py)
     }

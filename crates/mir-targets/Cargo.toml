@@ -14,9 +14,11 @@ workspace = true
 
 [dependencies]
 fixedbitset.workspace = true
+hashbrown.workspace = true
 qiskit-mir.workspace = true
 qiskit-util.workspace = true
 rayon.workspace = true
+thiserror.workspace = true
 
 [[example]]
 name = "bb_table_histogram"

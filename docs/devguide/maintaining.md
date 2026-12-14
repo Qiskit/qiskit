@@ -89,7 +89,7 @@ Further reading:
   The response can be one of "accept", "reject" or "investigate further".
   If we need to investigate further, we aim to produce a final response within a week.
 
-* If a report is accepted, a fix or workaround should be prepared and released as soon as possible for all affected [Qiskit versions with active security support](https://quantum.cloud.ibm.com/docs/guides/qiskit-sdk-version-strategy).
+* If a report is accepted, a fix or workaround should be prepared and released as soon as possible for all affected [Qiskit versions with active security support](https://quantum.cloud.ibm.com/docs/qiskit/qiskit-sdk-version-strategy).
 
   We aim to release fixes within a month of accepting a report, and we must release the fix within three months of the report being made.
 

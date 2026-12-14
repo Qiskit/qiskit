@@ -348,7 +348,7 @@ mod test {
     /// Build `f(x) = (mean(x), mean(x) + 1.0)`, whose mean is shared by both results.
     fn shared_mean() -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
         let mean = function.add_op(Mean::new(0), &[x]).unwrap()[0];
         let one = function
             .add_op(Constant::new(Tensor::from([1.0_f64])), &[])
@@ -375,11 +375,11 @@ mod test {
     /// Build `f(x) = x`, and a caller of it, as the two functions of one program.
     fn call() -> QuantumProgram {
         let mut callee = ProgramFunction::new();
-        let x = callee.add_parameter(f64_1d(3));
+        let x = callee.add_parameter(f64_1d(3)).unwrap();
         callee.add_result(x).unwrap();
 
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(3));
+        let x = entry.add_parameter(f64_1d(3)).unwrap();
         let called = entry
             .add_call(FunctionId::from_index(0), &callee.signature(), &[x])
             .unwrap()[0];
@@ -442,7 +442,7 @@ mod test {
     #[test]
     fn a_listing_of_a_lone_output_writes_its_value() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         function.add_result(x).unwrap();
         let program =
             QuantumProgram::new(vec![function], DataTree::Leaf(()), DataTree::Leaf(())).unwrap();
@@ -596,7 +596,7 @@ mod test {
     #[test]
     fn a_drawing_escapes_a_name_that_would_end_a_label() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         function.add_result(x).unwrap();
         let mut inputs = DataTree::new();
         inputs.insert_leaf("say \"hi\"\\", ()).unwrap();
