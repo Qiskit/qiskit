@@ -796,12 +796,12 @@ impl State {
             };
             for node in self.reached_previous_layer.drain(..) {
                 satisfy_successor_edges(node, problem.sabre, predecessors, |satisfied| {
-                    // We only want to visit the `satisfied` node at our own level if its
-                    // predecessor is actually in the layer structure of the previous level.  If
-                    // it passed completely through the previous level, then we're going to see the
-                    // successor later in `reached_previous_layer`, so it's not eligible for
-                    // visiting to add to our own layer.
-                    if prev_predecessors[node] != u32::MAX {
+                    // We only want to visit the `satisfied` node at our own level if the previous
+                    // level hasn't reached it.  If it's in the previous layer, or passed completely
+                    // through the previous level, then we're going to see it later in
+                    // `reached_previous_layer`, so it's not eligible for visiting to add to our own
+                    // layer.
+                    if !matches!(prev_predecessors[satisfied], 0 | u32::MAX) {
                         self.visit.push_back(satisfied);
                     }
                 })

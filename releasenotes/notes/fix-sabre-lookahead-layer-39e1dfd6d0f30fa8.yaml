@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed the lookahead heuristic of Sabre routing, used by :class:`.SabreSwap` and
+    :class:`.SabreLayout`, which could leave a gate out of the lookahead layer after a gate and its
+    successor routed in the same step.
+    See `#17808 <https://github.com/Qiskit/qiskit/issues/17808>`__.
