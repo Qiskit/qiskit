@@ -1,0 +1,7 @@
+---
+features_transpiler:
+  - |
+    Added :class:`.OptimizeToffoliPairs`, an optional pass that removes pairs of
+    Toffoli gates or replaces them with one CX or two relative-phase Toffoli
+    gates. Run it before Toffoli decomposition, for example in the ``pre_init``
+    stage of a preset pass manager.
