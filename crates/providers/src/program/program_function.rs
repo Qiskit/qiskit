@@ -15,7 +15,7 @@ use std::fmt;
 use thiserror::Error;
 
 use super::quantum_program::FunctionId;
-use crate::ops::{StoredOp, BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKIT};
+use crate::ops::{BoxedOpError, ProgramOp, QISKIT, StoredOp};
 use crate::tensor::{Tensor, TensorType};
 
 /// A position within one instruction's ordered operands or results.
@@ -182,7 +182,7 @@ impl InstructionBody {
     fn view(&self) -> InstructionView<'_> {
         match self {
             Self::Parameter => InstructionView::Parameter,
-            Self::Op(op) => InstructionView::Op(&**op),
+            Self::Op(op) => InstructionView::Op(op),
             Self::Call(callee) => InstructionView::Call(*callee),
             Self::Result => InstructionView::Result,
         }
@@ -254,7 +254,7 @@ impl<'a> InstructionRef<'a> {
     /// This is `None` for a parameter, a call or a result, and for an op of any other type.
     pub fn downcast<O: ProgramOp + 'static>(&self) -> Option<&'a O> {
         match self.view() {
-            InstructionView::Op(op) => op.downcast_ref(),
+            InstructionView::Op(op) => op.as_erased_op().downcast_ref::<O>(),
             _ => None,
         }
     }
@@ -432,16 +432,28 @@ impl ProgramFunction {
     /// Apply `op` to `operands`, returning the values it produces in result order.
     pub fn add_op<O>(&mut self, op: O, operands: &[Value]) -> Result<Vec<Value>, FunctionError>
     where
+        O: ProgramOp + Into<StoredOp>,
+    {
+        self.add_stored_op(op.into(), operands)
+    }
+
+    /// Apply a custom op, returning the values it produces in result order.
+    pub fn add_custom_op<O>(
+        &mut self,
+        op: O,
+        operands: &[Value],
+    ) -> Result<Vec<Value>, FunctionError>
+    where
         O: ProgramOp + Clone + Send + Sync + 'static,
         O::Error: std::error::Error + Send + Sync + 'static,
     {
-        self.add_boxed_op(Box::new(op), operands)
+        self.add_stored_op(StoredOp::Custom(Box::new(op)), operands)
     }
 
-    /// Apply a boxed op, returning the values it produces in result order.
-    pub fn add_boxed_op(
+    /// Apply an already stored op, preserving its built-in or custom variant.
+    pub fn add_stored_op(
         &mut self,
-        op: BoxedProgramOp,
+        op: StoredOp,
         operands: &[Value],
     ) -> Result<Vec<Value>, FunctionError> {
         if operands.len() != op.arity() {
@@ -1115,11 +1127,18 @@ mod test {
         let cast = function.add_op(Cast::new(DType::I64), &[mean]).unwrap()[0];
         function.add_result(cast).unwrap();
 
-        // A function stores its ops type-erased, so we need to know the type to downcast
         let mean = function.instruction(mean.instruction()).unwrap();
+        assert!(matches!(
+            mean.view(),
+            InstructionView::Op(StoredOp::Mean(_))
+        ));
         assert_eq!(mean.downcast::<Mean>().map(Mean::axis), Some(0));
 
         let cast = function.instruction(cast.instruction()).unwrap();
+        assert!(matches!(
+            cast.view(),
+            InstructionView::Op(StoredOp::Cast(_))
+        ));
         assert_eq!(cast.downcast::<Cast>().map(Cast::target), Some(DType::I64));
 
         // Other op modes, or giving the wrong type, returns None
@@ -1632,7 +1651,7 @@ mod test {
                 shape: vec![Dim::Bounded { max: 4 }],
             })
             .unwrap();
-        let doubled = function.add_op(Elsewhere, &[x]).unwrap()[0];
+        let doubled = function.add_custom_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(doubled).unwrap();
 
         // `Elsewhere` has no built-in implementation, so evaluation stops at the locality check. That
@@ -1729,8 +1748,12 @@ mod test {
     {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(1)).unwrap();
-        let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
+        let out = function.add_custom_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
+        assert!(matches!(
+            function.instruction(out.instruction()).unwrap().view(),
+            InstructionView::Op(StoredOp::Custom(_))
+        ));
 
         assert!(!function.has_builtin_eval());
 
@@ -1794,9 +1817,9 @@ mod test {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(1)).unwrap();
         let counted = function
-            .add_op(Tally(Arc::clone(&evaluations)), &[x])
+            .add_custom_op(Tally(Arc::clone(&evaluations)), &[x])
             .unwrap()[0];
-        let out = function.add_op(Elsewhere, &[counted]).unwrap()[0];
+        let out = function.add_custom_op(Elsewhere, &[counted]).unwrap()[0];
         function.add_result(out).unwrap();
 
         assert!(matches!(
@@ -1814,11 +1837,11 @@ mod test {
     fn an_instruction_defined_outside_the_crate_is_type_checked_like_any_other() {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(4)).unwrap();
-        let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
+        let out = function.add_custom_op(Elsewhere, &[x]).unwrap()[0];
 
         assert_eq!(function.type_of(out), Some(&f64_1d(4)));
 
-        let Err(err) = function.add_op(Elsewhere, &[x, x]) else {
+        let Err(err) = function.add_custom_op(Elsewhere, &[x, x]) else {
             panic!("a two-operand call to a unary instruction is rejected")
         };
         assert!(matches!(

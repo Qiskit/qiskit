@@ -12,8 +12,8 @@
 
 //! Defines the contract of atomic units within a quantum program.
 
-use crate::tensor::{Tensor, TensorType};
 use crate::ops;
+use crate::tensor::{Tensor, TensorType};
 use std::fmt::Debug;
 
 /// The [`ProgramOp::namespace`] of every op Qiskit defines.
@@ -208,6 +208,7 @@ mod sealed {
 }
 
 // An enum for statically defined ops and an additional custom op variant
+#[derive(Debug, Clone)]
 pub enum StoredOp {
     ShotLoop(ops::ShotLoop),
     Constant(ops::Constant),
@@ -237,8 +238,48 @@ pub enum StoredOp {
     Custom(BoxedProgramOp),
 }
 
+macro_rules! impl_stored_op_from {
+    ($($op:ident),+ $(,)?) => {
+        $(
+            impl From<ops::$op> for StoredOp {
+                fn from(op: ops::$op) -> Self {
+                    Self::$op(op)
+                }
+            }
+        )+
+    };
+}
+
+impl_stored_op_from!(
+    ShotLoop,
+    Constant,
+    Cast,
+    BroadcastTo,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Power,
+    BindParameters,
+    BitwiseAnd,
+    BitwiseNot,
+    BitwiseOr,
+    BitwiseXor,
+    Parity,
+    DotGeneral,
+    EulerAnglesZYZ,
+    Entropy,
+    Split,
+    Uniform,
+    UniformInt,
+    Mean,
+    Std,
+    Variance,
+);
+
 impl StoredOp {
-    fn as_erased_op(&self) -> &dyn ErasedProgramOp {
+    pub fn as_erased_op(&self) -> &dyn ErasedProgramOp {
         match self {
             Self::ShotLoop(op) => op,
             Self::Constant(op) => op,
@@ -269,32 +310,32 @@ impl StoredOp {
         }
     }
 
-    fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         self.as_erased_op().name()
     }
 
     /// Return the namespace this op belongs to.
-    fn namespace(&self) -> &str {
+    pub fn namespace(&self) -> &str {
         self.as_erased_op().namespace()
     }
 
     /// Return the namespace and name as one string.
-    fn full_name(&self) -> String {
+    pub fn full_name(&self) -> String {
         self.as_erased_op().full_name()
     }
 
     /// Return a short summary of the content of this op, `axis=0` for instance.
-    fn describe(&self) -> Option<String> {
+    pub fn describe(&self) -> Option<String> {
         self.as_erased_op().describe()
     }
 
     /// Return the number of operand tensors this op consumes.
-    fn arity(&self) -> usize {
+    pub fn arity(&self) -> usize {
         self.as_erased_op().arity()
     }
 
     /// Return whether [`Self::eval`] contains an implementation.
-    fn has_builtin_eval(&self) -> bool {
+    pub fn has_builtin_eval(&self) -> bool {
         self.as_erased_op().has_builtin_eval()
     }
 
@@ -307,7 +348,10 @@ impl StoredOp {
     /// # Panics
     ///
     /// May panic if `inputs.len()` is not [`Self::arity`].
-    fn infer_output_types(&self, inputs: &[TensorType]) -> Result<Vec<TensorType>, BoxedOpError> {
+    pub fn infer_output_types(
+        &self,
+        inputs: &[TensorType],
+    ) -> Result<Vec<TensorType>, BoxedOpError> {
         self.as_erased_op().infer_output_types(inputs)
     }
 
@@ -322,11 +366,9 @@ impl StoredOp {
     ///
     /// May panic if `args` does not correspond with a non-erroring input to
     /// [`Self::infer_output_types`].
-    fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, BoxedOpError> {
+    pub fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, BoxedOpError> {
         self.as_erased_op().eval(args)
     }
-
-
 }
 
 #[cfg(test)]
