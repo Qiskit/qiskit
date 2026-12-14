@@ -17,7 +17,6 @@ from qiskit.circuit import Measure
 from qiskit.circuit.library.standard_gates import SwapGate
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.layout import Layout
-from qiskit.transpiler.passes.utils import control_flow
 from qiskit.dagcircuit import DAGOpNode, DAGOutNode
 
 
@@ -28,7 +27,6 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
     the classical bit of the measure instruction.
     """
 
-    @control_flow.trivial_recurse
     def run(self, dag):
         """Run the OptimizeSwapBeforeMeasure pass on `dag`.
 
@@ -64,10 +62,11 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
         """Record the qubit permutation of the removed swaps in the property set.
 
         Removing the swaps permutes the final state of the circuit: the contents that the
-        original circuit left on qubit ``q`` now sit on ``wire_of[q]``. This is the same kind of
-        permutation as the one produced by :class:`.ElidePermutations` (before a layout is set)
-        or by routing (after a layout is set), and it is tracked in the same way.
+        original circuit left on qubit ``q`` now sit on ``wire_of[q]``.
         """
+        # This is the same kind of permutation as the one produced by ``ElidePermutations``
+        # (before a layout is set) or by routing (after a layout is set), and it is tracked in
+        # the same way.
         qubit_index = {qubit: index for index, qubit in enumerate(dag.qubits)}
         if all(qubit == wire_of[qubit] for qubit in dag.qubits):
             return
@@ -97,15 +96,15 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
         ]
         while worklist:
             node = worklist.pop()
-            if node in tail or not isinstance(node, DAGOpNode):
+            if not isinstance(node, DAGOpNode) or node._node_id in tail:
                 continue
-            if not (
-                isinstance(node.op, Measure)
-                or (isinstance(node.op, SwapGate) and getattr(node.op, "_condition", None) is None)
+            if not isinstance(node.op, (Measure, SwapGate)):
+                continue
+            if all(
+                isinstance(succ, DAGOutNode) or succ._node_id in tail
+                for succ in dag.successors(node)
             ):
-                continue
-            if all(isinstance(succ, DAGOutNode) or succ in tail for succ in dag.successors(node)):
-                tail.add(node)
+                tail.add(node._node_id)
                 reverse_order.append(node)
                 worklist.extend(dag.predecessors(node))
         reverse_order.reverse()
