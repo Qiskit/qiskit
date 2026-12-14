@@ -1,5 +1,5 @@
 ---
-fixes:
+performance:
   - |
     Improved the performance of :meth:`.SparsePauliOp.assign_parameters` by tracking
     unbound coefficients during binding, avoiding a second pass over the
