@@ -268,18 +268,11 @@ mod tests {
         qc.push_packed_operation(operation, None, &[Qubit(0), Qubit(2)], &[])
             .unwrap();
 
-        let mut target = Target::new(
-            Some("Fake Target".to_string()),
-            Some(3), // num_qubits
-            None,    // dt
-            None,    // granularity
-            None,    // min_length
-            None,    // pulse_alignment
-            None,    // acquire_alignment
-            None,    // qubit_properties
-            None,    // concurrent_measurements
-        )
-        .unwrap();
+        let mut target = Target::builder()
+            .description("Fake Target")
+            .num_qubits(3)
+            .build()
+            .expect("The specifications should be valid.");
         let params = Some(Parameters::Params(smallvec![
             Param::ParameterExpression(Arc::new(ParameterExpression::from_symbol(
                 Symbol::standalone("ϴ".to_owned(), None)
