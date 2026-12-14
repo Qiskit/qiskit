@@ -15,7 +15,7 @@ use std::fmt;
 use thiserror::Error;
 
 use super::quantum_program::FunctionId;
-use crate::ops::{BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKIT};
+use crate::ops::{StoredOp, BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKIT};
 use crate::tensor::{Tensor, TensorType};
 
 /// A position within one instruction's ordered operands or results.
@@ -94,7 +94,7 @@ pub enum InstructionView<'a> {
     /// A function input, supplied by the caller.
     Parameter,
     /// An operation applying this op.
-    Op(&'a (dyn ErasedProgramOp + 'static)),
+    Op(&'a StoredOp),
     /// A call to this function of the same program.
     Call(FunctionId),
     /// A function output.
@@ -172,7 +172,7 @@ pub struct Signature {
 #[derive(Debug, Clone)]
 enum InstructionBody {
     Parameter,
-    Op(BoxedProgramOp),
+    Op(StoredOp),
     Call(FunctionId),
     Result,
 }

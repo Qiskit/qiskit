@@ -13,6 +13,7 @@
 //! Defines the contract of atomic units within a quantum program.
 
 use crate::tensor::{Tensor, TensorType};
+use crate::ops;
 use std::fmt::Debug;
 
 /// The [`ProgramOp::namespace`] of every op Qiskit defines.
@@ -204,6 +205,89 @@ mod sealed {
             Box::new(self.clone())
         }
     }
+}
+
+// An enum for statically defined ops and an additional custom op variant
+pub enum StoredOp {
+    ShotLoop(ops::ShotLoop),
+    Constant(ops::Constant),
+    Cast(ops::Cast),
+    BroadcastTo(ops::BroadcastTo),
+    Add(ops::Add),
+    // TODO: complete
+    Custom(BoxedProgramOp),
+}
+
+impl StoredOp {
+    fn as_erased_op(&self) -> &dyn ErasedProgramOp {
+        match self {
+            Self::ShotLoop(op) => op,
+            Self::Constant(op) => op,
+            Self::Cast(op) => op,
+            Self::BroadcastTo(op) => op,
+            Self::Add(op) => op,
+            Self::Custom(op) => &**op,
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.as_erased_op().name()
+    }
+
+    /// Return the namespace this op belongs to.
+    fn namespace(&self) -> &str {
+        self.as_erased_op().namespace()
+    }
+
+    /// Return the namespace and name as one string.
+    fn full_name(&self) -> String {
+        self.as_erased_op().full_name()
+    }
+
+    /// Return a short summary of the content of this op, `axis=0` for instance.
+    fn describe(&self) -> Option<String> {
+        self.as_erased_op().describe()
+    }
+
+    /// Return the number of operand tensors this op consumes.
+    fn arity(&self) -> usize {
+        self.as_erased_op().arity()
+    }
+
+    /// Return whether [`Self::eval`] contains an implementation.
+    fn has_builtin_eval(&self) -> bool {
+        self.as_erased_op().has_builtin_eval()
+    }
+
+    /// Infer the types of this op's results from the types of its operands.
+    ///
+    /// This runs when the op is added to a program function, so that every program and every
+    /// function it owns is well-defined at all times. The types returned here are the ones later
+    /// ops are checked against.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `inputs.len()` is not [`Self::arity`].
+    fn infer_output_types(&self, inputs: &[TensorType]) -> Result<Vec<TensorType>, BoxedOpError> {
+        self.as_erased_op().infer_output_types(inputs)
+    }
+
+    /// Evaluate this op on `args`, returning one tensor per result.
+    ///
+    /// The returned tensors match, in count and type, what [`Self::infer_output_types`] returns
+    /// the corresponding operand types. An error is a last resort: for example, a division op returns non-finite
+    /// values for a zero divisor rather than failing, so that the rest of the program's data stays
+    /// usable. An op whose [`Self::has_builtin_eval`] is false always returns an error.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `args` does not correspond with a non-erroring input to
+    /// [`Self::infer_output_types`].
+    fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, BoxedOpError> {
+        self.as_erased_op().eval(args)
+    }
+
+
 }
 
 #[cfg(test)]
