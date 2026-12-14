@@ -134,7 +134,7 @@ pub(crate) fn pack_parameter_expression_by_op(
 // are referred to in the expression data
 // in older QPY versions, parameter expressions could have substitute commands, which made packing more complex
 // this is no longer used in the rust-based parameter expressions, so we do not fully utilize the formats
-pub(crate) fn pack_parameter_expression(
+pub fn pack_parameter_expression(
     exp: &ParameterExpression,
     qpy_data: &mut QPYWriteData,
 ) -> Result<formats::ParameterExpressionPack, QpyError> {
@@ -238,7 +238,7 @@ fn pack_parameter_replay_entry(
     })
 }
 
-pub(crate) fn unpack_parameter_expression(
+pub fn unpack_parameter_expression(
     pack: &formats::ParameterExpressionPack,
     qpy_data: &mut QPYReadData,
 ) -> Result<ParameterExpression, QpyError> {
@@ -477,13 +477,13 @@ pub(crate) fn unpack_parameter_expression(
     stack.pop().ok_or_else(empty_stack)
 }
 
-pub(crate) fn pack_symbol(symbol: &Symbol) -> formats::ParameterSymbolPack {
+pub fn pack_symbol(symbol: &Symbol) -> formats::ParameterSymbolPack {
     let uuid = *symbol.uuid().as_bytes();
     let name = symbol.name().to_owned();
     formats::ParameterSymbolPack { uuid, name }
 }
 
-pub(crate) fn unpack_symbol(parameter_pack: &formats::ParameterSymbolPack) -> Symbol {
+pub fn unpack_symbol(parameter_pack: &formats::ParameterSymbolPack) -> Symbol {
     let name = parameter_pack.name.clone();
     let uuid = Uuid::from_bytes(parameter_pack.uuid);
     Symbol::Standalone { name, uuid }

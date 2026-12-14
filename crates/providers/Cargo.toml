@@ -16,6 +16,8 @@ rand_philox.workspace = true
 rustworkx-core.workspace = true
 thiserror.workspace = true
 qiskit-circuit.workspace = true
+binrw.workspace = true
+qiskit-qpy.workspace = true
 qiskit-util.workspace = true
 
 [dev-dependencies]

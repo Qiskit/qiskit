@@ -123,8 +123,8 @@ fn check_substreams(kind: PrngKind, shape: &[usize], stride: usize) -> Result<()
 
 /// Return how many blocks a payload of `shape` requires at `bits_per_position` bits each.
 ///
-/// This is exact unless `shape` holds more than `u128::MAX` positions, in which case it is a                                                                                                                                  
-/// lower bound.  
+/// This is exact unless `shape` holds more than `u128::MAX` positions, in which case it is a
+/// lower bound.
 fn blocks_needed(kind: PrngKind, shape: &[usize], bits_per_position: usize) -> u128 {
     let bits_per_position = bits_per_position as u128;
     let bits_per_block = (32 * kind.block_words()) as u128;
