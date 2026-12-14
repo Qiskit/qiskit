@@ -20,7 +20,7 @@ from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 from qiskit.circuit import Parameter
 from qiskit.circuit.library import CCXGate, CXGate
 from qiskit.quantum_info import Operator
-from qiskit.transpiler import Target, generate_preset_pass_manager
+from qiskit.transpiler import PassManager, Target, generate_preset_pass_manager
 from qiskit.transpiler.passes import OptimizeToffoliPairs
 from qiskit.transpiler.passes.optimization import optimize_toffoli_pairs
 from test import QiskitTestCase
@@ -584,14 +584,22 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
         circuit.ccx(3, 5, 6)
         circuit.ccx(2, 4, 5)
         circuit.ccx(0, 1, 4)
-        basis_gates = ["cx", "rz", "sx", "x"]
-        default = generate_preset_pass_manager(optimization_level=2, basis_gates=basis_gates)
-        optimized = generate_preset_pass_manager(optimization_level=2, basis_gates=basis_gates)
-        optimized.pre_init.append(OptimizeToffoliPairs(basis_gates=basis_gates))
+        # The pass manager for a Clifford+T basis has no ``pre_init`` stage.
+        for basis_gates in (["cx", "rz", "sx", "x"], ["cx", "h", "t", "tdg"]):
+            with self.subTest(basis_gates=basis_gates):
+                default = generate_preset_pass_manager(
+                    optimization_level=2, basis_gates=basis_gates
+                )
+                optimized = generate_preset_pass_manager(
+                    optimization_level=2, basis_gates=basis_gates
+                )
+                if optimized.pre_init is None:
+                    optimized.pre_init = PassManager()
+                optimized.pre_init.append(OptimizeToffoliPairs(basis_gates=basis_gates))
 
-        result = optimized.run(circuit)
-        self.assertLess(result.count_ops()["cx"], default.run(circuit).count_ops()["cx"])
-        self.assertTrue(Operator(result).equiv(circuit))
+                result = optimized.run(circuit)
+                self.assertLess(result.count_ops()["cx"], default.run(circuit).count_ops()["cx"])
+                self.assertTrue(Operator(result).equiv(circuit))
 
 
 if __name__ == "__main__":

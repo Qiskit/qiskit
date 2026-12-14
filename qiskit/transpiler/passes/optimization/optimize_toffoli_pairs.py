@@ -106,14 +106,18 @@ class OptimizeToffoliPairs(TransformationPass):
     Pairs beyond these limits are left unchanged.
 
     The pass is not part of the preset pass managers.  It has to run before Toffoli gates
-    are decomposed, which can be done in the ``pre_init`` stage:
+    are decomposed, which can be done in the ``pre_init`` stage.  The pass is appended to
+    that stage, because the stage usually holds checks that have to be kept.  The stage is
+    ``None`` in some preset pass managers, such as the ones for a Clifford+T basis:
 
     .. code-block:: python
 
-        from qiskit.transpiler import generate_preset_pass_manager
+        from qiskit.transpiler import PassManager, generate_preset_pass_manager
         from qiskit.transpiler.passes import OptimizeToffoliPairs
 
         pass_manager = generate_preset_pass_manager(optimization_level=2, backend=backend)
+        if pass_manager.pre_init is None:
+            pass_manager.pre_init = PassManager()
         pass_manager.pre_init.append(OptimizeToffoliPairs(target=backend.target))
     """
 
