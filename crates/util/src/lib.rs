@@ -96,7 +96,7 @@ pub mod ptr {
         ///
         /// These are abstracted away for users with the [`as_u64`](Self::as_u64) and
         /// [`as_ptr`](Self::as_ptr) methods, along with their corresponding `from_*` methods.
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Debug)]
         #[repr(transparent)]
         pub struct Ptr64<T>(*mut T);
         impl<T> Ptr64<T> {
@@ -131,7 +131,7 @@ pub mod ptr {
         // The documentation isn't duplicated here because, in practice, we'll always be developing
         // and building documentation on 64-bit platforms.
 
-        #[derive(Clone, Copy, Debug)]
+        #[derive(Debug)]
         pub struct Ptr64<T> {
             pad: u32,
             ptr: *mut T,
@@ -165,6 +165,13 @@ pub mod ptr {
     compile_error! { "Qiskit only supports 32- and 64-bit pointer widths." }
 
     pub use impl_::*;
+    // Manual `impl`s of `Copy`/`Clone` because derived ones insert spurious `T: Copy` (etc) bounds.
+    impl<T> Copy for Ptr64<T> {}
+    impl<T> Clone for Ptr64<T> {
+        fn clone(&self) -> Self {
+            *self
+        }
+    }
     impl<T> From<u64> for Ptr64<T> {
         fn from(val: u64) -> Self {
             Self::from_u64(val)
