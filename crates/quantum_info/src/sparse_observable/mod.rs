@@ -4337,6 +4337,10 @@ impl<'py> IntoPyObject<'py> for SparseObservable {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <PySparseObservable as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         PySparseObservable::from(self).into_pyobject(py)
     }

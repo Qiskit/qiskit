@@ -57,6 +57,8 @@ use numpy::{PyArray1, PyReadonlyArray2, ToPyArray};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 #[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict, PyFloat, PyInt, PyTuple, PyType};
 #[cfg(feature = "py")]
@@ -105,6 +107,13 @@ impl<'py> IntoPyObject<'py> for &Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    // This is `ParameterValueType` in Python space.
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Param::Float(value) => value.into_bound_py_any(py),
@@ -124,6 +133,9 @@ impl<'py> IntoPyObject<'py> for Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <&Param as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         (&self).into_pyobject(py)
     }
@@ -132,6 +144,13 @@ impl<'py> IntoPyObject<'py> for Param {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Param {
     type Error = ::std::convert::Infallible;
+
+    // This is `ParameterValueType` in Python space.  `Param::Obj` is not part of the hint.
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
 
     fn extract(b: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         Ok(if let Ok(py_expr) = b.extract::<PyParameterExpression>() {

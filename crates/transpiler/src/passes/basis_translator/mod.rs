@@ -659,8 +659,8 @@ fn param_expr_assignment(
     param_obj: &ParameterExpression,
     parameter_map: &HashMap<Symbol, Param>,
 ) -> Result<ParameterExpression, ParameterError> {
-    let mut subs_map: HashMap<Symbol, ParameterExpression> = HashMap::new();
-    let mut bind_map: HashMap<&Symbol, Value> = HashMap::new();
+    let mut subs_map = IndexMap::default();
+    let mut bind_map = IndexMap::default();
     for key in param_obj.iter_symbols() {
         match &parameter_map[key].clone() {
             Param::ParameterExpression(val) => {

@@ -17,6 +17,7 @@ import unittest
 import qk_smoke
 
 import qiskit
+from qiskit.dagcircuit import DAGCircuit
 from qiskit import capi
 
 
@@ -38,6 +39,20 @@ class TestCAPIExtension(unittest.TestCase):
         qc.cx(0, 1)
         qc.cx(1, 2)
         self.assertEqual(qk_smoke.num_instructions(qc._data), 3)
+
+    def test_dag_to_python(self):
+        """Test that we get a bonafide ``DAGCircuit`` out of the extension."""
+        dag = qk_smoke.bell_dag()
+        self.assertIsInstance(dag, DAGCircuit)
+        self.assertEqual([inst.name for inst in dag.topological_op_nodes()], ["h", "cx"])
+
+    def test_dag_borrow_from_python(self):
+        """Test that C can read a DAG built in Python."""
+        qc = qiskit.QuantumCircuit(3)
+        qc.h(0)
+        qc.cx(0, 1)
+        qc.cx(1, 2)
+        self.assertEqual(qk_smoke.num_instructions_dag(qc.to_dag()), 3)
 
 
 if __name__ == "__main__":

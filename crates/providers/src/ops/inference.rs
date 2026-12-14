@@ -107,10 +107,11 @@ fn check_accepts(dtype: DType, accepts: Accepts) -> Result<(), MathOpError> {
 /// Return the dtype a cast from `from` to `to` produces.
 ///
 /// This is the evaluation-time counterpart of [`cast`]. Every cast is supported except from a
-/// complex dtype to a real one, and any cast involving a [`DType::Key`], which is opaque.
+/// complex dtype to a real one, and any cast involving a dtype outside the promotion lattice, such
+/// as [`DType::Key`] or [`DType::Pauli`].
 pub(super) fn cast_dtype(from: DType, to: DType) -> Result<DType, MathOpError> {
     let complex = |dtype| matches!(dtype, DType::C64 | DType::C128);
-    if (complex(from) && !complex(to)) || from.prng_kind().is_some() || to.prng_kind().is_some() {
+    if (complex(from) && !complex(to)) || !promotable(from) || !promotable(to) {
         return Err(MathOpError::UnsupportedCast { from, to });
     }
     Ok(to)
@@ -281,6 +282,18 @@ mod test {
             assert!(matches!(
                 cast_dtype(from, to).unwrap_err(),
                 MathOpError::UnsupportedCast { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn test_pauli_is_not_promoteable() {
+        let pauli_type = ty(DType::Pauli, &[3]);
+        let f64_type = ty(DType::F64, &[3]);
+        for (lhs, rhs) in [(&pauli_type, &f64_type), (&f64_type, &pauli_type)] {
+            assert!(matches!(
+                elementwise_binary(lhs, rhs, promotable).unwrap_err(),
+                MathOpError::NoPromotion { .. }
             ));
         }
     }

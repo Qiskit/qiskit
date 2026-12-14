@@ -179,6 +179,9 @@ impl<'py> IntoPyObject<'py> for Vf2PassReturn {
     type Output = <Self::Target as IntoPyObject<'py>>::Output;
     type Error = <Self::Target as IntoPyObject<'py>>::Error;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <VF2PassReturn as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         VF2PassReturn(self).into_pyobject(py)
     }
@@ -285,6 +288,14 @@ fn build_average_error_map(target: &Target) -> Option<ErrorMap> {
         }
         for index in coupling.node_indices() {
             let qubit = PhysicalQubit::new(index.index() as u32);
+            if target
+                .operation_names_for_qargs(&[qubit])
+                .map_or(0, |names| names.len())
+                == 0
+            {
+                // Skip qubits with no 1q operations.
+                continue;
+            }
             let degree = coupling.neighbors(index).count();
             error_map
                 .error_map
@@ -296,8 +307,8 @@ fn build_average_error_map(target: &Target) -> Option<ErrorMap> {
             let QargsRef::Concrete(&[left, right]) = qargs.as_ref() else {
                 continue;
             };
-            let avg =
-                0.5 * (error_map.error_map[&[left, left]] + error_map.error_map[&[right, right]]);
+            let error_1q = |q| *error_map.error_map.get(&[q, q]).unwrap_or(&f64::INFINITY);
+            let avg = 0.5 * (error_1q(left) + error_1q(right));
             error_map.error_map.entry([left, right]).insert(avg);
         }
     }
