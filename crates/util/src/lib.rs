@@ -86,7 +86,7 @@ pub mod ptr {
 
         /// A wrapper around a pointer that guarantees a 64-bit size, even on 32-bit platforms,
         /// while maintaining the actual `*mut T` type internally for Miri provenance tracking.
-        /// This type does not remember why type was stored; it is equivalent to a `union`, not an
+        /// This type does not remember which type was stored; it is equivalent to a `union`, not an
         /// `enum`.  It is up to the user of this type to track the information, typically by using
         /// pointer-tagging in the least-significant bits.
         ///

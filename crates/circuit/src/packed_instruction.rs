@@ -95,7 +95,7 @@ unsafe impl ::bytemuck::NoUninit for PackedOperationType {}
 ///
 /// including all ownership semantics, except it bit-packs the enumeration into 64 bits.
 ///
-/// The inner [PackedOperationInner] is guaranteed to be 64 bits, regardless of the pointer width of
+/// The inner object is guaranteed to be 64 bits wide, regardless of the pointer width of
 /// the platform, but we implement it with a pointer stored explicitly internally so that we can
 /// verify the provenance of our pointers through Miri.
 ///
