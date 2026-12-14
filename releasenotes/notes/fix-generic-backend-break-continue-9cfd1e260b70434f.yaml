@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    :class:`.GenericBackendV2` now registers :class:`.BreakLoopOp` and
+    :class:`.ContinueLoopOp` with their correct instruction names
+    (``"break_loop"`` and ``"continue_loop"``) when ``control_flow=True``,
+    fixing `#17724 <https://github.com/Qiskit/qiskit/issues/17724>`__.
