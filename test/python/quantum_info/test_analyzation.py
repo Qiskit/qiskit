@@ -99,6 +99,24 @@ class TestAnalyzation(QiskitTestCase):
         self.assertAlmostEqual(mean_zi, 0, places=1)
         self.assertAlmostEqual(mean_iz, 0, places=1)
 
+    def test_average_data_multiple_registers(self):
+        """Test average_data for counts from a circuit with several classical registers."""
+        qr = QuantumRegister(2)
+        cr0 = ClassicalRegister(1)
+        cr1 = ClassicalRegister(1)
+        qc = QuantumCircuit(qr, cr0, cr1)
+        qc.x(qr[1])
+        qc.measure(qr[0], cr0[0])
+        qc.measure(qr[1], cr1[0])
+        backend = BasicSimulator()
+        result = backend.run(qc, shots=100).result()
+        counts = result.get_counts(qc)
+        self.assertEqual(counts, {"1 0": 100})
+        mean_zi = average_data(counts, {"00": 1, "01": 1, "10": -1, "11": -1})
+        mean_iz = average_data(counts, [1, -1, 1, -1])
+        self.assertEqual(mean_zi, -1)
+        self.assertEqual(mean_iz, 1)
+
     def test_make_dict_observable(self):
         """Test make_dict_observable."""
         list_in = [1, 1, -1, -1]

@@ -42,6 +42,9 @@ def average_data(counts: dict, observable: dict | np.ndarray | list) -> float:
     temp = 0
     tot = sum(counts.values())
     for key, count in counts.items():
+        if key not in observable:
+            # Outcomes of circuits with several classical registers have a space between registers.
+            key = key.replace(" ", "")
         if key in observable:
             temp += count * observable[key] / tot
     return temp
