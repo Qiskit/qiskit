@@ -81,8 +81,15 @@ impl Automorphism {
     }
 
     /// True if this shift is one of the twelve native operations of the bicycle architecture.
-    pub fn is_native(&self) -> bool {
-        NATIVE_SHIFTS.contains(&(self.x, self.y))
+    pub const fn is_native(&self) -> bool {
+        let mut i = 0;
+        while i < NATIVE_SHIFTS.len() {
+            if NATIVE_SHIFTS[i].0 == self.x && NATIVE_SHIFTS[i].1 == self.y {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The inverse automorphism.
@@ -122,32 +129,21 @@ impl Automorphism {
 /// `NATIVE_SHIFTS` order is used.
 static SHIFT_DECOMPOSITIONS: [Option<(u8, u8, u8, u8)>; 36] = build_decompositions();
 
-const fn is_native_shift(x: u8, y: u8) -> bool {
-    let mut i = 0;
-    while i < NATIVE_SHIFTS.len() {
-        if NATIVE_SHIFTS[i].0 == x && NATIVE_SHIFTS[i].1 == y {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 const fn build_decompositions() -> [Option<(u8, u8, u8, u8)>; 36] {
     let mut out = [None; 36];
     let mut x = 0;
     while x < SHIFT_ORDER {
         let mut y = 0;
         while y < SHIFT_ORDER {
-            if !(is_native_shift(x, y) || x == 0 && y == 0) {
+            let shift = Automorphism { x, y };
+            if !(shift.is_native() || shift.is_identity()) {
                 let mut i = 0;
                 while i < NATIVE_SHIFTS.len() {
                     let (x1, y1) = NATIVE_SHIFTS[i];
                     let x2 = (x + SHIFT_ORDER - x1) % SHIFT_ORDER;
                     let y2 = (y + SHIFT_ORDER - y1) % SHIFT_ORDER;
-                    if is_native_shift(x2, y2) {
-                        out[x as usize * SHIFT_ORDER as usize + y as usize] =
-                            Some((x1, y1, x2, y2));
+                    if (Automorphism { x: x2, y: y2 }).is_native() {
+                        out[shift.index()] = Some((x1, y1, x2, y2));
                         break;
                     }
                     i += 1;
