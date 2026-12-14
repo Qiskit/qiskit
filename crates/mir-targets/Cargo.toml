@@ -22,3 +22,6 @@ thiserror.workspace = true
 
 [[example]]
 name = "bb_table_histogram"
+
+[[example]]
+name = "bb_table_chain"
