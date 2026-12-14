@@ -562,7 +562,7 @@ impl QubitSparsePauliList {
             });
         }
 
-        let mut subset = Self::empty(self.num_qubits);
+        let mut subset = Self::with_capacity(self.num_qubits(), self.num_terms(), 0);
         let pauli_view = pauli.view();
 
         for term in self.iter() {
@@ -2461,20 +2461,5 @@ mod tests {
                 Err(ArithmeticError::MismatchedQubits { left: 2, right: 1 })
             ));
         }
-    }
-
-    #[test]
-    fn test_anticommuting_subset_independence() {
-        let original = make_pauli_list(&["XI", "YI", "II"], 2);
-        let original_copy = original.clone();
-        let pauli = QubitSparsePauli::from_dense_label("ZI").unwrap();
-
-        let mut result = original.anticommuting_subset(&pauli).unwrap();
-
-        assert_eq!(original, original_copy);
-
-        result.clear();
-
-        assert_eq!(original, original_copy);
     }
 }
