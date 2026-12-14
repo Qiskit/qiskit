@@ -263,3 +263,383 @@ fn barrier_instruction(n: u32, empty_clbits: &[Clbit]) -> Instruction {
         empty_clbits.to_vec(),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::custom_operation::pauli_evolution::PauliEvolution;
+    use approx::assert_abs_diff_eq;
+    use ndarray::Array2;
+    use num_complex::c64;
+    use qiskit_circuit::parameter_table::ParameterUuid;
+
+    /// Construct an observable from a single dense term.
+    fn observable(label: &str, coefficient: f64) -> SparseObservable {
+        let mut obs = SparseObservable::zero(label.len() as u32);
+        obs.add_dense_label(label, c64(coefficient, 0.0)).unwrap();
+        obs
+    }
+
+    /// Bind numerical values to the circuit's existing symbolic parameters.
+    ///
+    /// Resolve parameters by name and identity rather than assuming an
+    /// alphabetical ordering of beta and gamma.
+    fn bind_parameters(circuit: &mut CircuitData, bindings: &[(&str, f64)]) {
+        assert_eq!(circuit.parameters().len(), bindings.len());
+
+        let mut values = vec![Param::Float(0.0); bindings.len()];
+        let mut assigned = vec![false; bindings.len()];
+
+        for &(name, value) in bindings {
+            let symbol = circuit
+                .parameter_by_name(name)
+                .unwrap_or_else(|| panic!("Missing parameter {name}"));
+
+            let uuid = ParameterUuid::from_symbol(symbol);
+
+            let index = circuit
+                .parameters()
+                .iter()
+                .position(|candidate| ParameterUuid::from_symbol(candidate) == uuid)
+                .expect("Parameter must be tracked by the circuit");
+
+            assert!(!assigned[index], "Duplicate binding for {name}");
+
+            values[index] = Param::Float(value);
+            assigned[index] = true;
+        }
+
+        assert!(assigned.iter().all(|&value| value));
+
+        circuit.assign_parameters_from_slice(&values).unwrap();
+
+        assert!(circuit.parameters().is_empty());
+    }
+
+    /// Verify a numerical rotation and its qubit operands.
+    fn assert_rotation(
+        circuit: &CircuitData,
+        index: usize,
+        expected_gate: StandardGate,
+        expected_angle: f64,
+        expected_qubits: &[Qubit],
+    ) {
+        let inst = circuit.iter().nth(index).unwrap();
+
+        assert_eq!(inst.op.standard_gate(), expected_gate);
+
+        assert_eq!(circuit.qargs_interner().get(inst.qubits), expected_qubits);
+
+        match inst.params_view() {
+            [Param::Float(angle)] => {
+                assert_abs_diff_eq!(*angle, expected_angle, epsilon = 1e-10);
+            }
+            params => {
+                panic!("Expected a single numerical angle, got {params:?}");
+            }
+        }
+    }
+
+    /// Retrieve the numerical global phase of a bound circuit.
+    fn numerical_global_phase(circuit: &CircuitData) -> f64 {
+        match circuit.global_phase() {
+            Param::Float(phase) => *phase,
+            phase => panic!("Expected a numerical global phase, got {phase:?}"),
+        }
+    }
+
+    /// Compute the complete unitary of a bound single-qubit circuit.
+    ///
+    /// This includes the circuit's global phase and multiplies
+    /// instruction matrices in circuit execution order.
+    fn single_qubit_unitary(circuit: &CircuitData) -> Array2<Complex64> {
+        assert_eq!(circuit.num_qubits(), 1);
+        assert!(circuit.parameters().is_empty());
+
+        let mut unitary = Array2::<Complex64>::eye(2);
+
+        for inst in circuit.iter() {
+            assert_eq!(circuit.qargs_interner().get(inst.qubits), &[Qubit(0)]);
+
+            let gate_matrix = inst
+                .op
+                .standard_gate()
+                .matrix(inst.params_view())
+                .expect("Expected a numerical standard-gate matrix");
+
+            unitary = gate_matrix.dot(&unitary);
+        }
+
+        let phase = numerical_global_phase(circuit);
+        let phase_factor = c64(phase.cos(), phase.sin());
+
+        unitary.mapv(|value| value * phase_factor)
+    }
+
+    /// Compute an exact Hamiltonian evolution using the native
+    /// PauliEvolution matrix implementation.
+    fn reference_evolution(obs: &SparseObservable, time: f64) -> Array2<Complex64> {
+        PauliEvolution::new(obs.clone(), Param::Float(time))
+            .unwrap()
+            .to_matrix()
+            .unwrap()
+    }
+
+    #[test]
+    fn test_qaoa_default_mixer_rotation_angles() {
+        let cost = observable("Z", 1.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_eq!(circuit.num_qubits(), 1);
+        assert_eq!(circuit.iter().len(), 3);
+
+        assert_eq!(
+            circuit.iter().next().unwrap().op.standard_gate(),
+            StandardGate::H
+        );
+
+        assert_rotation(&circuit, 1, StandardGate::RZ, 1.2, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RX, 0.6, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_custom_mixer_rotation_angles() {
+        let cost = observable("Z", 1.5);
+        let mixer = observable("Y", 0.75);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, Some(&mixer)).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_eq!(circuit.iter().len(), 3);
+
+        assert_rotation(&circuit, 1, StandardGate::RZ, 1.2, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RY, 0.45, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_multiple_repetition_parameters() {
+        let cost = observable("Z", 1.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 2, false, None).unwrap();
+
+        assert_eq!(circuit.parameters().len(), 4);
+
+        bind_parameters(
+            &mut circuit,
+            &[("γ[0]", 0.4), ("β[0]", 0.3), ("γ[1]", -0.2), ("β[1]", 0.7)],
+        );
+
+        assert_eq!(circuit.iter().len(), 5);
+
+        assert_rotation(&circuit, 1, StandardGate::RZ, 1.2, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RX, 0.6, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 3, StandardGate::RZ, -0.6, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 4, StandardGate::RX, 1.4, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_negative_cost_coefficient() {
+        let cost = observable("Z", -0.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_rotation(&circuit, 1, StandardGate::RZ, -0.4, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RX, 0.6, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_two_qubit_cost() {
+        let cost = observable("ZZ", 1.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        assert_eq!(circuit.num_qubits(), 2);
+        assert_eq!(circuit.parameters().len(), 2);
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_eq!(circuit.iter().len(), 5);
+
+        let mut instructions = circuit.iter();
+
+        for qubit in [Qubit(0), Qubit(1)] {
+            let inst = instructions.next().unwrap();
+
+            assert_eq!(inst.op.standard_gate(), StandardGate::H);
+
+            assert_eq!(circuit.qargs_interner().get(inst.qubits), &[qubit]);
+        }
+
+        assert_rotation(&circuit, 2, StandardGate::RZZ, 1.2, &[Qubit(0), Qubit(1)]);
+
+        assert_rotation(&circuit, 3, StandardGate::RX, 0.6, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 4, StandardGate::RX, 0.6, &[Qubit(1)]);
+    }
+
+    #[test]
+    fn test_qaoa_identity_cost_global_phase() {
+        let cost = observable("I", 1.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        assert_eq!(circuit.parameters().len(), 2);
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_eq!(circuit.iter().len(), 2);
+
+        assert_rotation(&circuit, 1, StandardGate::RX, 0.6, &[Qubit(0)]);
+
+        let phase = numerical_global_phase(&circuit);
+
+        // Compare phases modulo 2π.
+        assert_abs_diff_eq!(phase.cos(), (-0.6_f64).cos(), epsilon = 1e-10);
+
+        assert_abs_diff_eq!(phase.sin(), (-0.6_f64).sin(), epsilon = 1e-10);
+    }
+
+    #[test]
+    fn test_qaoa_identity_phase_accumulation() {
+        let cost = observable("I", 1.5);
+
+        let mut circuit = qaoa_ansatz(&cost, 2, false, None).unwrap();
+
+        bind_parameters(
+            &mut circuit,
+            &[("γ[0]", 0.4), ("β[0]", 0.3), ("γ[1]", 0.7), ("β[1]", -0.2)],
+        );
+
+        assert_eq!(circuit.iter().len(), 3);
+
+        let expected_phase = -1.5_f64 * (0.4 + 0.7);
+        let phase = numerical_global_phase(&circuit);
+
+        assert_abs_diff_eq!(phase.cos(), expected_phase.cos(), epsilon = 1e-10);
+
+        assert_abs_diff_eq!(phase.sin(), expected_phase.sin(), epsilon = 1e-10);
+
+        assert_rotation(&circuit, 1, StandardGate::RX, 0.6, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RX, -0.4, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_noncommuting_cost_term_order() {
+        let mut cost = SparseObservable::zero(1);
+
+        cost.add_dense_label("X", c64(0.5, 0.0)).unwrap();
+        cost.add_dense_label("Z", c64(1.5, 0.0)).unwrap();
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        assert_eq!(circuit.iter().len(), 4);
+
+        assert_rotation(&circuit, 1, StandardGate::RX, 0.4, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 2, StandardGate::RZ, 1.2, &[Qubit(0)]);
+
+        assert_rotation(&circuit, 3, StandardGate::RX, 0.6, &[Qubit(0)]);
+    }
+
+    #[test]
+    fn test_qaoa_default_mixer_unitary() {
+        let cost = observable("Z", 1.5);
+        let mixer = observable("X", 1.0);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        let actual = single_qubit_unitary(&circuit);
+
+        let h = StandardGate::H.matrix(&[]).unwrap();
+        let cost_evolution = reference_evolution(&cost, 0.4);
+        let mixer_evolution = reference_evolution(&mixer, 0.3);
+
+        let expected = mixer_evolution.dot(&cost_evolution).dot(&h);
+
+        assert_abs_diff_eq!(actual, expected, epsilon = 1e-8);
+    }
+
+    #[test]
+    fn test_qaoa_projector_cost_unitary() {
+        let cost = observable("+", 1.0);
+        let mixer = observable("Y", 0.75);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, Some(&mixer)).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        let actual = single_qubit_unitary(&circuit);
+
+        let h = StandardGate::H.matrix(&[]).unwrap();
+        let cost_evolution = reference_evolution(&cost, 0.4);
+        let mixer_evolution = reference_evolution(&mixer, 0.3);
+
+        let expected = mixer_evolution.dot(&cost_evolution).dot(&h);
+
+        assert_abs_diff_eq!(actual, expected, epsilon = 1e-8);
+    }
+
+    #[test]
+    fn test_qaoa_identity_cost_unitary() {
+        let cost = observable("I", 1.5);
+        let mixer = observable("X", 1.0);
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        let actual = single_qubit_unitary(&circuit);
+
+        let h = StandardGate::H.matrix(&[]).unwrap();
+        let cost_evolution = reference_evolution(&cost, 0.4);
+        let mixer_evolution = reference_evolution(&mixer, 0.3);
+
+        let expected = mixer_evolution.dot(&cost_evolution).dot(&h);
+
+        assert_abs_diff_eq!(actual, expected, epsilon = 1e-8);
+    }
+
+    #[test]
+    fn test_qaoa_noncommuting_cost_unitary() {
+        let mut cost = SparseObservable::zero(1);
+
+        cost.add_dense_label("X", c64(0.5, 0.0)).unwrap();
+        cost.add_dense_label("Z", c64(1.5, 0.0)).unwrap();
+
+        let mut circuit = qaoa_ansatz(&cost, 1, false, None).unwrap();
+
+        bind_parameters(&mut circuit, &[("γ[0]", 0.4), ("β[0]", 0.3)]);
+
+        let actual = single_qubit_unitary(&circuit);
+
+        let x_term = observable("X", 0.5);
+        let z_term = observable("Z", 1.5);
+        let mixer = observable("X", 1.0);
+
+        let h = StandardGate::H.matrix(&[]).unwrap();
+
+        let expected = reference_evolution(&mixer, 0.3)
+            .dot(&reference_evolution(&z_term, 0.4))
+            .dot(&reference_evolution(&x_term, 0.4))
+            .dot(&h);
+
+        assert_abs_diff_eq!(actual, expected, epsilon = 1e-8);
+    }
+}
