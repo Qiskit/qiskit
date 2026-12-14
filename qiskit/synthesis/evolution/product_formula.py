@@ -186,8 +186,13 @@ class ProductFormula(EvolutionSynthesis):
         num_paulis = len(pauli_rotations)
         for i, pauli_rotation in enumerate(pauli_rotations):
             if self._atomic_evolution is not None:
-                # use the user-provided evolution with a global operator
-                operator = SparseObservable.from_sparse_list([pauli_rotation], num_qubits)
+                # use the user-provided evolution with a global operator. The coefficient of the
+                # Pauli rotation is the RZ rotation angle, which is twice the evolution time
+                # times the operator coefficient, hence we divide by 2
+                pauli_string, qubits, coeff = pauli_rotation
+                operator = SparseObservable.from_sparse_list(
+                    [(pauli_string, qubits, coeff / 2)], num_qubits
+                )
                 self.atomic_evolution(circuit, operator, time=1)  # time is inside the Pauli coeff
 
             else:  # this means self._wrap is True
