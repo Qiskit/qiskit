@@ -103,7 +103,6 @@ functions. All functions in that module are also importable directly from
 Analysis
 =========
 
-.. autofunction:: average_data
 .. autofunction:: hellinger_distance
 .. autofunction:: hellinger_fidelity
 
