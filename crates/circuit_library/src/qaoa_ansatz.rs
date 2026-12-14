@@ -16,12 +16,14 @@
 //! [`SparseObservable`].
 //!
 //! The circuit is constructed as:
+//!
 //! 1. Initial state preparation using Hadamard gates on all qubits,
-//!    producing `|+>^{⊗n}`,
+//!    producing `|+>^{⊗n}`.
 //! 2. `reps` alternating applications of:
 //!    - cost evolution `exp(-i * γ_k * C)`
 //!    - mixer evolution `exp(-i * β_k * B)`
-//! The initial state is the maximum eigenstate of the default X mixer.
+//!
+//! The initial state is the maximum-eigenvalue eigenstate of the default X mixer.
 //! When using a custom mixer, the initial state remains unchanged.
 //!
 //! Cost and optional custom mixer evolutions are compiled term-by-term using
@@ -84,7 +86,9 @@ pub enum QaoaError {
 
 /// Construct a *parameterized* QAOA ansatz circuit (parameters created internally).
 ///
-/// The circuit is returned with symbolic parameters `γ[k]` and `β[k]` for `k = 0..reps-1`.
+/// Independent symbolic parameters `γ[k]` and `β[k]` are generated for each
+/// repetition. Parameters that are not used by the resulting circuit,
+/// for example due to zero-valued observables, may be absent.
 pub fn qaoa_ansatz(
     cost: &SparseObservable,
     reps: usize,

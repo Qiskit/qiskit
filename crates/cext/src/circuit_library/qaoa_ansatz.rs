@@ -18,26 +18,38 @@ use qiskit_quantum_info::sparse_observable::SparseObservable;
 /// @ingroup QkCircuitLibrary
 /// Build a parameterized QAOA ansatz circuit for a given cost Hamiltonian.
 ///
-/// The circuit contains symbolic parameters for the cost and mixer evolutions
-/// in each repetition.
+/// The circuit alternates cost and mixer evolution blocks for the
+/// specified number of repetitions. Independent symbolic parameters
+/// are generated for the cost and mixer evolutions in each repetition.
+/// Parameters that are not used by the resulting circuit, for example
+/// due to zero-valued observables, may be absent.
 ///
 /// The initial state is prepared by applying Hadamard gates to all qubits.
-/// This prepares the maximum eigenstate of the default mixer, which is the
-/// sum of single-qubit Pauli-X operators.
+/// This is an eigenstate corresponding to the largest eigenvalue of the
+/// default mixer, which is the sum of single-qubit Pauli-X operators.
 ///
 /// When a custom mixer is supplied, the initial state is not automatically
 /// adapted to that mixer.
+///
+/// The cost and mixer observables must have real coefficients. Pauli and
+/// projector terms supported by the underlying sparse-observable evolution
+/// synthesis are accepted.
+///
+/// Evolution blocks are constructed by applying individual term evolutions
+/// in observable iteration order. This is exact for commuting terms and
+/// corresponds to a first-order product formula for noncommuting terms.
 ///
 /// The cost and mixer observables are borrowed for the duration of this call.
 /// The caller retains ownership of both observables.
 ///
 /// @param cost The cost Hamiltonian. A NULL pointer causes the function to return NULL.
 /// @param reps Number of QAOA repetitions. Must be at least 1.
-/// @param insert_barriers Whether to insert barriers between evolution blocks.
+/// @param insert_barriers Whether to insert barriers between cost and mixer
+///        evolution blocks and between consecutive repetitions.
 /// @param mixer Optional mixer Hamiltonian. May be NULL to use the default X mixer.
 ///
 /// @return A newly allocated QkCircuit on success, which the caller must free
-///         using qk_circuit_free. Returns NULL if the cost is NULL, reps is zero,
+///         using :c:func:`qk_circuit_free`. Returns NULL if the cost is NULL, reps is zero,
 ///         either observable contains non-real coefficients, the cost and mixer
 ///         have different qubit counts, or circuit construction fails.
 ///
