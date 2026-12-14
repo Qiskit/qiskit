@@ -18,9 +18,13 @@ from collections import defaultdict
 from functools import cache
 
 from qiskit._accelerate.inverse_cancellation import run_inverse_cancellation_standard_gates
+from qiskit.circuit import QuantumRegister
+from qiskit.circuit.equivalence_library import SessionEquivalenceLibrary
 from qiskit.circuit.library import CXGate, RCCXGate
 from qiskit.dagcircuit import DAGCircuit
 from qiskit.transpiler.basepasses import TransformationPass
+from qiskit.transpiler.exceptions import TranspilerError
+from qiskit.transpiler.passes.basis import BasisTranslator
 from qiskit.transpiler.target import Target
 
 # The proofs reason about three kinds of standard gates, which are identified by name.
@@ -75,6 +79,8 @@ class OptimizeToffoliPairs(TransformationPass):
          ccx(a, b, t); rz(theta, t); ccx(a, b, t)   ->   rccx(a, b, t); rz(theta, t); rccx(a, b, t)
 
     Every rewrite preserves the unitary of the circuit exactly, including its global phase.
+    When a basis is specified, the pass introduces a CX or RCCX gate only if it is in
+    the basis or :class:`.BasisTranslator` can translate it using the session equivalences.
 
     The proofs cover a limited set of gates, so the pass can miss a rewrite or settle for a
     weaker one.  The first two rewrites are proved only if the gates of the gap that
@@ -92,7 +98,7 @@ class OptimizeToffoliPairs(TransformationPass):
     leftovers such as two consecutive Hadamard gates would hide a pair.  A circuit with
     fewer than two Toffoli gates is returned unchanged.
 
-    The search is bounded so that the running time stays linear in the size of the circuit.
+    The work spent searching for pairs is linear in the size of the circuit.
     Each Toffoli gate is tried against the two most recent unmatched Toffoli gates on its
     qubits, and a proof involves at most 12 qubits.  A gap holds at most 1,024 gates, and
     the search stops after visiting 64 gap gates per gate in the circuit.  Gaps are measured
@@ -104,11 +110,11 @@ class OptimizeToffoliPairs(TransformationPass):
 
     .. code-block:: python
 
-        from qiskit.transpiler import PassManager, generate_preset_pass_manager
+        from qiskit.transpiler import generate_preset_pass_manager
         from qiskit.transpiler.passes import OptimizeToffoliPairs
 
         pass_manager = generate_preset_pass_manager(optimization_level=2, backend=backend)
-        pass_manager.pre_init = PassManager([OptimizeToffoliPairs(target=backend.target)])
+        pass_manager.pre_init.append(OptimizeToffoliPairs(target=backend.target))
     """
 
     def __init__(
@@ -126,7 +132,27 @@ class OptimizeToffoliPairs(TransformationPass):
         super().__init__()
         if target is not None:
             basis_gates = target.operation_names
-        self._use_rccx = basis_gates is None or "ccx" not in basis_gates
+        self._basis_gates = frozenset(basis_gates or ())
+
+    def _can_use(self, name):
+        """Check a replacement against the basis before layout, using gate names only."""
+        if not self._basis_gates:
+            return True
+        if name == "rccx" and "ccx" in self._basis_gates:
+            return False
+        if name in self._basis_gates:
+            return True
+
+        # A basis that can implement CCX need not be able to implement CX or RCCX.
+        gate = _REPLACEMENTS[name]
+        probe = DAGCircuit()
+        probe.add_qreg(QuantumRegister(gate.num_qubits, "q"))
+        probe.apply_operation_back(gate, probe.qubits)
+        try:
+            BasisTranslator(SessionEquivalenceLibrary, self._basis_gates).run(probe)
+        except TranspilerError:
+            return False
+        return True
 
     def run(self, dag: DAGCircuit) -> DAGCircuit:
         """Run the OptimizeToffoliPairs pass on ``dag``.
@@ -139,6 +165,9 @@ class OptimizeToffoliPairs(TransformationPass):
         """
         if dag.count_ops(recurse=False).get("ccx", 0) < 2:
             return dag
+        # Custom gates can also be named "ccx".
+        if sum(node.is_standard_gate() for node in dag.named_nodes("ccx")) < 2:
+            return dag
         run_inverse_cancellation_standard_gates(dag)
 
         nodes = list(dag.topological_op_nodes())
@@ -150,7 +179,9 @@ class OptimizeToffoliPairs(TransformationPass):
             )
             for node in nodes
         ]
-        rewrites = _find_rewrites(gates, self._use_rccx)
+        # Probe each replacement at most once per run. Session equivalences can change
+        # between runs of the same pass.
+        rewrites = _find_rewrites(gates, cache(self._can_use))
         if not rewrites:
             return dag
 
@@ -164,7 +195,7 @@ class OptimizeToffoliPairs(TransformationPass):
         return out
 
 
-def _find_rewrites(gates, use_rccx):
+def _find_rewrites(gates, can_use):
     """Pair up Toffoli gates and return ``{index: replacement}`` for the rewritten ones.
 
     ``gates`` lists the circuit in topological order as ``(name, qubits)`` tuples, where
@@ -196,7 +227,7 @@ def _find_rewrites(gates, use_rccx):
                 return rewrites
             budget -= work
             gap = [gate for gate in gates[first + 1 : second] if gate is not _REMOVED]
-            replacements = _rewrite_pair(gap, *controls, target, use_rccx)
+            replacements = _rewrite_pair(gap, *controls, target, can_use)
             if replacements is not None:
                 candidates.remove(first)
                 for index, replacement in zip((first, second), replacements):
@@ -208,7 +239,7 @@ def _find_rewrites(gates, use_rccx):
     return rewrites
 
 
-def _rewrite_pair(gap, a, b, t, use_rccx):
+def _rewrite_pair(gap, a, b, t, can_use):
     """Return the replacements of two ``ccx(a, b, t)`` gates that surround ``gap``.
 
     The result is ``None`` if no rewrite applies.  Otherwise it holds the replacement of
@@ -227,9 +258,9 @@ def _rewrite_pair(gap, a, b, t, use_rccx):
         if gap_in_pair == gap_alone:
             return _REMOVED, _REMOVED
         for control in (a, b):
-            if gap_in_pair == _apply([(control, t)], gap_alone, ones):
+            if gap_in_pair == _apply([(control, t)], gap_alone, ones) and can_use("cx"):
                 return _REMOVED, ("cx", (control, t))
-    if not use_rccx:
+    if not can_use("rccx"):
         return None
     # RCCX(a, b, t) is CCX(a, b, t) preceded by a diagonal gate, whose phase on a basis state
     # depends only on the values of ``a & b`` and ``a & t``.  Replacing both Toffoli gates is

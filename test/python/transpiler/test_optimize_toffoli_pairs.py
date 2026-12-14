@@ -20,7 +20,7 @@ from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 from qiskit.circuit import Parameter
 from qiskit.circuit.library import CCXGate, CXGate
 from qiskit.quantum_info import Operator
-from qiskit.transpiler import PassManager, Target, generate_preset_pass_manager
+from qiskit.transpiler import Target, generate_preset_pass_manager
 from qiskit.transpiler.passes import OptimizeToffoliPairs
 from qiskit.transpiler.passes.optimization import optimize_toffoli_pairs
 from test import QiskitTestCase
@@ -124,6 +124,22 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
         circuit.cx(3, 0)
         circuit.ccx(0, 1, 2)
         self.assert_unchanged(circuit)
+
+    def test_non_native_cx(self):
+        """A non-native CX correction is allowed if it can be translated to the basis."""
+        circuit = QuantumCircuit(3)
+        circuit.ccx(0, 1, 2)
+        circuit.x(0)
+        circuit.ccx(0, 1, 2)
+
+        expected = QuantumCircuit(3)
+        expected.x(0)
+        expected.cx(1, 2)
+        for basis, result in ((["ccx", "x"], circuit), (["ccx", "x", "h", "cz"], expected)):
+            with self.subTest(basis=basis):
+                target = Target.from_configuration(basis_gates=basis, num_qubits=3)
+                self.assert_rewritten(circuit, result, basis_gates=basis)
+                self.assert_rewritten(circuit, result, target=target)
 
     # Both Toffoli gates become RCCX gates.
 
@@ -284,8 +300,7 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
 
     def test_target_replaces_basis_gates(self):
         """The operation names of a target are used in place of the basis gates."""
-        target = Target(num_qubits=3)
-        target.add_instruction(CXGate())
+        target = Target.from_configuration(basis_gates=["cx", "h", "t", "tdg"], num_qubits=3)
         circuit = QuantumCircuit(3)
         circuit.ccx(0, 1, 2)
         circuit.t(2)
@@ -296,6 +311,19 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
         expected.t(2)
         expected.rccx(0, 1, 2)
         self.assert_rewritten(circuit, expected, basis_gates=["ccx"], target=target)
+
+    def test_basis_supports_ccx_decomposition_but_not_rccx(self):
+        """CCX has a decomposition using controlled SX that RCCX does not have."""
+        circuit = QuantumCircuit(4)
+        circuit.ccx(0, 1, 2)
+        circuit.cx(2, 3)
+        circuit.ccx(0, 1, 2)
+
+        basis = ["cx", "csx", "z", "sdg"]
+        self.assert_unchanged(circuit, basis_gates=basis)
+        pm = generate_preset_pass_manager(optimization_level=2, basis_gates=basis)
+        pm.pre_init.append(OptimizeToffoliPairs(basis_gates=basis))
+        self.assertTrue(Operator(pm.run(circuit)).equiv(circuit))
 
     # Pairs that must be left alone.
 
@@ -365,6 +393,17 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
         circuit.ccx(0, 1, 2)
         circuit.h(0)
         circuit.h(0)
+        self.assert_unchanged(circuit)
+
+    def test_custom_gate_named_ccx(self):
+        """A custom gate called ccx must not trigger inverse cancellation."""
+        custom = QuantumCircuit(1, name="ccx")
+        custom.h(0)
+        circuit = QuantumCircuit(4)
+        circuit.append(custom.to_gate(), [0])
+        circuit.ccx(0, 1, 2)
+        circuit.h(3)
+        circuit.h(3)
         self.assert_unchanged(circuit)
 
     def test_control_flow_body(self):
@@ -548,7 +587,7 @@ class TestOptimizeToffoliPairs(QiskitTestCase):
         basis_gates = ["cx", "rz", "sx", "x"]
         default = generate_preset_pass_manager(optimization_level=2, basis_gates=basis_gates)
         optimized = generate_preset_pass_manager(optimization_level=2, basis_gates=basis_gates)
-        optimized.pre_init = PassManager([OptimizeToffoliPairs(basis_gates=basis_gates)])
+        optimized.pre_init.append(OptimizeToffoliPairs(basis_gates=basis_gates))
 
         result = optimized.run(circuit)
         self.assertLess(result.count_ops()["cx"], default.run(circuit).count_ops()["cx"])

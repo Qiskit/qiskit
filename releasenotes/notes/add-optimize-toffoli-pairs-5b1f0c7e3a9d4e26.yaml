@@ -7,13 +7,15 @@ features_transpiler:
     the two Toffoli gates, the pass removes both, replaces them with a single
     :class:`.CXGate`, or replaces them with two relative-phase Toffoli gates
     (:class:`.RCCXGate`), which need half as many CX gates. Every rewrite preserves the
-    unitary of the circuit exactly, including its global phase.
+    unitary of the circuit exactly, including its global phase. When given a target
+    or basis, the pass checks that any replacement gate is native or can be translated
+    to the specified gate set.
 
     The pass is not part of the preset pass managers. It has to run before Toffoli gates
     are decomposed, for example in the ``pre_init`` stage of a preset pass manager::
 
-        from qiskit.transpiler import PassManager, generate_preset_pass_manager
+        from qiskit.transpiler import generate_preset_pass_manager
         from qiskit.transpiler.passes import OptimizeToffoliPairs
 
         pass_manager = generate_preset_pass_manager(optimization_level=2, backend=backend)
-        pass_manager.pre_init = PassManager([OptimizeToffoliPairs(target=backend.target)])
+        pass_manager.pre_init.append(OptimizeToffoliPairs(target=backend.target))
