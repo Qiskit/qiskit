@@ -1,0 +1,19 @@
+---
+features_transpiler:
+  - |
+    Added a new transpiler pass, :class:`.OptimizeToffoliPairs`, that optimizes pairs of
+    Toffoli gates (:class:`.CCXGate`) acting on the same controls and target, such as the
+    pairs that compute and uncompute an ancilla qubit. Depending on the gates between
+    the two Toffoli gates, the pass removes both, replaces them with a single
+    :class:`.CXGate`, or replaces them with two relative-phase Toffoli gates
+    (:class:`.RCCXGate`), which need half as many CX gates. Every rewrite preserves the
+    unitary of the circuit exactly, including its global phase.
+
+    The pass is not part of the preset pass managers. It has to run before Toffoli gates
+    are decomposed, for example in the ``pre_init`` stage of a preset pass manager::
+
+        from qiskit.transpiler import PassManager, generate_preset_pass_manager
+        from qiskit.transpiler.passes import OptimizeToffoliPairs
+
+        pass_manager = generate_preset_pass_manager(optimization_level=2, backend=backend)
+        pass_manager.pre_init = PassManager([OptimizeToffoliPairs(target=backend.target)])
