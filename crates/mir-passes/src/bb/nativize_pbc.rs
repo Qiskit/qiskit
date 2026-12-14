@@ -24,7 +24,7 @@ use qiskit_mir_targets::bb::{self, measurement_table::PackedData};
 use qiskit_passmanager::{PassContext, StaticPass};
 
 #[derive(thiserror::Error, Debug)]
-pub enum LegalizePbcError {
+pub enum NativizePbcError {
     // Plausibly we shouldn't need to even check for this; the MIR is invalid if it occurs.  It's
     // here because we don't have a clear policy on what pre-conditions we can expect and what
     // behaviour we are allowed to have if they are violated.
@@ -32,10 +32,10 @@ pub enum LegalizePbcError {
     InvalidPauliStringLength,
 }
 
-/// Rewrite PBC operations on data and modules into "legal" sets of PBC operations for the target.
+/// Rewrite PBC operations on data and modules into "native" sets of PBC operations for the target.
 ///
-/// "Legal" means approximately what the [Tour de Gross paper][tdg-paper] describes as "native"
-/// PBC operations.
+/// This is very similar to what the [Tour de Gross paper][tdg-paper] describes as "native"
+/// PBC operations, but this pass is not limited to the same order of operations.
 ///
 /// [tdg-paper]: https://arxiv.org/abs/2506.03094
 ///
@@ -44,8 +44,8 @@ pub enum LegalizePbcError {
 /// * Run [`ModularizePbc`](crate::modularize_pbc::ModularizePbc) first, targeting the data qids or
 ///   module qids.
 ///
-///   This pass only touches PBC operations that act on physical data/module qids.  Operations on
-///   physical qids of single qubits and all virtual qids are left untouched.
+///   This pass only touches PBC operations that act only on entire-data/module compound physical
+///   qids.  Operations on the single-bit physical qids or any virtual qids are left untouched.
 ///
 /// * Run routing / module localization first.
 ///
@@ -65,10 +65,10 @@ pub enum LegalizePbcError {
 ///   **Note**: in particular, the inserted rotations may not be at program points where the pivot
 ///   is safe to use.
 ///
-/// * TODO: legalisation of connected two-module measurements.
+/// * TODO: nativisation of connected two-module measurements.
 ///
-/// * TODO: decide whether to legalise rotations in this pass, or in another; this is more
-///   complicated because legalisation here requires additional live-range analysis of the pivot.
+/// * TODO: decide whether to nativise rotations in this pass, or in another; this is more
+///   complicated because nativisation here requires additional live-range analysis of the pivot.
 ///
 /// # Postconditions
 ///
@@ -76,10 +76,10 @@ pub enum LegalizePbcError {
 ///   operations.
 ///
 /// * Operations that do not match a condition are left untouched.
-pub struct LegalizePbc {
+pub struct NativizePbc {
     target: Arc<bb::GrossTarget>,
 }
-impl LegalizePbc {
+impl NativizePbc {
     pub fn new(target: Arc<bb::GrossTarget>) -> Self {
         Self { target }
     }
@@ -99,7 +99,7 @@ impl LegalizePbc {
         &self,
         ir: &mut Mir,
         idx: Index,
-    ) -> Result<bool, LegalizePbcError> {
+    ) -> Result<bool, NativizePbcError> {
         let Some((paulis, &[qid])) = extract_ppm(ir, idx) else {
             panic!("caller must ensure a single-qid PPM");
         };
@@ -111,8 +111,8 @@ impl LegalizePbc {
         let (&pivot, meas) = paulis
             .as_slice()
             .split_first()
-            .ok_or(LegalizePbcError::InvalidPauliStringLength)?;
-        let meas = pack_pauli_11q(meas).ok_or(LegalizePbcError::InvalidPauliStringLength)?;
+            .ok_or(NativizePbcError::InvalidPauliStringLength)?;
+        let meas = pack_pauli_11q(meas).ok_or(NativizePbcError::InvalidPauliStringLength)?;
         match insert_inmodule_ppm_rotations(ir, idx, meas, pivot, table, module.data()) {
             Some(meas) => {
                 let MirOp::PauliMeasure(ppm) = ir.instructions_mut()[idx].weight_mut().op_mut()
@@ -133,7 +133,7 @@ impl LegalizePbc {
         &self,
         ir: &mut Mir,
         idx: Index,
-    ) -> Result<bool, LegalizePbcError> {
+    ) -> Result<bool, NativizePbcError> {
         let Some((paulis, &[data])) = extract_ppm(ir, idx) else {
             panic!("caller must ensure a single-qid PPM");
         };
@@ -141,7 +141,7 @@ impl LegalizePbc {
         assert_eq!(module.data(), data, "caller must ensure a data qid");
         let table = &self.target.measurement_tables()[module.table_id()];
         let meas =
-            pack_pauli_11q(paulis.as_slice()).ok_or(LegalizePbcError::InvalidPauliStringLength)?;
+            pack_pauli_11q(paulis.as_slice()).ok_or(NativizePbcError::InvalidPauliStringLength)?;
         let pivot = Pauli::I;
         match insert_inmodule_ppm_rotations(ir, idx, meas, pivot, table, module.data()) {
             Some(meas) => {
@@ -159,7 +159,7 @@ impl LegalizePbc {
         }
     }
 }
-impl StaticPass<Mir> for LegalizePbc {
+impl StaticPass<Mir> for NativizePbc {
     fn run(&self, mut ir: Box<Mir>, ctx: &mut PassContext) -> anyhow::Result<Box<Mir>> {
         let mut modified = false;
         let mut next_index = ir.instructions().head_index();
@@ -201,10 +201,10 @@ impl StaticPass<Mir> for LegalizePbc {
                     // * how and when to track a Clifford frame update, or whether to write out
                     //   Paulis and re-collect it into a Clifford frame later.
                     //
-                    // Legalising Pauli rotations for the bicycle architecture requires involving
+                    // Nativising Pauli rotations for the bicycle architecture requires involving
                     // the pivot qubit directly and introducing more Pauli frames, which might make
                     // it more appropriate to live in a separate pass that runs before this, and
-                    // limiting the scope of this to legalising Pauli measurements?
+                    // limiting the scope of this to nativising Pauli measurements?
                 }
                 // Other non-PBC ops aren't handled by this pass anyway.
                 _ => (),
@@ -291,7 +291,7 @@ fn extract_ppm(ir: &Mir, idx: Index) -> Option<(&PauliString, &[Qid])> {
     })
 }
 
-/// Insert the legalization "native rotations" around a PPM that measures the string `meas` on the
+/// Insert the legalising "native rotations" around a PPM that measures the string `meas` on the
 /// data and `pivot` on the pivot, using the given `table`.
 ///
 /// The native rotations are inserted around the program point `idx` on qid `data`.  This function

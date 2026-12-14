@@ -12,6 +12,6 @@
 
 //! MIR passes that are specific to bivariate-bicycle targets.
 
-mod legalize_pbc;
+mod nativize_pbc;
 
-pub use legalize_pbc::{LegalizePbc, LegalizePbcError};
+pub use nativize_pbc::{NativizePbc, NativizePbcError};

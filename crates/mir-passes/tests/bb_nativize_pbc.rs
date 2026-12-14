@@ -23,7 +23,7 @@ use qiskit_mir::{
     ops::pbc::{self, AngleType, Pauli},
     prelude::*,
 };
-use qiskit_mir_passes::bb::LegalizePbc;
+use qiskit_mir_passes::bb::NativizePbc;
 use qiskit_mir_targets::bb::{
     self, GrossModule, GrossModuleConfig, GrossTarget, measurement_table::PackedData,
 };
@@ -232,7 +232,7 @@ fn ppm_inmodule_test_case<I: Iterator<Item = PackedData>>(
             Default::default(),
         ));
     }
-    let (mir, _) = LegalizePbc::new(Arc::clone(&TARGET))
+    let (mir, _) = NativizePbc::new(Arc::clone(&TARGET))
         .into_passmanager()
         .run::<_, Mir>(mir)
         .unwrap();
