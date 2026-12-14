@@ -21,7 +21,7 @@ use std::fmt::{self, Debug};
 
 use crate::instruction::{InstructionVerificationError, MirInstruction};
 use crate::ops::custom_traits::{ClonableOp, ComparableOp};
-use crate::ops::pbc::{PauliMeasure, PauliRotation, PauliString};
+use crate::ops::pbc::{PauliMeasure, PauliRotation};
 use crate::qid::ResourceTable;
 use crate::symbol_table::SymbolTable;
 
@@ -77,27 +77,6 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
     /// Fully qualified name: "namespace.name"
     fn full_name(&self) -> String {
         format!("{}.{}", self.namespace(), self.name())
-    }
-
-    /// Computes the Clifford action on a Pauli string: P |-> U P U^dagger
-    fn transform_pauli(&self, _pauli: &PauliString) -> Option<PauliString> {
-        None
-    }
-
-    /// Checks if this operation commutes with a given Pauli operator
-    fn commutes_with_pauli(&self, _pauli: &PauliString) -> Option<bool> {
-        None
-    }
-
-    /// Decomposes this high-level custom op into native MIR instructions
-    /// (e.g., sequences of PauliRotation and PauliMeasure operations)
-    fn decompose(
-        &self,
-        _instruction: &MirInstruction,
-        _resources: &mut ResourceTable,
-        _symbols: &mut SymbolTable,
-    ) -> Option<Vec<MirInstruction>> {
-        None
     }
 
     /// Formats the op when printing MIR; defaults to the full name, override to add parameters
@@ -237,8 +216,6 @@ mod tests {
 pub(crate) mod test_custom_operations {
     use super::*;
     use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
-    use crate::qid::{QidInfo, QidList, QidSpace};
-    use crate::symbol_table::{Symbol, SymbolIdList, SymbolType};
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct CustomPauliRotation(pub PauliRotation);
@@ -305,20 +282,6 @@ pub(crate) mod test_custom_operations {
                 });
             }
             Ok(())
-        }
-
-        fn decompose(
-            &self,
-            instruction: &MirInstruction,
-            _resources: &mut ResourceTable,
-            _symbols: &mut SymbolTable,
-        ) -> Option<Vec<MirInstruction>> {
-            Some(vec![MirInstruction::new(
-                MirOp::PauliMeasure(self.0.clone()),
-                instruction.qids().clone(),
-                SymbolIdList::default(),
-                instruction.returns().clone(),
-            )])
         }
     }
 
@@ -440,39 +403,6 @@ pub(crate) mod test_custom_operations {
             cloned.downcast_ref::<CustomPauliRotation>(),
             rotation_boxed.downcast_ref::<CustomPauliRotation>()
         );
-    }
-
-    #[test]
-    fn test_decompose_pauli_measure_keeps_returns() {
-        let mut resources = ResourceTable::new(QidSpace::Virtual);
-        let mut symbols = SymbolTable::default();
-        let qids: Vec<_> = (0..2)
-            .map(|_| resources.add_qid(QidInfo::base(1)).unwrap())
-            .collect();
-        let result = symbols
-            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
-            .unwrap();
-
-        let pbc_meas = measure(vec![Pauli::Z, Pauli::Z]);
-        let custom = CustomPauliMeasure(pbc_meas.clone());
-        let instruction = MirInstruction::new(
-            MirOp::CustomOperation(Box::new(custom.clone())),
-            QidList::new(qids),
-            SymbolIdList::default(),
-            SymbolIdList::new(vec![result]),
-        );
-
-        let lowered = custom
-            .decompose(&instruction, &mut resources, &mut symbols)
-            .expect("the op should decompose");
-
-        // Lowers to the single native measurement on the same qids, keeping the classical
-        // result of the original instruction, and the lowered instruction verifies.
-        assert_eq!(lowered.len(), 1);
-        assert_eq!(lowered[0].op(), &MirOp::PauliMeasure(pbc_meas));
-        assert_eq!(lowered[0].qids(), instruction.qids());
-        assert_eq!(lowered[0].returns(), instruction.returns());
-        assert!(lowered[0].verify(&resources, &symbols).is_ok());
     }
 
     #[test]
