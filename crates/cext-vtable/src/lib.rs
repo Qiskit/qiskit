@@ -30,8 +30,6 @@ pub static FUNCTIONS_CIRCUIT: ExportedFunctions =
         .add_child(305, &classical_expr::FUNCTIONS)
         .add_child(380, &operations::FUNCTIONS)
         .add_child(430, &circuit::FUNCTIONS_EXT)
-        // `circuit::FUNCTIONS_EXT` is a 100-leaf table occupying 430..530, so the OpenQASM 2 table
-        // starts after it; new tables are appended, never inserted.
         .add_child(530, &qasm2::FUNCTIONS);
 pub static FUNCTIONS_QI: ExportedFunctions =
     ExportedFunctions::empty().add_child(0, &sparse_observable::FUNCTIONS);
