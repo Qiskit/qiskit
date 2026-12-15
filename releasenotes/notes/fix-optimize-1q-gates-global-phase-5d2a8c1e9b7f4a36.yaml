@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :class:`.Optimize1qGates` dropping the global phase when composing or
+    simplifying runs of ``u1``, ``u2``, ``u3``, ``u`` and ``p`` gates, so that, for
+    example, two consecutive ``U3Gate(pi, 0, 0)`` gates were removed as if they were
+    the identity instead of ``-I``.
+    Fixed `#17797 <https://github.com/Qiskit/qiskit/issues/17797>`__.

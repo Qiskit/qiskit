@@ -169,6 +169,7 @@ class Optimize1qGates(TransformationPass):
                         right_name = "u"
                     else:
                         right_name = "u3"
+                    right_global_phase += (left_parameters[2] + right_parameters[1]) / 2 - np.pi / 2
                     right_parameters = (
                         np.pi - left_parameters[2] - right_parameters[1],
                         left_parameters[1] + np.pi / 2,
@@ -186,7 +187,7 @@ class Optimize1qGates(TransformationPass):
                     else:
                         right_name = "u3"
                     # Evaluate the symbolic expressions for efficiency
-                    right_parameters = Optimize1qGates.compose_u3(
+                    composed_parameters = Optimize1qGates.compose_u3(
                         left_parameters[0],
                         left_parameters[1],
                         left_parameters[2],
@@ -194,6 +195,12 @@ class Optimize1qGates(TransformationPass):
                         right_parameters[1],
                         right_parameters[2],
                     )
+                    # compose_u3 only preserves the product up to a global phase,
+                    # so recover the phase by comparing the matrices.
+                    right_global_phase += _u3_compose_phase(
+                        left_parameters, right_parameters, composed_parameters
+                    )
+                    right_parameters = composed_parameters
                     # Why evalf()? This program:
                     #   OPENQASM 2.0;
                     #   include "qelib1.inc";
@@ -228,6 +235,8 @@ class Optimize1qGates(TransformationPass):
                         right_name = "p"
                     else:
                         right_name = "u1"
+                    # u3(2*k*pi, phi, lambda) = (-1)^k * u1(phi + lambda)
+                    right_global_phase += right_parameters[0] / 2
                     right_parameters = (
                         0,
                         0,
@@ -242,6 +251,8 @@ class Optimize1qGates(TransformationPass):
                             right_angle = 0
                         if abs(np.mod((right_angle), 2 * np.pi)) < self.eps:
                             right_name = "u2"
+                            # u3(pi/2 + 2*k*pi, phi, lambda) = (-1)^k * u2(phi, lambda)
+                            right_global_phase += (right_parameters[0] - np.pi / 2) / 2
                             right_parameters = (
                                 np.pi / 2,
                                 right_parameters[1],
@@ -253,6 +264,8 @@ class Optimize1qGates(TransformationPass):
                             right_angle = 0
                         if abs(np.mod(right_angle, 2 * np.pi)) < self.eps:
                             right_name = "u2"
+                            # u3(-pi/2 + 2*k*pi, phi, lambda) = (-1)^k * u2(phi + pi, lambda - pi)
+                            right_global_phase += (right_parameters[0] + np.pi / 2) / 2
                             right_parameters = (
                                 np.pi / 2,
                                 right_parameters[1] + np.pi,
@@ -360,6 +373,14 @@ class Optimize1qGates(TransformationPass):
             raise TranspilerError("YZY and ZYZ angles do not give same rotation matrix.")
         out_angles = tuple(0 if np.abs(angle) < _CHOP_THRESHOLD else angle for angle in out_angles)
         return out_angles
+
+
+def _u3_compose_phase(left_parameters, right_parameters, composed_parameters):
+    """Return the global phase ``alpha`` such that
+    ``u3(*left) @ u3(*right) = exp(i * alpha) * u3(*composed)``."""
+    product = U3Gate(*left_parameters).to_matrix() @ U3Gate(*right_parameters).to_matrix()
+    composed = U3Gate(*composed_parameters).to_matrix()
+    return float(np.angle(np.trace(composed.conj().T @ product)))
 
 
 def _split_runs_on_parameters(runs):

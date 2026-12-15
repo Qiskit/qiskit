@@ -23,6 +23,7 @@ from qiskit.circuit import Parameter, Gate
 from qiskit.circuit.library import U1Gate, U2Gate, U3Gate, UGate, PhaseGate
 from qiskit.transpiler.exceptions import TranspilerError
 from qiskit.transpiler.target import Target
+from qiskit.quantum_info import Operator
 from test import QiskitTestCase
 
 from qiskit.circuit.library.standard_gates.equivalence_library import (
@@ -322,6 +323,38 @@ class TestOptimize1qGates(QiskitTestCase):
         dag = circuit_to_dag(qc)
         after = Optimize1qGates(["u1", "u2", "u", "cx"]).run(dag)
         self.assertAlmostEqual(after.global_phase, 5 * np.pi / 6, 8)
+
+    def test_global_phase_two_u3_pi(self):
+        """Two U3(pi, 0, 0) gates are -I; the removed gates must leave a global phase of pi.
+
+        See: https://github.com/Qiskit/qiskit/issues/17797
+        """
+        qc = QuantumCircuit(1)
+        qc.append(U3Gate(np.pi, 0, 0), [0])
+        qc.append(U3Gate(np.pi, 0, 0), [0])
+
+        after = PassManager([Optimize1qGates()]).run(qc)
+        self.assertEqual(after.size(), 0)
+        self.assertEqual(Operator(after), Operator(qc))
+
+    def test_global_phase_preserved_on_simplification(self):
+        """Check the global phase is kept when a run is composed or simplified."""
+        gates = [
+            [U2Gate(0.1, 0.2), U2Gate(0.3, 0.4)],
+            [U3Gate(0.1, 0.2, 0.3), U3Gate(0.4, 0.5, 0.6)],
+            [U3Gate(2 * np.pi, 0.2, 0.3)],
+            [U3Gate(5 * np.pi / 2, 0.2, 0.3)],
+            [U3Gate(3 * np.pi / 2, 0.2, 0.3)],
+            [UGate(0.1, 0.2, 0.3), U2Gate(0.4, 0.5)],
+        ]
+        for basis in (["u1", "u2", "u3"], ["p", "u2", "u"]):
+            for run in gates:
+                with self.subTest(basis=basis, run=run):
+                    qc = QuantumCircuit(1)
+                    for gate in run:
+                        qc.append(gate, [0])
+                    after = Optimize1qGates(basis=basis)(qc)
+                    self.assertEqual(Operator(after), Operator(qc))
 
 
 class TestOptimize1qGatesParamReduction(QiskitTestCase):
