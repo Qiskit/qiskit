@@ -106,13 +106,11 @@ pub unsafe extern "C" fn qk_openqasm2_options_set_strict(
 ///
 /// @param options A handle to the options to modify.
 /// @param path A nul-terminated string giving the directory to search.  The string is copied,
-///     not stored.  The bytes are taken to be the native representation of a path: on Unix any
-///     non-nul byte sequence is accepted, while platforms whose paths are natively UTF-16 read
-///     the bytes as UTF-8.
+///     not stored.  On Unix the bytes are the path verbatim; elsewhere they are read as UTF-8.
 ///
 /// @return ``QkExitCode_Success`` if the directory was appended,
 ///     ``QkExitCode_NullPointerError`` if ``path`` is null, or ``QkExitCode_CInputError`` if
-///     ``path`` is not valid UTF-8 on a platform that requires it.
+///     ``path`` is not valid UTF-8 on platforms other than Unix.
 ///
 /// # Safety
 ///

@@ -145,8 +145,8 @@ static int test_strict_requires_version(void) {
 }
 
 /**
- * A path is a byte sequence, not text, so it is not required to be valid UTF-8.  (`ctest` does
- * not run on Windows, where a `char *` path is read as UTF-8.)
+ * On Unix a path may be any bytes, so `\xff` is accepted; on Windows the C API reads `char *` as
+ * UTF-8, so it is rejected.
  */
 static int test_append_include_path(void) {
     QkOpenQasm2Options *options = qk_openqasm2_options_new();
@@ -155,10 +155,14 @@ static int test_append_include_path(void) {
         qk_openqasm2_options_free(options);
         return EqualityError;
     }
-    // 0xff never appears in well-formed UTF-8, so this is exactly the path that a UTF-8 check
-    // used to reject.
-    if (qk_openqasm2_options_append_include_path(options, "\xff") != QkExitCode_Success) {
-        fprintf(stderr, "%s: a path that is not valid UTF-8 was rejected\n", __func__);
+    // 0xff never appears in well-formed UTF-8.
+#ifdef _WIN32
+    const QkExitCode expected = QkExitCode_CInputError;
+#else
+    const QkExitCode expected = QkExitCode_Success;
+#endif
+    if (qk_openqasm2_options_append_include_path(options, "\xff") != expected) {
+        fprintf(stderr, "%s: unexpected result for a path that is not valid UTF-8\n", __func__);
         qk_openqasm2_options_free(options);
         return EqualityError;
     }

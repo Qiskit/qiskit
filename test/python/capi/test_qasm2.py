@@ -108,7 +108,7 @@ class TestQasm2CParity(QiskitTestCase):
 
     @unittest.skipIf(os.name != "posix", "non-UTF-8 file names are a POSIX feature")
     def test_include_resolves_a_non_utf8_directory(self):
-        """An `include` is found inside a directory whose name is not valid UTF-8."""
+        """An `include` is resolved from a directory whose name is not valid UTF-8."""
         with tempfile.TemporaryDirectory() as base:
             directory = os.path.join(os.fsencode(base), b"inc-\xff")
             try:
