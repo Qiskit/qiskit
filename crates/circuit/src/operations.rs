@@ -38,12 +38,13 @@ use crate::converters::QuantumCircuitData;
 use crate::duration::Duration;
 #[cfg(feature = "py")]
 use crate::imports;
-use crate::operations::custom_traits::{ClonableOp, ComparableOp};
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
 #[cfg(feature = "py")]
 use crate::parameter::parameter_expression::{PyParameter, PyParameterExpression};
 use crate::parameter::symbol_expr::{Symbol, Value};
+use dyn_clone::DynClone;
+use qiskit_util::dyn_types::DynEq;
 
 use nalgebra::{Matrix2, Matrix4};
 use ndarray::{Array1, Array2, ArrayView2, Dim, ShapeBuilder, array};
@@ -57,6 +58,8 @@ use numpy::{PyArray1, PyReadonlyArray2, ToPyArray};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 #[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict, PyFloat, PyInt, PyTuple, PyType};
 #[cfg(feature = "py")]
@@ -105,6 +108,13 @@ impl<'py> IntoPyObject<'py> for &Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    // This is `ParameterValueType` in Python space.
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Param::Float(value) => value.into_bound_py_any(py),
@@ -124,6 +134,9 @@ impl<'py> IntoPyObject<'py> for Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <&Param as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         (&self).into_pyobject(py)
     }
@@ -132,6 +145,13 @@ impl<'py> IntoPyObject<'py> for Param {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Param {
     type Error = ::std::convert::Infallible;
+
+    // This is `ParameterValueType` in Python space.  `Param::Obj` is not part of the hint.
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
 
     fn extract(b: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         Ok(if let Ok(py_expr) = b.extract::<PyParameterExpression>() {
@@ -2215,52 +2235,6 @@ impl Operation for Store {
     }
 }
 
-/// Private module with especific traits that allow for the implementation
-/// of non dyn-compatible traits for [`CustomOperation`]. Namely [`PartialEq`]
-/// and [`Clone`].
-mod custom_traits {
-    use crate::operations::CustomOperation;
-
-    /// A trait which implements comparisons between [`CustomOperation`] instances.
-    /// If the operation implements [`PartialEq`], this trait will be automatically implemented.
-    /// Otherwise, the user is responsible for implementing this trait.
-    #[diagnostic::on_unimplemented(
-        message = "PartialEq is required to correctly implement CustomOperation on {Self}.",
-        label = "This type needs an implementation of PartialEq",
-        note = "Consider annotating {Self} with `#[derive(PartialEq)]`"
-    )]
-    pub trait ComparableOp {
-        fn rich_eq(&self, other: &dyn CustomOperation) -> bool;
-    }
-
-    impl<Op: PartialEq + CustomOperation> ComparableOp for Op {
-        fn rich_eq(&self, other: &dyn CustomOperation) -> bool {
-            let Some(other) = other.downcast_ref() else {
-                return false;
-            };
-            self.eq(other)
-        }
-    }
-
-    /// A trait which implements dynamically cloning [`CustomOperation`] dyn objects.
-    /// If the operation implements [`Clone`], this trait will be automatically implemented.
-    /// Otherwise, the user is responsible for implementing [`Clone`].
-    #[diagnostic::on_unimplemented(
-        message = "Clone is required to correctly implement CustomOperation on {Self}.",
-        label = "This type needs an implementation of Clone",
-        note = "Consider annotating {Self} with `#[derive(Clone)]`"
-    )]
-    pub trait ClonableOp {
-        fn clone_dyn(&self) -> Box<dyn CustomOperation>;
-    }
-
-    impl<Op: Clone + CustomOperation> ClonableOp for Op {
-        fn clone_dyn(&self) -> Box<dyn CustomOperation> {
-            Box::new(self.clone())
-        }
-    }
-}
-
 /// Trait that implements common methods found in operations that, in conjunction with
 /// the [Operation] trait, allows a struct to operate in a circuit.
 ///
@@ -2277,11 +2251,10 @@ mod custom_traits {
 ///       - [`CustomOperation::is_controlled_gate`]
 /// - [`false`]: For non-unitary instruction.
 ///
-/// This trait has an implicit requirement to [`PartialEq`] and [`Clone`] to allow for
-/// comparison between opaque gates and dynamic cloning.
-pub trait CustomOperation:
-    Operation + Any + Debug + Send + Sync + ComparableOp + ClonableOp
-{
+/// Implementors must implement [`PartialEq`] and [`Clone`].  These are exposed on trait objects
+/// through the [`DynEq`] and [`DynClone`] supertraits, which allow for comparison between opaque
+/// gates and dynamic cloning.
+pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynClone {
     /// Return the custom label assigned to this instruction.
     fn label(&self) -> Option<&str> {
         None
@@ -2327,21 +2300,17 @@ pub trait CustomOperation:
 
 impl PartialEq for dyn CustomOperation {
     fn eq(&self, other: &Self) -> bool {
-        ComparableOp::rich_eq(self, other)
+        self.dyn_eq(other)
     }
 }
 
-impl Clone for Box<dyn CustomOperation> {
-    fn clone(&self) -> Self {
-        self.clone_dyn()
-    }
-}
+dyn_clone::clone_trait_object!(CustomOperation);
 
 impl ToOwned for dyn CustomOperation {
     type Owned = Box<dyn CustomOperation>;
 
     fn to_owned(&self) -> Self::Owned {
-        self.clone_dyn()
+        dyn_clone::clone_box(self)
     }
 }
 
@@ -2380,13 +2349,13 @@ impl DerefMut for BoxedCustomOperation {
 
 impl Clone for BoxedCustomOperation {
     fn clone(&self) -> Self {
-        Self(self.0.clone_dyn())
+        Self(self.0.clone())
     }
 }
 
 impl<T: CustomOperation> From<T> for BoxedCustomOperation {
     fn from(value: T) -> Self {
-        Self(value.clone_dyn())
+        Self(Box::new(value))
     }
 }
 
@@ -2740,7 +2709,7 @@ mod test_custom_operations {
 
     // Test dynamic cloning of operations with data within.
     #[test]
-    fn test_clone_dyn() {
+    fn test_dyn_clone() {
         let labeled_fee = ParametrizedAndLabeled::new(Some("fee"));
         let labeled_fi = ParametrizedAndLabeled::new(Some("fi"));
 

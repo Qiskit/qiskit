@@ -4,7 +4,7 @@ Dynamic Circuits
 
 Dynamic circuits allow measuring qubits during circuit execution and using the measurement results to control subsequent
 operations. Qiskit provides extensive support for constructing and reasoning about dynamic circuits. For more details, see the
-`Classical feedforward and control flow guide <https://quantum.cloud.ibm.com/docs/guides/classical-feedforward-and-control-flow>`_.
+`Classical feedforward and control flow guide <https://quantum.cloud.ibm.com/docs/qiskit/classical-feedforward-and-control-flow>`_.
 
 Qiskit's C API currently only supports the inspection of control flow instructions and classical expressions.
 Support for constructing classical expressions and adding control flow instructions will be added in future

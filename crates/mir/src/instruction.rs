@@ -14,7 +14,7 @@
 
 use crate::line_graph;
 use crate::ops::{
-    MirOp,
+    MirCustomOp, MirOp,
     MirOp::{BoolNot, PauliMeasure, PauliRotation},
     pbc::PauliString,
 };
@@ -34,6 +34,7 @@ use thiserror::Error;
 /// does not operate on, or effect any QuantumIDs and thus the `qids` list
 /// should be empty.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct MirInstruction {
     op: MirOp,
@@ -55,9 +56,16 @@ impl MirInstruction {
     pub fn op(&self) -> &MirOp {
         &self.op
     }
+    pub fn op_mut(&mut self) -> &mut MirOp {
+        &mut self.op
+    }
 
     pub fn qids(&self) -> &QidList {
         &self.qids
+    }
+
+    pub fn qids_mut(&mut self) -> &mut QidList {
+        &mut self.qids
     }
 
     pub fn args(&self) -> &SymbolIdList {
@@ -105,10 +113,13 @@ impl MirInstruction {
         // Perform op-specific verification
         match &self.op {
             PauliRotation(pauli_rotation) => {
-                self.verify_pauli_op(pauli_rotation.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_rotation.paulis(), resource_table, 0)?;
             }
             PauliMeasure(pauli_measure) => {
-                self.verify_pauli_op(pauli_measure.paulis(), resource_table)?;
+                self.verify_pauli_op(pauli_measure.paulis(), resource_table, 1)?;
+            }
+            MirOp::CustomOperation(custom_op) => {
+                self.verify_custom_op(custom_op.as_ref(), resource_table, symbol_table)?;
             }
             BoolNot => {
                 self.verify_bool_not(symbol_table)?;
@@ -128,10 +139,15 @@ impl MirInstruction {
     /// operation. This also prevents any [`Qid`] from having an
     /// [`BitLayout::Abstract`] layout (i.e., the [`Qid`] must have a known
     /// width).
+    ///
+    /// Pauli operations must have no arguments.
+    /// [PauliRotation](crate::ops::pbc::PauliRotation) must have no returns, while
+    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) must have exactly one return.
     fn verify_pauli_op(
         &self,
         paulis: &PauliString,
         resource_table: &ResourceTable,
+        len_returns: u32,
     ) -> Result<(), InstructionVerificationError> {
         // Walk the QidList and check all Qids exist in the ResourceTable, are
         // not Abstract, and collect the total number.
@@ -151,6 +167,51 @@ impl MirInstruction {
                 len2: paulis.len() as u32,
             });
         }
+
+        // Ensure args is empty and returns is len_returns
+        if !self.args().is_empty() || self.returns().len() as u32 != len_returns {
+            return Err(InstructionVerificationError::OperandCountMismatch {
+                expected_args: 0,
+                expected_returns: len_returns,
+                found_args: self.args().len() as u32,
+                found_returns: self.returns().len() as u32,
+            });
+        }
+
+        Ok(())
+    }
+
+    fn verify_custom_op(
+        &self,
+        custom_op: &dyn MirCustomOp,
+        resource_table: &ResourceTable,
+        symbol_table: &SymbolTable,
+    ) -> Result<(), InstructionVerificationError> {
+        // 1. Verify the total Qid width matches op.qid_width()
+        let mut total_width = 0;
+        for q in self.qids().inner().iter() {
+            total_width += resource_table
+                .info(*q)
+                .ok_or(InstructionVerificationError::QidNotFound { qid: *q })?
+                .width()
+                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
+        }
+        if total_width != custom_op.qid_width() {
+            return Err(InstructionVerificationError::QidWidthMismatch {
+                len1: total_width,
+                len2: custom_op.qid_width(),
+            });
+        }
+
+        // 2. Verify all classical symbols (args and returns) exist in the SymbolTable
+        for &sym_id in self.args.inner().iter().chain(self.returns.inner()) {
+            symbol_table
+                .get(sym_id)
+                .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?;
+        }
+
+        // 3. Delegate to op-specific verification
+        custom_op.verify(self, resource_table, symbol_table)?;
 
         Ok(())
     }
@@ -196,11 +257,14 @@ impl MirInstruction {
 
 impl fmt::Display for MirInstruction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "op: {:?}, qids: {:?}, args: {:?}, returns: {:?}",
-            self.op, self.qids, self.args, self.returns
-        )
+        write!(f, "{} = {}", self.returns, self.op)?;
+        if !self.qids.is_empty() {
+            write!(f, ", {}", self.qids)?;
+        }
+        if !self.args.is_empty() {
+            write!(f, ", {}", self.args)?;
+        }
+        Ok(())
     }
 }
 
@@ -227,6 +291,8 @@ pub enum InstructionVerificationError {
         found_args: u32,
         found_returns: u32,
     },
+    #[error("Invalid operation parameter: {}", reason)]
+    InvalidOpParameter { reason: String },
     #[error("Symbol {} not found in symbol table", sym_id)]
     SymbolNotFound { sym_id: SymbolId },
     #[error("Symbol {} has type {:?}, expected {:?}", sym_id, found, expected)]
@@ -304,11 +370,7 @@ mod tests {
 
         let resource_table = mir.resource_table_mut();
         let qids = (0..8)
-            .map(|_| {
-                resource_table
-                    .add_qid(QidInfo::new(BitLayout::Base(1)))
-                    .unwrap()
-            })
+            .map(|_| resource_table.add_qid(QidInfo::base(1)).unwrap())
             .collect::<Vec<_>>();
 
         let instr_list = mir.instructions_mut();
@@ -356,11 +418,7 @@ mod tests {
         let qid_len = 8;
         let pauli_len = 4;
         let qids = (0..qid_len)
-            .map(|_| {
-                resource_table
-                    .add_qid(QidInfo::new(BitLayout::Base(1)))
-                    .unwrap()
-            })
+            .map(|_| resource_table.add_qid(QidInfo::base(1)).unwrap())
             .collect::<Vec<_>>();
         let instr = MirInstruction {
             op: create_pauli_rotation_op(Pauli::X, pauli_len, 0.5),
@@ -429,16 +487,10 @@ mod tests {
     fn test_wide_qids() {
         let mut resource_table = ResourceTable::new(QidSpace::Virtual);
         let symbol_table = SymbolTable::default();
-        let qid_container = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(2)))
-            .unwrap();
+        let qid_container = resource_table.add_qid(QidInfo::base(2)).unwrap();
 
-        let qid_member1 = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
-        let qid_member2 = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
+        let qid_member1 = resource_table.add_qid(QidInfo::base(1)).unwrap();
+        let qid_member2 = resource_table.add_qid(QidInfo::base(1)).unwrap();
 
         resource_table
             .mark_contains(qid_container, qid_member1)
@@ -500,15 +552,9 @@ mod tests {
     fn test_aliased_qids() {
         let mut resource_table = ResourceTable::new(QidSpace::Virtual);
         let symbol_table = SymbolTable::default();
-        let qid_container = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(2)))
-            .unwrap();
-        let qid_member1 = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
-        let qid_member2 = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
+        let qid_container = resource_table.add_qid(QidInfo::base(2)).unwrap();
+        let qid_member1 = resource_table.add_qid(QidInfo::base(1)).unwrap();
+        let qid_member2 = resource_table.add_qid(QidInfo::base(1)).unwrap();
 
         resource_table
             .mark_contains(qid_container, qid_member1)
@@ -547,9 +593,7 @@ mod tests {
     fn test_bool_not() {
         let mut resource_table = ResourceTable::new(QidSpace::Virtual);
         let mut symbol_table = SymbolTable::default();
-        let qid = resource_table
-            .add_qid(QidInfo::new(BitLayout::Base(1)))
-            .unwrap();
+        let qid = resource_table.add_qid(QidInfo::base(1)).unwrap();
         let src = symbol_table
             .add(Symbol::new("c0".to_string(), SymbolType::Bool))
             .unwrap();
@@ -589,6 +633,219 @@ mod tests {
         assert!(matches!(
             instr_with_qids.verify(&resource_table, &symbol_table),
             Err(InstructionVerificationError::QidWidthMismatch { len1: 1, len2: 0 })
+        ));
+    }
+
+    #[test]
+    fn test_pauli_op_operand_counts() {
+        // MirInstruction::verify() should enforce PauliRotation and PauliMeasure
+        // have no args, and either no returns for PauliRotation or one return for PauliMeasure.
+        let mut resource_table = ResourceTable::new(QidSpace::Virtual);
+        let mut symbol_table = SymbolTable::default();
+        let qid = resource_table.add_qid(QidInfo::base(1)).unwrap();
+        let sym = symbol_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+        let rotation = create_pauli_rotation_op(Pauli::X, 1, 0.5);
+        let measure = MirOp::PauliMeasure(PauliMeasure::new(PauliString::new(vec![Pauli::Z])));
+
+        for (op, args, returns) in [
+            (&rotation, 1, 0),
+            (&rotation, 0, 1),
+            (&measure, 1, 1),
+            (&measure, 0, 2),
+            (&measure, 0, 0),
+        ] {
+            let instr = MirInstruction {
+                op: op.clone(),
+                qids: QidList::new(vec![qid]),
+                args: SymbolIdList::new(vec![sym; args]),
+                returns: SymbolIdList::new(vec![sym; returns]),
+            };
+            assert!(matches!(
+                instr.verify(&resource_table, &symbol_table),
+                Err(InstructionVerificationError::OperandCountMismatch { .. })
+            ));
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn test_replace_whole_qids_list() {
+        let mut instr = MirInstruction {
+            op: create_pauli_rotation_op(Pauli::I, 2, 0.5),
+            qids: QidList::new(vec![Qid::virt(0), Qid::virt(1)]),
+            args: SymbolIdList::default(),
+            returns: SymbolIdList::default(),
+        };
+        let qids_list2 = QidList::new(vec![Qid::virt(1), Qid::virt(0)]);
+
+        *instr.qids_mut() = qids_list2.clone();
+        assert_eq!(*instr.qids(), qids_list2);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn line_graph_of_instructions_round_trips() {
+        let mut symbol_table = SymbolTable::default();
+        let sym_id = symbol_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+        let mut instructions: line_graph::LineGraph<MirInstruction> = line_graph::LineGraph::new();
+        instructions.push_back(MirInstruction {
+            op: MirOp::PauliRotation(PauliRotation::new(
+                PauliString::new(vec![Pauli::X; 2]),
+                AngleType::new(0.5),
+            )),
+            qids: QidList::new(vec![Qid::virt(0), Qid::virt(1)]),
+            args: SymbolIdList::default(),
+            returns: SymbolIdList::default(),
+        });
+        instructions.push_back(MirInstruction {
+            op: MirOp::PauliMeasure(PauliMeasure::new(PauliString::new(vec![Pauli::Z; 2]))),
+            qids: QidList::new(vec![Qid::virt(1), Qid::virt(3)]),
+            args: SymbolIdList::default(),
+            returns: SymbolIdList::new(vec![sym_id]),
+        });
+
+        let json_dump = serde_json::to_string(&instructions).unwrap();
+        let restored: line_graph::LineGraph<MirInstruction> =
+            serde_json::from_str(&json_dump).unwrap();
+
+        let orig_instrs: Vec<&MirInstruction> =
+            instructions.iter_main().map(|n| n.weight()).collect();
+        let restored_instrs: Vec<&MirInstruction> =
+            restored.iter_main().map(|n| n.weight()).collect();
+
+        assert_eq!(orig_instrs, restored_instrs);
+    }
+}
+
+#[cfg(test)]
+mod custom_ops_tests {
+    use super::*;
+    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
+    use crate::ops::test_custom_operations::{
+        CustomBoolNot, CustomPauliMeasure, CustomPauliRotation,
+    };
+    use crate::qid::{BitLayout, QidInfo, QidList, QidSpace, ResourceTable};
+    use crate::symbol_table::{Symbol, SymbolIdList, SymbolTable, SymbolType};
+
+    #[test]
+    fn test_verify_custom_pauli_rotation_instruction() {
+        let mut resources = ResourceTable::new(QidSpace::Virtual);
+        let q0 = resources.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let q1 = resources.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let sym_table = SymbolTable::default();
+
+        let pauli_rot = PauliRotation::new(
+            PauliString::new(vec![Pauli::X, Pauli::X]),
+            AngleType::new(0.25),
+        );
+        let op = MirOp::CustomOperation(Box::new(CustomPauliRotation(pauli_rot)));
+
+        // 1. Valid 2-qubit Pauli rotation
+        let instr = MirInstruction::new(
+            op.clone(),
+            QidList::new(vec![q0, q1]),
+            SymbolIdList::default(),
+            SymbolIdList::default(),
+        );
+        assert!(instr.verify(&resources, &sym_table).is_ok());
+
+        // 2. Qubit mismatch (only 1 qubit passed for a 2-qubit rotation)
+        let invalid_instr = MirInstruction::new(
+            op,
+            QidList::new(vec![q0]),
+            SymbolIdList::default(),
+            SymbolIdList::default(),
+        );
+        let err = invalid_instr.verify(&resources, &sym_table).unwrap_err();
+        assert!(matches!(
+            err,
+            InstructionVerificationError::QidWidthMismatch { len1: 1, len2: 2 }
+        ));
+    }
+
+    #[test]
+    fn test_verify_custom_pauli_measure_instruction() {
+        let mut resources = ResourceTable::new(QidSpace::Virtual);
+        let q0 = resources.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let q1 = resources.add_qid(QidInfo::new(BitLayout::Base(1))).unwrap();
+        let mut sym_table = SymbolTable::default();
+        let c0 = sym_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+
+        let pauli_meas = PauliMeasure::new(PauliString::new(vec![Pauli::Z, Pauli::Z]));
+        let op = MirOp::CustomOperation(Box::new(CustomPauliMeasure(pauli_meas)));
+
+        // 1. Valid 2-qubit Pauli measurement with 1 return bit
+        let instr = MirInstruction::new(
+            op.clone(),
+            QidList::new(vec![q0, q1]),
+            SymbolIdList::default(),
+            SymbolIdList::new(vec![c0]),
+        );
+        assert!(instr.verify(&resources, &sym_table).is_ok());
+
+        // 2. Missing return symbol (expected 1 clbit return)
+        let invalid_instr = MirInstruction::new(
+            op,
+            QidList::new(vec![q0, q1]),
+            SymbolIdList::default(),
+            SymbolIdList::default(),
+        );
+        let err = invalid_instr.verify(&resources, &sym_table).unwrap_err();
+        assert!(matches!(
+            err,
+            InstructionVerificationError::OperandCountMismatch {
+                expected_returns: 1,
+                found_returns: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn test_verify_custom_bool_not_instruction() {
+        let resources = ResourceTable::new(QidSpace::Virtual);
+        let mut sym_table = SymbolTable::default();
+        let src = sym_table
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+        let dest = sym_table
+            .add(Symbol::new("c1".to_string(), SymbolType::Bool))
+            .unwrap();
+        let op = MirOp::CustomOperation(Box::new(CustomBoolNot));
+
+        // 1. Valid: no qids, one Bool arg and one Bool return
+        let instr = MirInstruction::new(
+            op.clone(),
+            QidList::new(vec![]),
+            SymbolIdList::new(vec![src]),
+            SymbolIdList::new(vec![dest]),
+        );
+        assert!(instr.verify(&resources, &sym_table).is_ok());
+
+        // A table that only contains the arg symbol (it gets the same id as `src`).
+        let mut only_src = SymbolTable::default();
+        only_src
+            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
+            .unwrap();
+
+        // Return symbol that is not in the symbol table (arg is present)
+        let instr_missing_return = MirInstruction::new(
+            op,
+            QidList::new(vec![]),
+            SymbolIdList::new(vec![src]),
+            SymbolIdList::new(vec![dest]),
+        );
+        assert!(matches!(
+            instr_missing_return
+                .verify(&resources, &only_src)
+                .unwrap_err(),
+            InstructionVerificationError::SymbolNotFound { sym_id } if sym_id == dest
         ));
     }
 }

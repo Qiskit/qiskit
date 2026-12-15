@@ -31,4 +31,4 @@ jobs:
         run: tools/miri.bash -p
 
       - name: Run Miri
-        run: tools/miri.bash
+        run: tools/miri.bash -- --lib --bins

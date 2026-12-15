@@ -14,14 +14,14 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::{Bound, PyResult, pyfunction, wrap_pyfunction};
+use pyo3::{PyResult, pyfunction};
 
 use qiskit_circuit::packed_instruction::PackedOperation;
 use qiskit_util::IndexMap;
 use smallvec::{SmallVec, smallvec};
 
 use super::analyze_commutations;
-use crate::commutation_checker::{CommutationChecker, CommutationError};
+use crate::commutation_checker::{CommutationChecker, CommutationError, PyCommutationChecker};
 use crate::passes::common::{MINIMUM_TOL, is_angle_close_to_multiple_of_pi_k};
 
 use qiskit_circuit::Qubit;
@@ -111,19 +111,26 @@ struct CancellationSetKey {
 fn py_cancel_commutations(
     py: Python<'_>,
     dag: &mut PyDAGCircuit,
-    commutation_checker: &mut CommutationChecker,
+    commutation_checker: &PyCommutationChecker,
     basis_gates: Option<Vec<String>>,
     approximation_degree: f64,
 ) -> PyResult<()> {
     // Release the GIL, otherwise rayon workers deadlock when they need it for Python-defined gates.
     let dag = dag.try_write()?;
-    py.detach(|| cancel_commutations(dag, commutation_checker, basis_gates, approximation_degree))
-        .map_err(Into::into)
+    py.detach(|| {
+        cancel_commutations(
+            dag,
+            commutation_checker.inner(),
+            basis_gates,
+            approximation_degree,
+        )
+    })
+    .map_err(Into::into)
 }
 
 pub fn cancel_commutations(
     dag: &mut DAGCircuit,
-    commutation_checker: &mut CommutationChecker,
+    commutation_checker: &CommutationChecker,
     basis_gates: Option<Vec<String>>,
     approximation_degree: f64,
 ) -> Result<(), CommutationCancelError> {
@@ -375,7 +382,12 @@ pub fn cancel_commutations(
     Ok(())
 }
 
-pub fn commutation_cancellation_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_cancel_commutations))?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "commutation_cancellation"
+)]
+pub mod commutation_cancellation_mod {
+    #[pymodule_export]
+    use super::py_cancel_commutations;
 }

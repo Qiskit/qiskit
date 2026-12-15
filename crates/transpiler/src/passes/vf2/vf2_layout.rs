@@ -23,7 +23,7 @@ use rustworkx_core::petgraph::data::Create;
 use rustworkx_core::petgraph::prelude::*;
 
 use pyo3::prelude::*;
-use pyo3::{IntoPyObjectExt, create_exception, wrap_pyfunction};
+use pyo3::{IntoPyObjectExt, create_exception};
 
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
 use qiskit_circuit::interner::{Interned, Interner};
@@ -179,6 +179,9 @@ impl<'py> IntoPyObject<'py> for Vf2PassReturn {
     type Output = <Self::Target as IntoPyObject<'py>>::Output;
     type Error = <Self::Target as IntoPyObject<'py>>::Error;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <VF2PassReturn as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         VF2PassReturn(self).into_pyobject(py)
     }
@@ -285,6 +288,14 @@ fn build_average_error_map(target: &Target) -> Option<ErrorMap> {
         }
         for index in coupling.node_indices() {
             let qubit = PhysicalQubit::new(index.index() as u32);
+            if target
+                .operation_names_for_qargs(&[qubit])
+                .map_or(0, |names| names.len())
+                == 0
+            {
+                // Skip qubits with no 1q operations.
+                continue;
+            }
             let degree = coupling.neighbors(index).count();
             error_map
                 .error_map
@@ -296,8 +307,8 @@ fn build_average_error_map(target: &Target) -> Option<ErrorMap> {
             let QargsRef::Concrete(&[left, right]) = qargs.as_ref() else {
                 continue;
             };
-            let avg =
-                0.5 * (error_map.error_map[&[left, left]] + error_map.error_map[&[right, right]]);
+            let error_1q = |q| *error_map.error_map.get(&[q, q]).unwrap_or(&f64::INFINITY);
+            let avg = 0.5 * (error_1q(left) + error_1q(right));
             error_map.error_map.entry([left, right]).insert(avg);
         }
     }
@@ -932,16 +943,13 @@ pub fn vf2_layout_pass_exact(
     Ok(Vf2PassReturn::Solution(mapping))
 }
 
-pub fn vf2_layout_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_vf2_layout_pass_average))?;
-    m.add_wrapped(wrap_pyfunction!(py_vf2_layout_pass_exact))?;
-    m.add("MultiQEncountered", m.py().get_type::<MultiQEncountered>())?;
-    m.add(
-        "VF2PassConfiguration",
-        m.py().get_type::<Vf2PassConfiguration>(),
-    )?;
-    m.add("VF2PassReturn", m.py().get_type::<VF2PassReturn>())?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "vf2_layout")]
+pub mod vf2_layout_mod {
+    #[pymodule_export]
+    use super::{
+        MultiQEncountered, VF2PassReturn, Vf2PassConfiguration, py_vf2_layout_pass_average,
+        py_vf2_layout_pass_exact,
+    };
 }
 
 #[cfg(test)]
