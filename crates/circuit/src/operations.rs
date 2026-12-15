@@ -2254,11 +2254,10 @@ impl Operation for Store {
 /// To classify an operation, you must implement the [`CustomOperation::is_unitary`] method,
 /// which returns a [`bool`] object with two variants:
 /// - [`true`]: For unitary instructions.
-///     - In addition to this, the implementor should define required methods for
-///       the `Gate` to function properly:
-///       - [`CustomOperation::matrix`]
-///       - [`CustomOperation::num_ctrl_qubits`]
-///       - [`CustomOperation::is_controlled_gate`]
+///     - The implementor must also implement [`CustomOperation::matrix`]. Code that handles
+///       gates, such as the Python `Operator` class, expects every gate to provide a matrix.
+///     - A controlled gate must also implement [`CustomOperation::num_ctrl_qubits`] and
+///       [`CustomOperation::is_controlled_gate`].
 /// - [`false`]: For non-unitary instruction.
 ///
 /// Implementors must implement [`PartialEq`] and [`Clone`].  These are exposed on trait objects
@@ -2308,6 +2307,10 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// Returns the dense unitary matrix for the operation or `None` by default
     /// if not applicable or unimplemented.
     ///
+    /// Unitary operations (see [`CustomOperation::is_unitary`]) must implement this method. For
+    /// them, return `None` only if the matrix can't be computed from `params`, for example
+    /// because a parameter is unbound.
+    ///
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the matrix.
@@ -2326,6 +2329,8 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     }
 
     /// Returns whether the operation is based on a unitary matrix.
+    ///
+    /// If this returns `true`, the operation must implement [`CustomOperation::matrix`].
     fn is_unitary(&self) -> bool;
 
     /// Build the Python representation of this operation.
