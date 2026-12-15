@@ -152,8 +152,8 @@ impl fmt::Display for MirOp {
         match self {
             MirOp::PauliRotation(rotation) => write!(f, "{rotation}"),
             MirOp::PauliMeasure(measurement) => write!(f, "{measurement}"),
-            MirOp::CustomOperation(op) => write!(f, "{op}"),
             MirOp::BoolNot => write!(f, "BoolNot()"),
+            MirOp::CustomOperation(op) => write!(f, "{op}"),
         }
     }
 }
