@@ -120,6 +120,7 @@ class DefaultInitPassManager(PassManagerStagePlugin):
                     and pass_manager_config.target.build_coupling_map() is not None
                 )
             ):
+                init.append(InverseCancellation())
                 init += common.generate_unroll_3q(
                     pass_manager_config.target,
                     pass_manager_config.basis_gates,
@@ -139,7 +140,8 @@ class DefaultInitPassManager(PassManagerStagePlugin):
             )
 
         elif optimization_level in {2, 3}:
-            init = common.generate_unroll_3q(
+            init = PassManager([InverseCancellation()])
+            init += common.generate_unroll_3q(
                 pass_manager_config.target,
                 pass_manager_config.basis_gates,
                 pass_manager_config.approximation_degree,
