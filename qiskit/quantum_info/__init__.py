@@ -109,6 +109,7 @@ Random
 Analysis
 =========
 
+.. autofunction:: average_data
 .. autofunction:: hellinger_distance
 .. autofunction:: hellinger_fidelity
 
