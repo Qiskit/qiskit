@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.ScalarOp.compose` with a quantum channel such as :class:`.SuperOp` and
+    ``qargs=None``, which scaled the channel by the coefficient ``c`` instead of ``|c|^2``,
+    disagreeing with the result for explicit ``qargs``.
+    Fixed `#17722 <https://github.com/Qiskit/qiskit/issues/17722>`__.

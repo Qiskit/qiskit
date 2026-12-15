@@ -112,7 +112,13 @@ class ScalarOp(LinearOp):
 
         # If we are composing on the full system we return the
         # other operator with reshaped dimensions
-        if qargs is None:
+        # pylint: disable=cyclic-import
+        from qiskit.quantum_info.operators.channel.quantum_channel import QuantumChannel
+
+        # Quantum channels are not scaled linearly by the coefficient
+        # (c * I acts as rho -> |c|^2 rho), so we convert the scalar
+        # operator to the channel representation before composing.
+        if qargs is None and not isinstance(other, QuantumChannel):
             ret = _copy.copy(other)
             ret._op_shape = new_shape
             # Other operator might not support scalar multiplication

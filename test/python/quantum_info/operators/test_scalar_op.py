@@ -18,6 +18,7 @@ import numpy as np
 from ddt import ddt
 
 from qiskit.quantum_info.operators import Operator, ScalarOp
+from qiskit.quantum_info.operators.channel import Chi, Choi, Kraus, PTM, Stinespring, SuperOp
 from test import combine
 from test import QiskitTestCase
 
@@ -601,6 +602,30 @@ class TestScalarOpComposeOperator(ScalarOpTestCase):
             self.assertEqual(val.input_dims(), (2, 2))
             self.assertEqual(val.output_dims(), (2, 2))
             self.assertEqual(val, target)
+
+
+@ddt
+class TestScalarOpComposeChannel(ScalarOpTestCase):
+    """Test ScalarOp compose and dot methods with a QuantumChannel."""
+
+    @combine(
+        coeff=[0, 1, -3.1, 0.5j, 1 + 3j],
+        channel_cls=[SuperOp, Choi, Kraus, PTM, Chi, Stinespring],
+        front=[False, True],
+    )
+    def test_compose_channel(self, coeff, channel_cls, front):
+        """Test compose of ScalarOp with a channel scales it by |coeff|^2."""
+        iden = ScalarOp((2,), coeff=coeff)
+        op = Operator.from_label("X") & Operator.from_label("H")
+        chan = channel_cls(op)
+        target = abs(coeff) ** 2 * SuperOp(op).data
+
+        val = iden.compose(chan, front=front)
+        self.assertIsInstance(val, channel_cls)
+        np.testing.assert_allclose(SuperOp(val).data, target, atol=1e-10)
+
+        val_qargs = iden.compose(chan, qargs=[0], front=front)
+        np.testing.assert_allclose(SuperOp(val_qargs).data, target, atol=1e-10)
 
 
 if __name__ == "__main__":
