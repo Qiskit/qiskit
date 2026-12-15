@@ -40,7 +40,7 @@ use qiskit_circuit::operations::{
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::SymbolVector;
-use qiskit_circuit::var_stretch_container::{StretchType, VarType};
+use qiskit_circuit::var_stretch_container::{StretchScope, VarScope};
 use qiskit_circuit::{Block, classical, imports};
 use qiskit_circuit::{Clbit, Qubit};
 use std::str::FromStr;
@@ -705,7 +705,7 @@ fn unpack_control_flow(
                     // instruction's parameters field as if it were null, because the `Var` isn't
                     // part of the containing circuit.  Instead, we re-infer its existence from the
                     // `input` variables of the body circuit.
-                    let mut vars = circuit.vars_stretches_view().iter_vars(VarType::Input);
+                    let mut vars = circuit.vars_stretches_view().iter_vars(VarScope::Input);
                     match vars.next() {
                         // No input vars, so nothing to infer; this is a legacy-type body.
                         None => None,
@@ -1054,7 +1054,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::Local => {
                 let var = qpy_data.circuit_data.add_var(
                     classical::expr::Var::Standalone { uuid, name, ty },
-                    VarType::Declare,
+                    VarScope::Declare,
                 )?;
                 qpy_data.standalone_vars.insert(index, var);
                 index += 1;
@@ -1062,7 +1062,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::Input => {
                 let var = qpy_data.circuit_data.add_var(
                     classical::expr::Var::Standalone { uuid, name, ty },
-                    VarType::Input,
+                    VarScope::Input,
                 )?;
                 qpy_data.standalone_vars.insert(index, var);
                 index += 1;
@@ -1070,7 +1070,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::Capture => {
                 let var = qpy_data.circuit_data.add_var(
                     classical::expr::Var::Standalone { uuid, name, ty },
-                    VarType::Capture,
+                    VarScope::Capture,
                 )?;
                 qpy_data.standalone_vars.insert(index, var);
                 index += 1;
@@ -1078,7 +1078,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::StretchLocal => {
                 let stretch = qpy_data.circuit_data.add_stretch(
                     classical::expr::Stretch { uuid, name },
-                    StretchType::Declare,
+                    StretchScope::Declare,
                 )?;
                 qpy_data.standalone_stretches.insert(index, stretch);
                 index += 1;
@@ -1086,7 +1086,7 @@ fn add_standalone_vars(
             ExpressionVarDeclaration::StretchCapture => {
                 let stretch = qpy_data.circuit_data.add_stretch(
                     classical::expr::Stretch { uuid, name },
-                    StretchType::Capture,
+                    StretchScope::Capture,
                 )?;
                 qpy_data.standalone_stretches.insert(index, stretch);
                 index += 1;

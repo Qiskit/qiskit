@@ -37,7 +37,7 @@ use qiskit_circuit::bit::{ClassicalRegister, QuantumRegister};
 use qiskit_circuit::bit::{ShareableClbit, ShareableQubit};
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::circuit_drawer::draw_circuit;
-use qiskit_circuit::classical::expr::Expr;
+use qiskit_circuit::classical::expr::{self, Expr};
 use qiskit_circuit::classical::types::Type;
 use qiskit_circuit::dag_circuit::DAGCircuit;
 use qiskit_circuit::instruction::Parameters;
@@ -50,7 +50,7 @@ use qiskit_circuit::operations::{
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter_table::ParameterTableError;
-use qiskit_circuit::var_stretch_container::VarType;
+use qiskit_circuit::var_stretch_container::{StretchScope, VarScope};
 use qiskit_circuit::{BlocksMode, Clbit, Qubit, VarsMode};
 use qiskit_transpiler::target::{Target, estimate_fidelity};
 use smallvec::smallvec;
@@ -3558,12 +3558,12 @@ unsafe fn append_for_loop(
     if let Some(LoopParam::Variable(loop_var)) = &loop_param {
         if !body
             .vars_stretches_view()
-            .iter_vars(VarType::Input)
+            .iter_vars(VarScope::Input)
             .eq([loop_var])
         {
             return ExitCode::LoopVariableMismatch;
         }
-    } else if body.vars_stretches_view().num_vars(VarType::Input) > 0 {
+    } else if body.vars_stretches_view().num_vars(VarScope::Input) > 0 {
         return ExitCode::LoopVariableMismatch;
     }
 
@@ -3803,6 +3803,179 @@ impl From<CBlocksMode> for BlocksMode {
             CBlocksMode::Drop => BlocksMode::Drop,
             CBlocksMode::Keep => BlocksMode::Keep,
         }
+    }
+}
+
+/// @ingroup QkCircuit
+///
+/// The scope of a classical variable within a circuit.
+#[repr(u8)]
+pub enum CVarScope {
+    /// An unknown variable scope.
+    Unknown = 0,
+    /// An input variable, whose value is provided when the circuit is run.
+    Input = 1,
+    /// A variable captured from an enclosing scope.
+    Capture = 2,
+    /// A variable declared locally within the circuit.
+    Declare = 3,
+}
+
+impl TryFrom<CVarScope> for VarScope {
+    type Error = CVarScope;
+    fn try_from(value: CVarScope) -> Result<Self, Self::Error> {
+        match value {
+            CVarScope::Input => Ok(VarScope::Input),
+            CVarScope::Capture => Ok(VarScope::Capture),
+            CVarScope::Declare => Ok(VarScope::Declare),
+            CVarScope::Unknown => Err(value),
+        }
+    }
+}
+
+/// @ingroup QkCircuit
+///
+/// The scope of a stretch within a circuit.
+#[repr(u8)]
+pub enum CStretchScope {
+    /// An unknown stretch scope.
+    Unknown = 0,
+    /// A stretch captured from an enclosing scope.
+    Capture = 1,
+    /// A stretch declared locally within the circuit.
+    Declare = 2,
+}
+
+impl TryFrom<CStretchScope> for StretchScope {
+    type Error = CStretchScope;
+    fn try_from(value: CStretchScope) -> Result<Self, Self::Error> {
+        match value {
+            CStretchScope::Capture => Ok(StretchScope::Capture),
+            CStretchScope::Declare => Ok(StretchScope::Declare),
+            CStretchScope::Unknown => Err(value),
+        }
+    }
+}
+
+/// @ingroup QkCircuit
+/// Add a classical variable to the circuit.
+///
+/// The circuit stores its own copy of ``var``, so the caller keeps ownership of ``var``.
+///
+/// @note Only standalone variables can be added. Variables created through the C API are always
+///     standalone, but a variable taken from a circuit built elsewhere (e.g. in Python) can wrap a
+///     classical bit or register. Check with ``qk_var_kind(var) == QkVarKind_Standalone``.
+///
+/// @param circuit A pointer to the circuit.
+/// @param var A pointer to the variable to add.
+/// @param scope The scope of the variable within the circuit.
+/// @param out_var_idx An output parameter that will be set to the index of the added variable
+///     on success, or ``NULL`` if the index is not needed.
+///
+/// @return An exit code. Failures include:
+/// * `QkExitCode_DuplicateIdentifier` if ``var`` is already in the circuit
+/// * `QkExitCode_NameConflict` if another variable or stretch has the same name
+/// * `QkExitCode_IncompatibleVarScope` if input and captured variables or stretches would be mixed
+/// * `QkExitCode_InvalidVarKind` if ``var`` is not a standalone variable
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(0, 0);
+/// QkExprTypeInfo ty = {QkExprType_Bool, 0};
+/// QkVar *var = qk_var_new("a", ty);
+/// qk_circuit_add_var(qc, var, QkVarScope_Declare, NULL);
+/// qk_var_free(var);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
+/// ``var`` is not a valid, non-null pointer to a `QkVar`, ``scope`` is not a valid
+/// `QkVarScope`, or ``out_var_idx`` is neither ``NULL`` nor a valid pointer to a ``uint32_t``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_add_var(
+    circuit: *mut CircuitData,
+    var: *const expr::Var,
+    scope: CVarScope,
+    out_var_idx: *mut u32,
+) -> ExitCode {
+    // SAFETY: Per documentation, the pointers are valid.
+    let circuit = unsafe { &mut *circuit };
+    let var = unsafe { &*var };
+    let Ok(scope) = VarScope::try_from(scope) else {
+        return ExitCode::CInputError;
+    };
+
+    match circuit.add_var(var.clone(), scope) {
+        Ok(var_idx) => {
+            if !out_var_idx.is_null() {
+                // SAFETY: Per documentation, a non-null `out_var_idx` is valid for writes.
+                unsafe { out_var_idx.write(u32::from(var_idx)) };
+            }
+            ExitCode::Success
+        }
+        Err(CircuitDataError::VarStretchContainerError(err)) => err.into(),
+        Err(_) => ExitCode::CircuitError,
+    }
+}
+
+/// @ingroup QkCircuit
+/// Add a stretch to the circuit.
+///
+/// The circuit stores its own copy of ``stretch``, so the caller keeps ownership of ``stretch``.
+///
+/// @param circuit A pointer to the circuit.
+/// @param stretch A pointer to the stretch to add.
+/// @param scope The scope of the stretch within the circuit.
+/// @param out_stretch_idx An output parameter that will be set to the index of the added
+///     stretch on success, or ``NULL`` if the index is not needed.
+///
+/// @return An exit code. Failures include:
+/// * `QkExitCode_DuplicateIdentifier` if ``stretch`` is already in the circuit
+/// * `QkExitCode_NameConflict` if another variable or stretch has the same name
+/// * `QkExitCode_IncompatibleVarScope` if ``scope`` is `QkStretchScope_Capture` and the circuit
+///   has input variables
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(0, 0);
+/// QkStretch *stretch = qk_stretch_new("s");
+/// qk_circuit_add_stretch(qc, stretch, QkStretchScope_Declare, NULL);
+/// qk_stretch_free(stretch);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a `QkCircuit`,
+/// ``stretch`` is not a valid, non-null pointer to a `QkStretch`, ``scope`` is not a
+/// valid `QkStretchScope`, or ``out_stretch_idx`` is neither ``NULL`` nor a valid pointer to a
+/// ``uint32_t``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_add_stretch(
+    circuit: *mut CircuitData,
+    stretch: *const expr::Stretch,
+    scope: CStretchScope,
+    out_stretch_idx: *mut u32,
+) -> ExitCode {
+    // SAFETY: Per documentation, the pointers are valid.
+    let circuit = unsafe { &mut *circuit };
+    let stretch = unsafe { &*stretch };
+    let Ok(scope) = StretchScope::try_from(scope) else {
+        return ExitCode::CInputError;
+    };
+
+    match circuit.add_stretch(stretch.clone(), scope) {
+        Ok(stretch_idx) => {
+            if !out_stretch_idx.is_null() {
+                // SAFETY: Per documentation, a non-null `out_stretch_idx` is valid for writes.
+                unsafe { out_stretch_idx.write(u32::from(stretch_idx)) };
+            }
+            ExitCode::Success
+        }
+        Err(CircuitDataError::VarStretchContainerError(err)) => err.into(),
+        Err(_) => ExitCode::CircuitError,
     }
 }
 
@@ -4227,7 +4400,7 @@ mod test {
         let mut body = CircuitData::with_capacity(2, 0, 1, Param::Float(0.0)).unwrap();
         body.push_standard_gate(StandardGate::Y, &[], &[Qubit(0)])
             .unwrap();
-        body.add_var(var.clone(), VarType::Input).unwrap();
+        body.add_var(var.clone(), VarScope::Input).unwrap();
 
         let qubits = [2_u32, 0];
         let values = [1_isize, 3, 7];

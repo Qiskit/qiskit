@@ -36,7 +36,7 @@ use qiskit_circuit::bit::{ShareableClbit, ShareableQubit};
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{Param, StandardGate, StandardInstruction};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
-use qiskit_circuit::var_stretch_container::VarType;
+use qiskit_circuit::var_stretch_container::VarScope;
 
 /// Represents a control flow instruction in a ``QkCircuit``.
 ///
@@ -2350,7 +2350,7 @@ pub unsafe extern "C" fn inner_test_add_input_var(
 ) -> bool {
     let circuit = unsafe { &mut *circuit };
     let var = unsafe { &*var };
-    circuit.add_var(var.clone(), VarType::Input).is_ok()
+    circuit.add_var(var.clone(), VarScope::Input).is_ok()
 }
 
 #[cfg(test)]
