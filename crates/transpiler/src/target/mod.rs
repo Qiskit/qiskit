@@ -268,28 +268,6 @@ pub struct PyTarget {
     non_global_basis_strict: OnceLock<Py<PyList>>,
 }
 
-impl PyTarget {
-    /// Return immutable reference to the inner [`Target`] instance.
-    pub fn inner(&self) -> &Target {
-        &self.inner
-    }
-
-    /// Return mutable reference to the inner [`Target`] instance.
-    ///
-    /// Calling this method will clear all cached python mappings.
-    pub fn inner_mut(&mut self) -> &mut Target {
-        self.gate_map.take();
-        self.non_global_basis.take();
-        self.non_global_basis_strict.take();
-        &mut self.inner
-    }
-
-    /// Consumes the wrapper, returns the inner [`Target`]
-    pub fn into_inner(self) -> Target {
-        self.inner
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Target {
     pub description: Option<String>,
@@ -2119,33 +2097,52 @@ pub fn estimate_fidelity(circuit: &CircuitData, target: &Target) -> Option<f64> 
 }
 
 impl PyTarget {
-    pub fn from_target(target: Target, py: Python<'_>) -> PyResult<Self> {
-        let gate_map = target
-            .gate_map
-            .iter()
-            .map(|(name, props)| (name.clone(), props.properties.clone()))
-            .into_py_dict(py)?;
-        Ok(Self {
+    /// Return immutable reference to the inner [`Target`] instance.
+    pub fn inner(&self) -> &Target {
+        &self.inner
+    }
+
+    /// Return mutable reference to the inner [`Target`] instance.
+    ///
+    /// Calling this method will clear all cached python mappings.
+    pub fn inner_mut(&mut self) -> &mut Target {
+        self.clear_cache();
+        &mut self.inner
+    }
+
+    /// Consumes the wrapper, returns the inner [`Target`]
+    pub fn into_inner(self) -> Target {
+        self.inner
+    }
+
+    pub fn from_target(target: Target) -> Self {
+        Self {
             inner: target,
-            gate_map: gate_map.unbind().into(),
+            gate_map: Default::default(),
             non_global_basis: Default::default(),
             non_global_basis_strict: Default::default(),
-        })
+        }
+    }
+
+    #[inline]
+    fn clear_cache(&mut self) {
+        self.gate_map.take();
+        self.non_global_basis.take();
+        self.non_global_basis_strict.take();
     }
 
     /// Safer way of initializing gate_map.
     fn get_py_gate_map_bound<'py>(&self, py: Python<'py>) -> PyResult<&Bound<'py, PyDict>> {
         if let Some(map) = self.gate_map.get() {
-            Ok(map.bind(py))
-        } else {
-            let gate_map = self
-                .inner
-                .gate_map
-                .iter()
-                .map(|(name, props)| (name.clone(), props.properties.clone()))
-                .into_py_dict(py)?;
-            Ok(self.gate_map.get_or_init(|| gate_map.unbind()).bind(py))
+            return Ok(map.bind(py));
         }
+        let gate_map = self
+            .inner
+            .gate_map
+            .iter()
+            .map(|(name, props)| (name.as_str(), props.properties.clone()))
+            .into_py_dict(py)?;
+        Ok(self.gate_map.get_or_init(|| gate_map.unbind()).bind(py))
     }
 }
 
