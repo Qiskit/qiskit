@@ -282,6 +282,31 @@ impl VarStretchContainer {
         }
     }
 
+    /// Returns the scope of the specified [expr::Var], or None if the variable does not exist in the container.
+    pub fn var_scope(&self, var: &expr::Var) -> Option<VarScope> {
+        let expr::Var::Standalone { name, .. } = var else {
+            return None;
+        };
+        match self.identifier_info.get(name) {
+            Some(IdentifierInfo::Var(info)) if self.vars.get(info.var) == Some(var) => {
+                Some(info.type_)
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the scope of the specified [expr::Stretch], or None if the stretch does not exist in the container.
+    pub fn stretch_scope(&self, stretch: &expr::Stretch) -> Option<StretchScope> {
+        match self.identifier_info.get(&stretch.name) {
+            Some(IdentifierInfo::Stretch(info))
+                if self.stretches.get(info.stretch) == Some(stretch) =>
+            {
+                Some(info.type_)
+            }
+            _ => None,
+        }
+    }
+
     /// Returns an iterator over the contained [expr::Var] objects of the specified variable type.
     pub fn iter_vars(&self, var_type: VarScope) -> impl ExactSizeIterator<Item = &expr::Var> {
         self.var_indices[var_type as usize].iter().map(|idx| {
@@ -731,6 +756,38 @@ mod test {
                 .is_err()
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_var_scope() -> Result<(), VarStretchContainerError> {
+        let mut container = VarStretchContainer::new();
+        let a = new_var("a");
+        container.add_var(a.clone(), VarScope::Input)?;
+        container.add_stretch(new_stretch("s"), StretchScope::Declare)?;
+
+        assert_eq!(container.var_scope(&a), Some(VarScope::Input));
+        // Not in the container: same name, a stretch's name, and a clbit var
+        assert_eq!(container.var_scope(&new_var("a")), None);
+        assert_eq!(container.var_scope(&new_var("s")), None);
+        let bit = expr::Var::Bit {
+            bit: ShareableClbit::new_anonymous(),
+        };
+        assert_eq!(container.var_scope(&bit), None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_stretch_scope() -> Result<(), VarStretchContainerError> {
+        let mut container = VarStretchContainer::new();
+        let s = new_stretch("s");
+        container.add_stretch(s.clone(), StretchScope::Declare)?;
+        container.add_var(new_var("a"), VarScope::Input)?;
+
+        assert_eq!(container.stretch_scope(&s), Some(StretchScope::Declare));
+        // Not in the container: same name, and a var's name
+        assert_eq!(container.stretch_scope(&new_stretch("s")), None);
+        assert_eq!(container.stretch_scope(&new_stretch("a")), None);
         Ok(())
     }
 
