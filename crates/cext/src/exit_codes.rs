@@ -94,7 +94,7 @@ pub enum ExitCode {
     /// The variable or stretch is already in the circuit.
     DuplicateIdentifier = 803,
     /// The name of the variable or stretch shadows an existing identifier in the circuit.
-    NameConflict = 804,
+    IdentifierNameConflict = 804,
     /// Input variables cannot be mixed with captured variables or stretches in the same circuit.
     IncompatibleVarScope = 805,
     /// Invalid `QkVarKind`, e.g. a non-standalone variable where a standalone one is expected.
@@ -151,7 +151,7 @@ impl From<VarStretchContainerError> for ExitCode {
                 ExitCode::DuplicateIdentifier
             }
             VarStretchContainerError::VarShadowing | VarStretchContainerError::StretchShadowing => {
-                ExitCode::NameConflict
+                ExitCode::IdentifierNameConflict
             }
             VarStretchContainerError::CaptureWithInputVars
             | VarStretchContainerError::InputWithCaptureVars => ExitCode::IncompatibleVarScope,

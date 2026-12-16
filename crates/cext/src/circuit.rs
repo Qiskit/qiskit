@@ -3811,7 +3811,8 @@ impl From<CBlocksMode> for BlocksMode {
 /// The scope of a classical variable within a circuit.
 #[repr(u8)]
 pub enum CVarScope {
-    /// An unknown variable scope.
+    /// An unknown variable scope. A valid stored variable will never have this scope.
+    /// ``qk_circuit_var_scope`` may return it as an error marker.
     Unknown = 0,
     /// An input variable, whose value is provided when the circuit is run.
     Input = 1,
@@ -3838,7 +3839,8 @@ impl TryFrom<CVarScope> for VarType {
 /// The scope of a stretch within a circuit.
 #[repr(u8)]
 pub enum CStretchScope {
-    /// An unknown stretch scope.
+    /// An unknown stretch scope. A valid stored variable will never have this scope.
+    /// ``qk_circuit_stretch_scope`` may return it as an error marker.
     Unknown = 0,
     /// A stretch captured from an enclosing scope.
     Capture = 1,
@@ -3862,17 +3864,16 @@ impl TryFrom<CStretchScope> for StretchType {
 ///
 /// The circuit stores its own copy of ``var``, so the caller keeps ownership of ``var``.
 ///
-/// @note Only standalone variables can be added. Variables created through the C API are always
-///     standalone, but a variable taken from a circuit built elsewhere (e.g. in Python) can wrap a
-///     classical bit or register. Check with ``qk_var_kind(var) == QkVarKind_Standalone``.
-///
-/// @param circuit A pointer to the circuit.
+/// @param circuit A pointer to the circuit. It must be a standalone variable, i.e.
+///     not one wrapping a classical bit or register.
 /// @param var A pointer to the variable to add.
-/// @param scope The scope of the variable within the circuit.
+/// @param scope The scope of the variable within the circuit. ``QkVarScope_Unknown`` is not a valid
+///     value for this function.
 /// @param out_var_idx An output parameter that will be set to the index of the added variable
 ///     on success, or ``NULL`` if the index is not needed.
 ///
 /// @return An exit code. Failures include:
+/// * `QkExitCode_CInputError` if ``scope`` is `QkVarScope_Unknown`
 /// * `QkExitCode_DuplicateIdentifier` if ``var`` is already in the circuit
 /// * `QkExitCode_NameConflict` if another variable or stretch has the same name
 /// * `QkExitCode_IncompatibleVarScope` if input and captured variables or stretches would be mixed
@@ -3927,7 +3928,8 @@ pub unsafe extern "C" fn qk_circuit_add_var(
 ///
 /// @param circuit A pointer to the circuit.
 /// @param stretch A pointer to the stretch to add.
-/// @param scope The scope of the stretch within the circuit.
+/// @param scope The scope of the stretch within the circuit. ``QkStretchScope_Unknown`` is not a valid
+///     value for this function.
 /// @param out_stretch_idx An output parameter that will be set to the index of the added
 ///     stretch on success, or ``NULL`` if the index is not needed.
 ///

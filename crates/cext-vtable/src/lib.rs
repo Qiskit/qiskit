@@ -170,9 +170,9 @@ mod circuit {
         ]
     });
 
-    // Additional list of circuit functions. Added since the first one is nearly full.
-    // If at some point we allow breaking the ABI, then this could be unified with
-    // the FUNCTIONS list above.
+    // Additional list of circuit functions. Added since the first one is nearly full,
+    // and we cannot make it larger since doing so will shift the slot indices of all
+    // following functions, breaking ABI compatibility.
     pub static FUNCTIONS_EXT: ExportedFunctions = ExportedFunctions::leaves(100, || {
         vec![
             export_fn!(qk_circuit_while_loop_bit),
