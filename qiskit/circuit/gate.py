@@ -299,7 +299,18 @@ class GateFromRust(Gate):
     def __array__(self, dtype=complex, copy=None):
         if copy is False:
             raise ValueError("Unable to avoid copy while creating an array as requested")
-        return self._rust_operation.to_matrix(self.params, dtype)
+        try:
+            return self._rust_operation.to_matrix(self.params, dtype)
+        except CircuitError:
+            # The Rust operation has no matrix of its own, so build one from the definition,
+            # if there is one.
+            definition = self.definition
+            if definition is None:
+                raise
+        # Imported here to avoid a circular import.
+        from qiskit.quantum_info import Operator
+
+        return np.asarray(Operator(definition), dtype=dtype)
 
     def inverse(self, annotated: bool = False):
         # As with the standard gates, a native inverse is always returned as a concrete
