@@ -62,7 +62,7 @@ use crate::value::{
     serialize_param_register_value, serialize_with_args,
 };
 
-use qiskit_circuit::var_stretch_container::{StretchType, VarScope};
+use qiskit_circuit::var_stretch_container::{StretchType, VarType};
 
 /// packing the qubits and clbits of a specific instruction into CircuitInstructionArgPack
 fn get_packed_bit_list(
@@ -1312,7 +1312,7 @@ fn pack_standalone_vars(
     for var in qpy_data
         .circuit_data
         .vars_stretches_view()
-        .iter_vars(VarScope::Input)
+        .iter_vars(VarType::Input)
     {
         let var_pack = pack_standalone_var(
             var,
@@ -1329,7 +1329,7 @@ fn pack_standalone_vars(
     for var in qpy_data
         .circuit_data
         .vars_stretches_view()
-        .iter_vars(VarScope::Capture)
+        .iter_vars(VarType::Capture)
     {
         result.push(pack_standalone_var(
             var,
@@ -1345,7 +1345,7 @@ fn pack_standalone_vars(
     for var in qpy_data
         .circuit_data
         .vars_stretches_view()
-        .iter_vars(VarScope::Declare)
+        .iter_vars(VarType::Declare)
     {
         result.push(pack_standalone_var(
             var,
