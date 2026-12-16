@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :class:`~qiskit.transpiler.passes.PadDelay` and
+    :class:`~qiskit.transpiler.passes.PadDynamicalDecoupling` (via :class:`.BasePadding`)
+    dropping standalone qubits and classical bits that do not belong to any register.
+    Fixed `#17821 <https://github.com/Qiskit/qiskit/issues/17821>`__.
