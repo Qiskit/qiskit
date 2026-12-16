@@ -16,7 +16,8 @@ import unittest
 
 from ddt import ddt, data
 from qiskit import QuantumCircuit
-from qiskit.circuit import Measure
+from qiskit.circuit import Duration, Measure
+from qiskit.circuit.classical import expr
 from qiskit.circuit.library import CXGate, HGate
 from qiskit.transpiler import PropertySet
 from qiskit.transpiler.instruction_durations import InstructionDurations
@@ -387,6 +388,118 @@ class TestSchedulingAndPaddingPass(QiskitTestCase):
         scheduled = pm.run(qc)
 
         self.assertEqual(qc, scheduled)
+
+
+class TestTimeUnitConversionControlFlow(QiskitTestCase):
+    """Tests TimeUnitConversion handling of control-flow blocks."""
+
+    def test_converts_delays_inside_if_else_nested_loop_and_box(self):
+        """Test converting delays in both branches of if_else, nested loops, and boxes."""
+        qc = QuantumCircuit(1, 1)
+        qc.delay(2, 0, unit="ns")
+        with qc.if_test((qc.clbits[0], 1)) as else_:
+            qc.delay(3, 0, unit="ns")
+            with qc.for_loop(range(2)):
+                qc.delay(4000, 0, unit="ps")
+        with else_:
+            qc.delay(5, 0, unit="us")
+        with qc.box():
+            qc.delay(6, 0, unit="ns")
+
+        pass_ = TimeUnitConversion(InstructionDurations(dt=1e-9))
+        out = pass_(qc)
+
+        self.assertEqual(pass_.property_set["time_unit"], "dt")
+        top_delay = out.data[0].operation
+        self.assertEqual((top_delay.duration, top_delay.unit), (2, "dt"))
+
+        if_op = out.data[1].operation
+        true_delay = if_op.blocks[0].data[0].operation
+        self.assertEqual((true_delay.duration, true_delay.unit), (3, "dt"))
+        nested_loop_delay = if_op.blocks[0].data[1].operation.blocks[0].data[0].operation
+        self.assertEqual((nested_loop_delay.duration, nested_loop_delay.unit), (4, "dt"))
+        false_delay = if_op.blocks[1].data[0].operation
+        self.assertEqual((false_delay.duration, false_delay.unit), (5000, "dt"))
+
+        box_delay = out.data[2].operation.blocks[0].data[0].operation
+        self.assertEqual((box_delay.duration, box_delay.unit), (6, "dt"))
+
+    def test_converts_si_delay_only_inside_control_flow_without_dt(self):
+        """Test SI-only delays inside control-flow blocks convert to seconds without dt."""
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.clbits[0], 1)):
+            qc.delay(1000, 0, unit="us")
+
+        pass_ = TimeUnitConversion()
+        out = pass_(qc)
+
+        self.assertEqual(pass_.property_set["time_unit"], "s")
+        nested = out.data[0].operation.blocks[0].data[0].operation
+        self.assertEqual(nested.unit, "s")
+        self.assertAlmostEqual(nested.duration, 1e-3)
+
+    def test_converts_duration_expr_inside_control_flow(self):
+        """Test Duration expressions inside control-flow blocks evaluate once and convert."""
+        qc_dt = QuantumCircuit(1, 1)
+        with qc_dt.if_test((qc_dt.clbits[0], 1)):
+            qc_dt.delay(expr.lift(Duration.ns(16)), 0)
+
+        with self.assertWarnsRegex(UserWarning, "Duration is rounded") as caught:
+            out_dt = TimeUnitConversion(InstructionDurations(dt=1e-8))(qc_dt)
+        self.assertEqual(len(caught.warnings), 1)
+        nested_dt = out_dt.data[0].operation.blocks[0].data[0].operation
+        self.assertEqual((nested_dt.duration, nested_dt.unit), (2, "dt"))
+
+        qc_s = QuantumCircuit(1, 1)
+        with qc_s.if_test((qc_s.clbits[0], 1)):
+            qc_s.delay(expr.lift(Duration.ms(2)), 0)
+
+        out_s = TimeUnitConversion()(qc_s)
+        nested_s = out_s.data[0].operation.blocks[0].data[0].operation
+        self.assertEqual(nested_s.unit, "s")
+        self.assertAlmostEqual(nested_s.duration, 2e-3)
+
+    def test_rejects_mixed_units_with_control_flow_without_dt(self):
+        """Test mixing dt and SI units across top-level and control-flow raises without dt."""
+        qc = QuantumCircuit(1, 1)
+        qc.delay(10, 0, unit="dt")
+        with qc.if_test((qc.clbits[0], 1)):
+            qc.delay(10, 0, unit="ns")
+
+        with self.assertRaisesRegex(TranspilerError, "SI units and dt unit must not be mixed"):
+            TimeUnitConversion()(qc)
+
+        qc_nested = QuantumCircuit(1, 1)
+        with qc_nested.if_test((qc_nested.clbits[0], 1)):
+            qc_nested.delay(10, 0, unit="ns")
+            with qc_nested.for_loop(range(2)):
+                qc_nested.delay(10, 0, unit="dt")
+
+        with self.assertRaisesRegex(TranspilerError, "SI units and dt unit must not be mixed"):
+            TimeUnitConversion()(qc_nested)
+
+    def test_stretch_inside_control_flow_bails_out(self):
+        """Test a Stretch expression inside a control-flow block leaves delays unchanged."""
+        qc = QuantumCircuit(1, 1)
+        qc.delay(5, 0, unit="ns")
+        with qc.if_test((qc.clbits[0], 1)):
+            stretch = qc.add_stretch("a")
+            qc.delay(stretch, 0)
+
+        pass_ = TimeUnitConversion(InstructionDurations(dt=1e-9))
+        out = pass_(qc)
+
+        self.assertEqual(pass_.property_set["time_unit"], "stretch")
+        self.assertEqual((out.data[0].operation.duration, out.data[0].operation.unit), (5, "ns"))
+
+    def test_rejects_negative_duration_expr_inside_control_flow(self):
+        """Test negative Duration expressions inside control-flow blocks are rejected."""
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.clbits[0], 1)):
+            qc.delay(expr.sub(Duration.dt(10), Duration.dt(20)), 0)
+
+        with self.assertRaisesRegex(TranspilerError, "negative duration"):
+            TimeUnitConversion()(qc)
 
 
 if __name__ == "__main__":
