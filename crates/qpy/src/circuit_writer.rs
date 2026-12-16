@@ -62,7 +62,7 @@ use crate::value::{
     serialize_param_register_value, serialize_with_args,
 };
 
-use qiskit_circuit::var_stretch_container::{StretchScope, VarScope};
+use qiskit_circuit::var_stretch_container::{StretchType, VarScope};
 
 /// packing the qubits and clbits of a specific instruction into CircuitInstructionArgPack
 fn get_packed_bit_list(
@@ -1360,12 +1360,12 @@ fn pack_standalone_vars(
         && (qpy_data
             .circuit_data
             .vars_stretches_view()
-            .num_stretches(StretchScope::Capture)
+            .num_stretches(StretchType::Capture)
             > 0
             || qpy_data
                 .circuit_data
                 .vars_stretches_view()
-                .num_stretches(StretchScope::Declare)
+                .num_stretches(StretchType::Declare)
                 > 0)
     {
         return Err(QpyError::UnsupportedFeatureForVersion {
@@ -1377,7 +1377,7 @@ fn pack_standalone_vars(
     for stretch in qpy_data
         .circuit_data
         .vars_stretches_view()
-        .iter_stretches(StretchScope::Capture)
+        .iter_stretches(StretchType::Capture)
     {
         result.push(pack_stretch(
             stretch,
@@ -1389,7 +1389,7 @@ fn pack_standalone_vars(
     for stretch in qpy_data
         .circuit_data
         .vars_stretches_view()
-        .iter_stretches(StretchScope::Declare)
+        .iter_stretches(StretchType::Declare)
     {
         result.push(pack_stretch(
             stretch,
