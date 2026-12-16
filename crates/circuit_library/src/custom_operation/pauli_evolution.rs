@@ -16,7 +16,7 @@ use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{
-    operations::{CustomOperation, Operation, Param},
+    operations::{CustomOperation, InverseOp, Operation, Param},
     packed_instruction::PackedOperation,
 };
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
@@ -131,7 +131,7 @@ impl CustomOperation for PauliEvolution {
     fn inverse(
         &self,
         _params: &[Param],
-    ) -> Result<Option<(PackedOperation, SmallVec<[Param; 3]>)>, Box<dyn error::Error>> {
+    ) -> Result<Option<InverseOp>, std::boxed::Box<dyn std::error::Error + 'static>> {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -147,7 +147,7 @@ impl CustomOperation for PauliEvolution {
         }
 
         let inverse = PackedOperation::from_custom_operation(Box::new(inverse));
-        Ok(Some((inverse, SmallVec::new())))
+        Ok(Some(InverseOp::new(inverse, SmallVec::new())))
     }
 
     fn matrix(
@@ -211,7 +211,10 @@ mod tests {
         let obs = xy();
 
         let gate = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap().unwrap();
+        let InverseOp {
+            op: packed,
+            params: _,
+        } = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");
@@ -230,7 +233,10 @@ mod tests {
 
         let expr = Arc::new(ParameterExpression::from_f64(3.0));
         let gate = PauliEvolution::new(obs, Param::ParameterExpression(expr)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap().unwrap();
+        let InverseOp {
+            op: packed,
+            params: _,
+        } = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");

@@ -2266,11 +2266,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the inverse.
-    #[allow(clippy::type_complexity)]
-    fn inverse(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<(PackedOperation, SmallVec<[Param; 3]>)>, Box<dyn error::Error>> {
+    fn inverse(&self, _params: &[Param]) -> Result<Option<InverseOp>, Box<dyn error::Error>> {
         Ok(None)
     }
 
@@ -2309,6 +2305,18 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
 
     /// Returns whether the operation is based on a unitary matrix.
     fn is_unitary(&self) -> bool;
+}
+
+/// Represent a computed Inverse from a [`CustomOperation`] implementor
+pub struct InverseOp {
+    pub op: PackedOperation,
+    pub params: SmallVec<[Param; 3]>,
+}
+
+impl InverseOp {
+    pub fn new(op: PackedOperation, params: SmallVec<[Param; 3]>) -> Self {
+        Self { op, params }
+    }
 }
 
 impl PartialEq for dyn CustomOperation {
@@ -2572,15 +2580,9 @@ mod test_custom_operations {
         fn inverse(
             &self,
             params: &[Param],
-        ) -> Result<
-            Option<(
-                crate::packed_instruction::PackedOperation,
-                smallvec::SmallVec<[Param; 3]>,
-            )>,
-            Box<dyn error::Error>,
-        > {
+        ) -> Result<Option<InverseOp>, Box<dyn std::error::Error + 'static>> {
             match params {
-                [] => Ok(Some((
+                [] => Ok(Some(InverseOp::new(
                     PackedOperation::from_custom_operation(Box::new(Self)),
                     smallvec![],
                 ))),
@@ -2793,7 +2795,11 @@ mod test_custom_operations {
         let reversible = Reversible;
 
         // Retrieve the reverse, should be itself
-        let Ok(Some((reversed, params))) = reversible.inverse(&[]) else {
+        let Ok(Some(InverseOp {
+            op: reversed,
+            params,
+        })) = reversible.inverse(&[])
+        else {
             panic!("A reverse was not obtained")
         };
 
