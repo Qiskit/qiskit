@@ -128,7 +128,10 @@ impl CustomOperation for PauliEvolution {
         true
     }
 
-    fn inverse(&self, _params: &[Param]) -> Option<(PackedOperation, SmallVec<[Param; 3]>)> {
+    fn inverse(
+        &self,
+        _params: &[Param],
+    ) -> Result<Option<(PackedOperation, SmallVec<[Param; 3]>)>, Box<dyn error::Error>> {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -144,7 +147,7 @@ impl CustomOperation for PauliEvolution {
         }
 
         let inverse = PackedOperation::from_custom_operation(Box::new(inverse));
-        Some((inverse, SmallVec::new()))
+        Ok(Some((inverse, SmallVec::new())))
     }
 
     fn matrix(
@@ -208,7 +211,7 @@ mod tests {
         let obs = xy();
 
         let gate = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap();
+        let (packed, _) = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");
@@ -227,7 +230,7 @@ mod tests {
 
         let expr = Arc::new(ParameterExpression::from_f64(3.0));
         let gate = PauliEvolution::new(obs, Param::ParameterExpression(expr)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap();
+        let (packed, _) = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");

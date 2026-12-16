@@ -209,14 +209,18 @@ impl CustomOperation for CustomOp {
         NonZero::new(num_ctrl_qubits)
     }
 
-    fn definition(&self, params: &[Param]) -> Option<CircuitData> {
+    fn definition(
+        &self,
+        params: &[Param],
+    ) -> Result<Option<CircuitData>, Box<dyn std::error::Error>> {
+        // The C vtable has no error channel, so a null pointer always means "no definition".
         let params: Vec<*const Param> = params.iter().map(|obj| obj as *const Param).collect();
         let definition = unsafe { (({ &*self.v_table }).definition)(self.orig, params.as_ptr()) };
         if definition.is_null() {
-            return None;
+            return Ok(None);
         }
         let circ = unsafe { CircuitData::steal(definition) };
-        Some(*circ)
+        Ok(Some(*circ))
     }
 
     fn label(&self) -> Option<&str> {

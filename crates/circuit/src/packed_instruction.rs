@@ -1130,13 +1130,18 @@ impl PackedInstruction {
         }
     }
 
-    pub fn try_definition(&self) -> Option<CircuitData> {
+    /// Get the definition of this instruction, if it has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a custom operation fails to build its definition.
+    pub fn try_definition(&self) -> Result<Option<CircuitData>, Box<dyn std::error::Error>> {
         match self.op.view() {
-            OperationRef::StandardGate(g) => g.definition(self.params_view()),
+            OperationRef::StandardGate(g) => Ok(g.definition(self.params_view())),
             #[cfg(feature = "py")]
-            OperationRef::PyCustom(i) => i.definition(),
+            OperationRef::PyCustom(i) => Ok(i.definition()),
             OperationRef::CustomOperation(g) => g.definition(self.params_view()),
-            _ => None,
+            _ => Ok(None),
         }
     }
 }

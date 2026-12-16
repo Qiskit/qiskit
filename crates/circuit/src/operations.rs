@@ -2260,15 +2260,28 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
         None
     }
 
-    /// Returns an inverted version of this instruction and the computed parameters.
-    fn inverse(&self, _params: &[Param]) -> Option<(PackedOperation, SmallVec<[Param; 3]>)> {
-        None
+    /// Returns an inverted version of this instruction and the computed parameters, or `None`
+    /// by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem creating the inverse.
+    #[allow(clippy::type_complexity)]
+    fn inverse(
+        &self,
+        _params: &[Param],
+    ) -> Result<Option<(PackedOperation, SmallVec<[Param; 3]>)>, Box<dyn error::Error>> {
+        Ok(None)
     }
 
     /// Returns a circuit representing the possible list of instructions that
-    /// this operation is composed of.
-    fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-        None
+    /// this operation is composed of, or `None` by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem building the definition.
+    fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
+        Ok(None)
     }
 
     /// Returns the dense unitary matrix for the operation or `None` by default
@@ -2450,13 +2463,15 @@ mod test_custom_operations {
     impl_static_operation!(CustomH; "h", 1, 0, 0, false);
 
     impl CustomOperation for CustomH {
-        fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-            CircuitData::from_standard_gates(
+        fn definition(
+            &self,
+            _params: &[Param],
+        ) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
+            Ok(Some(CircuitData::from_standard_gates(
                 1,
                 [(StandardGate::H, smallvec![], smallvec![Qubit(0)])],
                 0.0.into(),
-            )
-            .ok()
+            )?))
         }
 
         fn matrix(
@@ -2499,9 +2514,12 @@ mod test_custom_operations {
             }
         }
 
-        fn definition(&self, params: &[Param]) -> Option<CircuitData> {
+        fn definition(
+            &self,
+            params: &[Param],
+        ) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
             match params {
-                [Param::Float(theta)] => CircuitData::from_standard_gates(
+                [Param::Float(theta)] => Ok(Some(CircuitData::from_standard_gates(
                     1,
                     [(
                         StandardGate::RZ,
@@ -2509,9 +2527,8 @@ mod test_custom_operations {
                         smallvec![Qubit(0)],
                     )],
                     0.0.into(),
-                )
-                .ok(),
-                _ => None,
+                )?)),
+                _ => Ok(None),
             }
         }
 
@@ -2555,16 +2572,19 @@ mod test_custom_operations {
         fn inverse(
             &self,
             params: &[Param],
-        ) -> Option<(
-            crate::packed_instruction::PackedOperation,
-            smallvec::SmallVec<[Param; 3]>,
-        )> {
+        ) -> Result<
+            Option<(
+                crate::packed_instruction::PackedOperation,
+                smallvec::SmallVec<[Param; 3]>,
+            )>,
+            Box<dyn error::Error>,
+        > {
             match params {
-                [] => Some((
+                [] => Ok(Some((
                     PackedOperation::from_custom_operation(Box::new(Self)),
                     smallvec![],
-                )),
-                _ => None,
+                ))),
+                _ => Ok(None),
             }
         }
     }
@@ -2602,7 +2622,10 @@ mod test_custom_operations {
         let matrix_res = gate.matrix(&[Param::Float(PI)]);
         assert!(matches!(matrix_res, Ok(None)));
 
-        let circuit = gate.definition(&[]).expect("Circuit should exist.");
+        let circuit = gate
+            .definition(&[])
+            .expect("Definition should not fail.")
+            .expect("Circuit should exist.");
         assert_eq!(circuit.len(), 1);
 
         let hgate = circuit.iter().next().expect("Should be H gate");
@@ -2770,7 +2793,7 @@ mod test_custom_operations {
         let reversible = Reversible;
 
         // Retrieve the reverse, should be itself
-        let Some((reversed, params)) = reversible.inverse(&[]) else {
+        let Ok(Some((reversed, params))) = reversible.inverse(&[]) else {
             panic!("A reverse was not obtained")
         };
 
@@ -2785,7 +2808,7 @@ mod test_custom_operations {
         assert_eq!(roundtrip.downcast_ref::<Reversible>(), Some(&Reversible));
 
         // Try with invalid params
-        assert!(roundtrip.inverse(&[0.0.into()]).is_none());
+        assert!(matches!(roundtrip.inverse(&[0.0.into()]), Ok(None)));
     }
 
     // Adds all custom instructions to a Circuit
