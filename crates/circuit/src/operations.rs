@@ -2511,7 +2511,7 @@ impl PyCustomOperation {
 /// raised unchanged.  Any other error is raised as a `QiskitError` that names the operation.
 #[inline]
 #[cfg(feature = "py")]
-fn dyn_err_to_pyerr(name: &str, method: &str, err: Box<dyn error::Error>) -> PyErr {
+pub(crate) fn dyn_err_to_pyerr(name: &str, method: &str, err: Box<dyn error::Error>) -> PyErr {
     match err.downcast::<PyErr>() {
         Ok(py_err) => *py_err,
         Err(err) => QiskitError::new_err(format!("Error getting {method} of gate {name}: {err}")),

@@ -221,6 +221,15 @@ class TestGateDefinitions(QiskitTestCase):
         self.assertEqual(gate.label, "rv")
         self.assertEqual(gate._decomposer.basis, "ZYZ")
 
+    def test_rv_dag_node_definition(self):
+        """Test a DAG node holding an R(v) gate returns the gate's definition."""
+        gate = RVGate(0.1, 0.2, 0.3, basis="ZYZ")
+        circuit = QuantumCircuit(1)
+        circuit.append(gate, [0])
+        node = circuit_to_dag(circuit).op_nodes()[0]
+        self.assertIsNotNone(node.definition)
+        self.assertEqual(Operator(node.definition), Operator(gate.definition))
+
     def test_xx_minus_yy_definition(self):
         """Test XX-YY gate decomposition."""
         theta, beta = np.random.uniform(-10, 10, size=2)
