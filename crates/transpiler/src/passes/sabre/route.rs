@@ -730,8 +730,9 @@ impl State {
 
     /// Satisfy the outgoing edges of `node` in layers `unsatisfied..old_unsatisfied`.
     ///
-    /// `unsatisfied` and `old_unsatisfied` are the new and old [`State::unsatisfied_layers`] of
-    /// `node`.  Each successor that can then move is added to `visit`.
+    /// `unsatisfied` and `old_unsatisfied` are the numbers of layers in which the outgoing edges of
+    /// `node` are unsatisfied after and before the update.  Each successor that can then move is
+    /// added to `visit`.
     fn satisfy_successor_edges(
         &mut self,
         sabre: &SabreDAG,
@@ -739,8 +740,6 @@ impl State {
         unsatisfied: u16,
         old_unsatisfied: u16,
     ) {
-        // Without this, the check in the loop might add a successor twice, or index the layer
-        // before the front layer.
         if unsatisfied == old_unsatisfied {
             return;
         }
@@ -750,8 +749,8 @@ impl State {
             }
             // The edge from `node` was unsatisfied before layer `old_unsatisfied`, so `successor`
             // is in that layer or later.  It moves only if it is in that layer and its count in the
-            // layer before is now zero.  That count stays zero until `successor` is visited, so
-            // `successor` is added at most once.
+            // layer before is now zero.  No other edge into `successor` is then unsatisfied in that
+            // layer, so no other call adds `successor` before it's visited.
             if self.current_layer[successor] == old_unsatisfied
                 && self.predecessors[old_unsatisfied as usize - 1][successor] == 0
             {
