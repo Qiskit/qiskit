@@ -22,6 +22,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 #[cfg(feature = "py")]
 use pyo3::{prelude::*, types::PyDict};
+use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::operations::PyCustomOperation;
 use qiskit_circuit::operations::multiply_param;
@@ -102,21 +103,21 @@ impl CustomOperation for RVGate {
     fn inverse(
         &self,
         params: &[qiskit_circuit::operations::Param],
-    ) -> Option<(
-        qiskit_circuit::packed_instruction::PackedOperation,
-        smallvec::SmallVec<[qiskit_circuit::operations::Param; 3]>,
-    )> {
+    ) -> Result<
+        Option<(PackedOperation, SmallVec<[Param; 3]>)>,
+        std::boxed::Box<dyn std::error::Error + 'static>,
+    > {
         let [vx, vy, vz] = params else {
-            return None;
+            return Ok(None);
         };
-        Some((
+        Ok(Some((
             PackedOperation::from_custom_operation(Box::new(self.clone())),
             smallvec![
                 multiply_param(vx, -1.0),
                 multiply_param(vy, -1.0),
                 multiply_param(vz, -1.0)
             ],
-        ))
+        )))
     }
 
     fn matrix(
@@ -160,13 +161,22 @@ impl CustomOperation for RVGate {
         ]))
     }
 
-    fn definition(&self, params: &[Param]) -> Option<qiskit_circuit::circuit_data::CircuitData> {
+    fn definition(
+        &self,
+        params: &[Param],
+    ) -> Result<Option<CircuitData>, std::boxed::Box<dyn std::error::Error + 'static>> {
         let Ok(Some(matrix)) = self.matrix(params) else {
-            return None;
+            return Ok(None);
         };
 
-        unitary_to_circuit(matrix.view(), &self.basis_set, 0, None, true, None)
-            .expect("Circuit building should not fail")
+        Ok(unitary_to_circuit(
+            matrix.view(),
+            &self.basis_set,
+            0,
+            None,
+            true,
+            None,
+        )?)
     }
 
     #[cfg(feature = "py")]

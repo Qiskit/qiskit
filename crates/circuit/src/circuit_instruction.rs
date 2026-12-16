@@ -854,7 +854,7 @@ impl<'a, 'py, T: CircuitBlock> FromPyObject<'a, 'py> for OperationFromPython<T> 
                 break 'custom_op;
             };
             let operation =
-                PackedOperation::from_custom_operation(rust_op.borrow().op().clone_dyn());
+                PackedOperation::from_custom_operation(rust_op.borrow().op().clone_box());
             let params = extract_params(operation.view(), &get_params()?)?;
             return Ok(OperationFromPython {
                 operation,

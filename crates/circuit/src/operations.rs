@@ -43,10 +43,6 @@ use crate::imports;
 #[cfg(feature = "py")]
 use crate::imports::{GATE_FROM_RUST, INSTRUCTION_FROM_RUST};
 #[cfg(feature = "py")]
-use qiskit_quantum_info::QiskitError;
-#[cfg(feature = "py")]
-use numpy::IntoPyArray;
-#[cfg(feature = "py")]
 use crate::instruction::{Parameters, create_py_op};
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
@@ -54,6 +50,10 @@ use crate::parameter::parameter_expression::ParameterExpression;
 use crate::parameter::parameter_expression::{PyParameter, PyParameterExpression};
 use crate::parameter::symbol_expr::{Symbol, Value};
 use dyn_clone::DynClone;
+#[cfg(feature = "py")]
+use numpy::IntoPyArray;
+#[cfg(feature = "py")]
+use qiskit_quantum_info::QiskitError;
 use qiskit_util::dyn_types::DynEq;
 
 use nalgebra::{Matrix2, Matrix4};
@@ -2263,7 +2263,7 @@ impl Operation for Store {
 /// Implementors must implement [`PartialEq`] and [`Clone`].  These are exposed on trait objects
 /// through the [`DynEq`] and [`DynClone`] supertraits, which allow for comparison between opaque
 /// gates and dynamic cloning.
-/// 
+///
 /// # Python conversion
 ///
 /// With this crate's `py` feature enabled, the trait has two additional methods,
@@ -2278,7 +2278,9 @@ impl Operation for Store {
 /// - Gate the overrides on a feature of your own crate that enables `qiskit-circuit/py`
 ///   (e.g. `py = ["dep:pyo3", "qiskit-circuit/py"]`). Because Cargo unifies features,
 ///   `qiskit-circuit/py` may still be enabled by another crate while your feature is off. In
-pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynClone + ConvertibleOperation {
+pub trait CustomOperation:
+    Operation + Any + Debug + Send + Sync + DynEq + DynClone + CloneBox
+{
     /// Return the custom label assigned to this instruction.
     fn label(&self) -> Option<&str> {
         None
@@ -2345,7 +2347,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
         params: Option<SmallVec<[Param; 3]>>,
         label: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        PyCustomOperation::new(self.clone_dyn()).into_py_op(py, params.as_deref(), label)
+        PyCustomOperation::new(self.clone_box()).into_py_op(py, params.as_deref(), label)
     }
 
     /// Return the Python class of the objects built by [`CustomOperation::create_py_op`].
@@ -2389,6 +2391,23 @@ impl ToOwned for dyn CustomOperation {
 
     fn to_owned(&self) -> Self::Owned {
         dyn_clone::clone_box(self)
+    }
+}
+
+/// Shorthand implementation to directly clone into a box from a trait object
+/// without knowing its size.
+pub trait CloneBox {
+    fn clone_box(&self) -> Box<dyn CustomOperation>;
+    fn into_box(self) -> Box<dyn CustomOperation>;
+}
+
+impl<T: CustomOperation + Clone> CloneBox for T {
+    fn clone_box(&self) -> Box<dyn CustomOperation> {
+        self.clone().into_box()
+    }
+
+    fn into_box(self) -> Box<dyn CustomOperation> {
+        Box::new(self)
     }
 }
 
@@ -2525,10 +2544,16 @@ impl PyCustomOperation {
         py: Python<'py>,
         params: SmallVec<[Param; 3]>,
     ) -> PyResult<Option<Bound<'py, PyAny>>> {
-        self.inner
-            .definition(&params)
-            .map(|circ| circ.into_py_quantum_circuit(py))
-            .transpose()
+        match self.inner.definition(&params) {
+            Ok(circ) => circ
+                .map(|circ| circ.into_py_quantum_circuit(py))
+                .transpose(),
+            Err(e) => Err(QiskitError::new_err(format!(
+                "Error getting definition of gate {}: {}",
+                self.inner.name(),
+                e
+            ))),
+        }
     }
 
     /// Build the matrix of the operation for the given parameters.
@@ -2565,13 +2590,21 @@ impl PyCustomOperation {
     /// Return the native inverse of the operation for the given parameters, or `None` if the
     /// operation doesn't implement one.
     fn inverse(&self, py: Python, params: SmallVec<[Param; 3]>) -> PyResult<Option<Py<PyAny>>> {
-        self.inner
-            .inverse(&params)
-            .map(|(op, params)| {
-                let params = (!params.is_empty()).then(|| Parameters::Params(params));
-                create_py_op(py, op.view(), params, None)
-            })
-            .transpose()
+        match self.inner.inverse(&params) {
+            Ok(Some((op, params))) => Some(create_py_op(
+                py,
+                op.view(),
+                Some(Parameters::Params(params)),
+                None,
+            ))
+            .transpose(),
+            Ok(None) => Ok(None),
+            Err(e) => Err(QiskitError::new_err(format!(
+                "Error getting definition of gate {}: {}",
+                self.inner.name(),
+                e
+            ))),
+        }
     }
 }
 
