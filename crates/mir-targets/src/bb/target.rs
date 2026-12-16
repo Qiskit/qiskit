@@ -16,10 +16,13 @@ use std::array;
 use std::sync::Arc;
 
 use hashbrown::HashMap;
+use qiskit_mir::ops::pbc::PauliString;
 use qiskit_mir::qid::{self, Qid};
 use qiskit_util::IndexMap;
 
-use super::MeasurementTable;
+use super::ops::{Automorphism, MODULE_QUBITS};
+use super::pauli::Pauli;
+use super::{MeasurementTable, gf2};
 
 /// Simple data class storing per-module information.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,6 +138,40 @@ impl GrossModuleConfig {
             Self::Gross => MeasurementTable::from_automorphisms(&super::SHIFT_AUTOMORPHISMS_G),
             Self::TwoGross => MeasurementTable::from_automorphisms(&super::SHIFT_AUTOMORPHISMS_2G),
         }
+    }
+
+    /// The binary matrix of the given automorphism in this code, and its inverse.
+    pub(super) fn automorphism_matrices(&self, auto: Automorphism) -> [gf2::Mat<6>; 2] {
+        let table = match self {
+            Self::Gross => &super::SHIFT_AUTOMORPHISMS_G,
+            Self::TwoGross => &super::SHIFT_AUTOMORPHISMS_2G,
+        };
+        table[auto.index()]
+    }
+
+    /// The Pauli string obtained by conjugating `pauli` with the given automorphism, up to phase.
+    ///
+    /// `pauli` must act on the twelve logical qubits of a module, in module order: the first six
+    /// entries are the low block and the last six the high block.  Returns `None` if `pauli` does
+    /// not have length 12.
+    pub fn transform_pauli(&self, auto: Automorphism, pauli: &PauliString) -> Option<PauliString> {
+        let (low, high) = pauli.as_slice().split_at_checked(MODULE_QUBITS / 2)?;
+        let low = Pauli::<6>::from_singles(low)?;
+        let high = Pauli::<6>::from_singles(high)?;
+        let [a, a_inv] = self.automorphism_matrices(auto);
+        let low = low.evolve_css(a, a_inv);
+        let high = high.evolve_css(a.transpose(), a_inv.transpose());
+        let mut out = Vec::with_capacity(MODULE_QUBITS);
+        out.extend(low.to_singles());
+        out.extend(high.to_singles());
+        Some(PauliString::new(out))
+    }
+
+    /// Whether the given automorphism leaves `pauli` unchanged (up to phase).
+    ///
+    /// Returns `None` under the same conditions as [`Self::transform_pauli`].
+    pub fn commutes_with_pauli(&self, auto: Automorphism, pauli: &PauliString) -> Option<bool> {
+        Some(self.transform_pauli(auto, pauli)? == *pauli)
     }
 }
 
@@ -343,6 +380,77 @@ mod tests {
                 .collect::<Vec<_>>();
             let expected = vec![Some(i); module.all_qids().len()];
             assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[cfg(test)]
+mod automorphism_tests {
+    use super::*;
+    use crate::bb::{
+        BUILTIN_MEASURES, SHIFT_AUTOMORPHISMS_2G, SHIFT_AUTOMORPHISMS_G, native_measures,
+    };
+
+    const CONFIGS: [GrossModuleConfig; 2] = [GrossModuleConfig::Gross, GrossModuleConfig::TwoGross];
+
+    fn to_string(low: Pauli<6>, high: Pauli<6>) -> PauliString {
+        PauliString::new(
+            low.to_singles()
+                .into_iter()
+                .chain(high.to_singles())
+                .collect(),
+        )
+    }
+
+    /// The parts of a decomposition multiply back to the original matrix, in both codes.
+    #[test]
+    fn decomposition_multiplies_back() {
+        for config in CONFIGS {
+            for op in Automorphism::all() {
+                let Some(parts) = op.decompose().filter(|parts| !parts.is_empty()) else {
+                    continue;
+                };
+                let [first, second] = parts[..] else {
+                    panic!("expected exactly two parts");
+                };
+                assert_eq!(
+                    config.automorphism_matrices(first)[0]
+                        .matmul(config.automorphism_matrices(second)[0]),
+                    config.automorphism_matrices(op)[0]
+                );
+            }
+        }
+    }
+
+    /// `transform_pauli` must agree with the existing `native_measures` machinery.
+    #[test]
+    fn transform_pauli_matches_native_measures() {
+        for (config, table) in [
+            (GrossModuleConfig::Gross, &SHIFT_AUTOMORPHISMS_G),
+            (GrossModuleConfig::TwoGross, &SHIFT_AUTOMORPHISMS_2G),
+        ] {
+            // `native_measures` is ordered automorphism-major, then builtin measure.
+            let mut expected = native_measures(table);
+            for op in Automorphism::all() {
+                for [low, high] in BUILTIN_MEASURES {
+                    let [want_low, want_high] = expected.next().unwrap();
+                    assert_eq!(
+                        config.transform_pauli(op, &to_string(low, high)),
+                        Some(to_string(want_low, want_high))
+                    );
+                }
+            }
+            assert!(expected.next().is_none());
+        }
+    }
+
+    #[test]
+    fn transform_pauli_rejects_wrong_length() {
+        let op = Automorphism::new(1, 0).unwrap();
+        let pauli = PauliString::new(vec![qiskit_mir::ops::pbc::Pauli::I; 11]);
+        for config in CONFIGS {
+            assert!(config.transform_pauli(op, &pauli).is_none());
+            assert!(config.commutes_with_pauli(op, &pauli).is_none());
         }
     }
 }
