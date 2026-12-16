@@ -3303,7 +3303,7 @@ pub unsafe extern "C" fn qk_circuit_while_loop_expr(
 /// * ``QkExitCode_Success`` upon successful append
 /// * ``QkExitCode_IndexError`` indicates a ``clbit`` that is not a valid clbit index in
 ///   ``circuit``
-/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+/// * ``QkExitCode_MismatchedQubits`` if ``false_body`` does not have the same number of qubits
 ///   and clbits as ``true_body``
 /// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
 ///   names
@@ -3398,7 +3398,7 @@ pub unsafe extern "C" fn qk_circuit_if_else_bit(
 /// @return An exit code.
 /// * ``QkExitCode_Success`` upon successful append
 /// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
-/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+/// * ``QkExitCode_MismatchedQubits`` if ``false_body`` does not have the same number of qubits
 ///   and clbits as ``true_body``
 /// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
 ///   names
@@ -3502,7 +3502,7 @@ pub unsafe extern "C" fn qk_circuit_if_else_reg(
 /// @return An exit code.
 /// * ``QkExitCode_Success`` upon successful append
 /// * ``QkExitCode_RegisterNotFound`` indicates a ``creg`` that is not a register of ``circuit``
-/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+/// * ``QkExitCode_MismatchedQubits`` if ``false_body`` does not have the same number of qubits
 ///   and clbits as ``true_body``
 /// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
 ///   names
@@ -3607,7 +3607,7 @@ pub unsafe extern "C" fn qk_circuit_if_else_reg_biguint(
 /// @return An exit code.
 /// * ``QkExitCode_Success`` upon successful append
 /// * ``QkExitCode_IncompatibleTypes`` indicates an ``expr`` that does not have the ``Bool`` type
-/// * ``QkExitCode_MismatchedBlocks`` if ``false_body`` does not have the same number of qubits
+/// * ``QkExitCode_MismatchedQubits`` if ``false_body`` does not have the same number of qubits
 ///   and clbits as ``true_body``
 /// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
 ///   names
@@ -3946,7 +3946,7 @@ unsafe fn append_for_loop(
 
 /// Appends a control-flow instruction with ``bodies`` as its blocks to ``circuit``.
 ///
-/// Returns ``ExitCode::MismatchedBlocks`` if the bodies differ in their numbers of qubits or clbits.
+/// Returns ``ExitCode::MismatchedQubits`` if the bodies differ in their numbers of qubits or clbits.
 ///
 /// # Safety
 ///
@@ -3966,7 +3966,7 @@ unsafe fn append_control_flow(
         .iter()
         .any(|body| body.num_qubits() != num_qubits || body.num_clbits() != num_clbits)
     {
-        return ExitCode::MismatchedBlocks;
+        return ExitCode::MismatchedQubits;
     }
 
     // SAFETY: Per documentation, qubits is an array of num_qubits uint32_t elements.

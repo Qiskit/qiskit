@@ -90,8 +90,6 @@ pub enum ExitCode {
     IncorrectDelayUnit = 801,
     /// Requested register does not exist in the circuit.
     RegisterNotFound = 802,
-    /// Control-flow blocks have different numbers of qubits or clbits.
-    MismatchedBlocks = 803,
     /// CustomOperation error
     CustomOperation = 900,
     /// Repeated vtable slot error
