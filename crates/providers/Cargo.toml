@@ -9,6 +9,7 @@ license.workspace = true
 name = "qiskit_providers"
 
 [dependencies]
+dyn-clone.workspace = true
 enumflags2.workspace = true
 num-complex.workspace = true
 rand.workspace = true
@@ -20,8 +21,6 @@ qiskit-util.workspace = true
 
 [dev-dependencies]
 num-traits.workspace = true
-# Only a test uses this, to check the promotion table against the dtype lattice as a graph.
-rustworkx-core.workspace = true
 
 [dependencies.approx]
 workspace = true
@@ -43,4 +42,5 @@ workspace = true
 optional = true
 
 [features]
+cache_pygates = ["qiskit-circuit/cache_pygates"]
 py = ["dep:pyo3"]

@@ -54,6 +54,8 @@ use crate::target::{PyTarget, Qargs, Target};
 use qiskit_circuit::PhysicalQubit;
 use qiskit_util::getenv_use_multiple_threads;
 
+use crate::TranspilerError;
+
 /// Threshold in number of blocks to run the pass multithreaded vs serially
 /// At smaller block counts the overhead of multithreading outweighs the speedup
 const PARALLEL_THRESHOLD: usize = 50;
@@ -362,9 +364,11 @@ fn should_substitute(
             } else {
                 let num_basis_gates = if let Some(ref decomposer) = decomposer {
                     match decomposer {
-                        DecomposerType::TwoQubitBasis(decomp) => decomp.num_basis_gates_inner(
-                            nalgebra_array_view::<Complex64, U4, U4>(matrix.as_view()),
-                        )?,
+                        DecomposerType::TwoQubitBasis(decomp) => decomp
+                            .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
+                                matrix.as_view(),
+                            ))
+                            .map_err(|e| TranspilerError::new_err(format!("{:?}", e)))?,
                         DecomposerType::TwoQubitControlledU(decomp) => decomp
                             .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
                                 matrix.as_view(),

@@ -59,8 +59,7 @@ fn resynthesize_run_min_error(
         .get_bases()
         .map(|target_basis| {
             let [theta, phi, lam, phase] = angles_from_unitary(operator, target_basis);
-            let sequence =
-                generate_circuit(&target_basis, theta, phi, lam, phase, true, None).unwrap();
+            let sequence = generate_circuit(&target_basis, theta, phi, lam, phase, true, None);
             let error = compute_error_from_target_one_qubit_sequence(&sequence, qubit, target);
             (sequence, error)
         })

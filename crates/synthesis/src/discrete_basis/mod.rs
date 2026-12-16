@@ -13,9 +13,10 @@
 mod basic_approximations;
 mod math;
 pub mod solovay_kitaev;
-
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod discrete_basis {
     #[pymodule_export]

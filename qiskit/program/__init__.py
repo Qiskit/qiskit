@@ -11,11 +11,11 @@
 # that they have been altered from the originals.
 
 """
-=================================================
-Quantum programs (:mod:`qiskit.quantum_program`)
-=================================================
+========================================
+Quantum programs (:mod:`qiskit.program`)
+========================================
 
-.. currentmodule:: qiskit.quantum_program
+.. currentmodule:: qiskit.program
 
 A quantum program describes a hybrid quantum-classical computation as typed tensor values
 produced and consumed by instructions. It is inert data: it describes a computation without
@@ -27,6 +27,6 @@ declares, which is where all naming lives.
 .. autoclass:: DataTree
 """
 
-from qiskit._accelerate.quantum_program import DataTree
+from qiskit._accelerate.program import DataTree
 
 __all__ = ["DataTree"]

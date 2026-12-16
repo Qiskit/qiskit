@@ -390,7 +390,7 @@ mod test {
     #[test]
     fn test_outcomes_are_ordinary_values() {
         let mut function = ProgramFunction::new();
-        let values = function.add_parameter(ty(DType::F64, &[2]));
+        let values = function.add_parameter(ty(DType::F64, &[2])).unwrap();
         let op = ShotLoop::new(vec![circuit(2, &[("c", 3)])], 100).unwrap();
         let bits = function.add_op(op, &[values]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[bits]).unwrap()[0];
@@ -408,8 +408,8 @@ mod test {
         .unwrap();
 
         let mut function = ProgramFunction::new();
-        let theta = function.add_parameter(ty(DType::F64, &[2]));
-        let none = function.add_parameter(ty(DType::F64, &[0]));
+        let theta = function.add_parameter(ty(DType::F64, &[2])).unwrap();
+        let none = function.add_parameter(ty(DType::F64, &[0])).unwrap();
         for outcome in function.add_op(op, &[theta, none]).unwrap() {
             function.add_result(outcome).unwrap();
         }
