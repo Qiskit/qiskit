@@ -90,6 +90,9 @@ pub fn init_stage(
     commutation_checker: &mut CommutationChecker,
 ) -> Result<()> {
     // Init stage
+    if optimization_level != OptimizationLevel::Level0 {
+        run_inverse_cancellation_standard_gates(dag);
+    }
     unroll_3q_or_more(dag, target, synthesis_state)?;
     if optimization_level == OptimizationLevel::Level1 {
         run_inverse_cancellation_standard_gates(dag);
@@ -975,5 +978,43 @@ mod tests {
         // be empty
         assert_eq!(state.best_dag.depth(false).unwrap(), 0);
         assert_eq!(state.best_dag.size(false).unwrap(), 0);
+    }
+
+    #[test]
+    fn test_init_cancels_3q_self_inverse_gates_before_unroll() {
+        let target = build_universal_star_target();
+        let gate_cases: [(StandardGate, Vec<Qubit>); 5] = [
+            (StandardGate::CCX, vec![Qubit(0), Qubit(1), Qubit(2)]),
+            (StandardGate::CCZ, vec![Qubit(0), Qubit(1), Qubit(2)]),
+            (StandardGate::RCCX, vec![Qubit(0), Qubit(1), Qubit(2)]),
+            (StandardGate::CSwap, vec![Qubit(0), Qubit(1), Qubit(2)]),
+            (
+                StandardGate::C3X,
+                vec![Qubit(0), Qubit(1), Qubit(2), Qubit(3)],
+            ),
+        ];
+        for (gate, qubits) in gate_cases {
+            let qc = CircuitData::from_packed_operations(
+                5,
+                0,
+                [
+                    Ok((gate.into(), smallvec![], qubits.clone(), vec![])),
+                    Ok((gate.into(), smallvec![], qubits, vec![])),
+                ],
+                Param::Float(0.),
+            )
+            .unwrap();
+            for opt_level in 1..=3 {
+                let (transpiled, _) =
+                    transpile(&qc, &target, opt_level.into(), Some(1.0), Some(42)).unwrap();
+                assert!(
+                    transpiled.data().is_empty(),
+                    "expected empty circuit for {} at opt_level {}, got {} ops",
+                    gate.name(),
+                    opt_level,
+                    transpiled.data().len()
+                );
+            }
+        }
     }
 }

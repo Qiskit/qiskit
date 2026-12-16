@@ -27,7 +27,7 @@ use pyo3::prelude::*;
 #[cfg(feature = "py")]
 use pyo3::types::PyString;
 
-use crate::annotation::custom_traits::ComparableAnnotation;
+use qiskit_util::dyn_types::DynEq;
 
 /// An arbitrary annotation for instructions.
 ///
@@ -137,43 +137,18 @@ impl PyNativeAnnotation {
     }
 }
 
-mod custom_traits {
-    use crate::annotation::Annotation;
-
-    /// A trait which implements comparisons between [`Annotation`] instances.
-    /// If the operation implements [`PartialEq`], this trait will be automatically implemented.
-    /// Otherwise, the user is responsible for implementing this trait.
-    #[diagnostic::on_unimplemented(
-        message = "PartialEq is required to correctly implement ComparableAnnotation on {Self}.",
-        label = "This type needs an implementation of PartialEq",
-        note = "Consider annotating {Self} with `#[derive(PartialEq)]`"
-    )]
-    pub trait ComparableAnnotation {
-        fn rich_eq(&self, other: &dyn Annotation) -> bool;
-    }
-
-    impl<Op: PartialEq + Annotation> ComparableAnnotation for Op {
-        fn rich_eq(&self, other: &dyn Annotation) -> bool {
-            let Some(other) = other.downcast_ref() else {
-                return false;
-            };
-            self.eq(other)
-        }
-    }
-}
-
 /// Trait that implements methods for annotations.
 ///
 /// This trait has an implicit requirement of [`PartialEq`] to allow for comparison
 /// between opaque annotations.
-pub trait Annotation: Any + Debug + Send + Sync + ComparableAnnotation {
+pub trait Annotation: Any + Debug + Send + Sync + DynEq {
     /// Return the namespace of the annotation.
     fn namespace(&self) -> &str;
 }
 
 impl PartialEq for dyn Annotation {
     fn eq(&self, other: &Self) -> bool {
-        ComparableAnnotation::rich_eq(self, other)
+        self.dyn_eq(other)
     }
 }
 
