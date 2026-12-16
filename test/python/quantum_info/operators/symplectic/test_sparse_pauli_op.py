@@ -1493,7 +1493,7 @@ class TestSparsePauliOpMethods(QiskitTestCase):
         vector = ParameterVector("x", 12)
         parameters = [Parameter("x_2"), vector[10], Parameter("x"), vector[2], Parameter("x_10")]
         op = SparsePauliOp(["X"] * len(parameters), coeffs=parameters)
-        
+
         # QuantumCircuit sorts parameters by (name, vector_index, uuid)
         # The SparsePauliOp convention should be the same
         circuit = QuantumCircuit(1)
