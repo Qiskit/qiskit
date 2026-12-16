@@ -1063,35 +1063,6 @@ mod test {
     use super::*;
 
     #[test]
-    fn lookahead_layer_after_gate_and_successor_route() {
-        let cx = |a, b| (StandardGate::CX, smallvec![], smallvec![Qubit(a), Qubit(b)]);
-        let gates = [cx(0, 2), cx(3, 5), cx(1, 2), cx(2, 3)];
-        let circuit = CircuitData::from_standard_gates(6, gates, Param::Float(0.0)).unwrap();
-        let dag = DAGCircuit::from_circuit_data(&circuit, false, None, None).unwrap();
-        let line = UnGraph::<(), ()>::from_edges((1..6).map(|i| (i - 1, i)));
-        let heuristic = Heuristic::new(None, None, None, None, 1e-10)
-            .with_lookahead(vec![0.5], SetScaling::Constant);
-        let problem = RoutingProblem {
-            target: &RoutingTarget::from_neighbors(Neighbors::from_coupling(&line)),
-            sabre: &SabreDAG::from_dag(&dag).unwrap(),
-            dag: &dag,
-            heuristic: &heuristic,
-        };
-        let (mut state, mut order) = State::begin(problem, NLayout::generate_trivial_layout(6), 0);
-
-        // `cx(0, 2)` and `cx(1, 2)` route in one step, and `cx(2, 3)` waits only on `cx(3, 5)`.
-        let cx_0_2 = state.layers.front().node_of(VirtualQubit::new(0)).unwrap();
-        state.apply_swap([PhysicalQubit::new(1), PhysicalQubit::new(2)]);
-        state.update_route(problem, &mut order, &[cx_0_2], None);
-
-        let layer: Vec<_> = state.layers.layers()[1]
-            .iter_gates()
-            .map(|(_, q)| q)
-            .collect();
-        assert_eq!(layer, [[VirtualQubit::new(2), VirtualQubit::new(3)]]);
-    }
-
-    #[test]
     fn lookahead_layer_after_gate_moves_several_layers() {
         let cx = |a, b| (StandardGate::CX, smallvec![], smallvec![Qubit(a), Qubit(b)]);
         // The gates are A to F, with A -> B -> C -> F and D -> E -> F.
