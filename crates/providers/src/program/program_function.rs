@@ -172,7 +172,7 @@ pub struct Signature {
 #[derive(Debug, Clone)]
 enum InstructionBody {
     Parameter,
-    Op(StoredOp),
+    Op(Box<StoredOp>),
     Call(FunctionId),
     Result,
 }
@@ -480,7 +480,11 @@ impl ProgramFunction {
                 })?;
         check_ndim(&output_types)?;
 
-        let id = self.push(InstructionBody::Op(op), operands.to_vec(), output_types);
+        let id = self.push(
+            InstructionBody::Op(Box::new(op)),
+            operands.to_vec(),
+            output_types,
+        );
         Ok(self
             .instruction(id)
             .expect("the instruction was just pushed")
