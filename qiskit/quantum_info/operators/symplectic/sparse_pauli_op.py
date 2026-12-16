@@ -33,6 +33,7 @@ from qiskit._accelerate.sparse_pauli_op import (
 from qiskit._accelerate.sparse_observable import SparseObservable
 from qiskit.circuit.parameter import Parameter
 from qiskit.circuit.parameterexpression import ParameterExpression
+from qiskit.circuit.parametervector import ParameterVectorElement
 from qiskit.circuit.parametertable import ParameterView
 from qiskit.circuit import QuantumCircuit
 from qiskit.exceptions import QiskitError
@@ -1196,12 +1197,23 @@ class SparsePauliOp(LinearOp):
 
     @property
     def parameters(self) -> ParameterView:
-        r"""Return the free ``Parameter``\s in the coefficients."""
+        r"""The free ``Parameter``\s in the coefficients, sorted by name.
+
+        Elements of a :class:`.ParameterVector` are sorted numerically by index,
+        as in :attr:`.QuantumCircuit.parameters`.
+        """
         ret = set()
         for coeff in self.coeffs:
             if isinstance(coeff, ParameterExpression):
                 ret |= coeff.parameters
-        return ParameterView(ret)
+
+        def key(parameter):
+            if isinstance(parameter, ParameterVectorElement):
+                return (parameter.vector.name, parameter.index, parameter.uuid)
+            return (parameter.name, -1, parameter.uuid)
+
+        return ParameterView(sorted(ret, key=key))
+        # return ParameterView(ret)
 
     def assign_parameters(
         self,
