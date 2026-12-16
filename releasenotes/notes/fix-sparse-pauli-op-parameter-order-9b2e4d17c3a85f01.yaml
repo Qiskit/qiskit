@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :attr:`.SparsePauliOp.parameters` returning free parameters in
+    nondeterministic set-iteration order, which could cause
+    :meth:`.SparsePauliOp.assign_parameters` to assign a sequence of values to
+    the wrong parameters. Parameters are now sorted deterministically by name,
+    vector index, and UUID to match :attr:`.QuantumCircuit.parameters`.
+    Fixed `#17823 <https://github.com/Qiskit/qiskit/issues/17823>`__.

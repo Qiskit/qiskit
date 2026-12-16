@@ -1504,6 +1504,30 @@ class TestSparsePauliOpMethods(QiskitTestCase):
             self.assertEqual(bound.coeffs.dtype, np.complex128)
             self.assertTrue(np.allclose(bound.coeffs, [1, 3, 6]))
 
+    def test_parameters_order_and_sequence_assignment(self):
+        """Test that parameters are deterministically sorted for sequence binding."""
+        n = 11
+        v = ParameterVector("v", n)
+        op = SparsePauliOp(["X"] * n, list(v))
+        values = [float(i) for i in range(n)]
+
+        self.assertEqual(list(op.parameters), list(v))
+        seq_bound = op.assign_parameters(values)
+        dict_bound = op.assign_parameters(dict(zip(v, values)))
+        self.assertEqual(seq_bound, dict_bound)
+
+        a = Parameter("a")
+        v_param = Parameter("v")
+        z = Parameter("z")
+        mixed_op = SparsePauliOp(["I", "X", "Y", "Z", "X"], [z, v[1], a, v[0], v_param])
+        expected_order = [a, v_param, v[0], v[1], z]
+        self.assertEqual(list(mixed_op.parameters), expected_order)
+        mixed_vals = [1.0, 2.0, 3.0, 4.0, 5.0]
+        self.assertEqual(
+            mixed_op.assign_parameters(mixed_vals),
+            mixed_op.assign_parameters(dict(zip(expected_order, mixed_vals))),
+        )
+
     def test_paulis_setter_rejects_bad_inputs(self):
         """Test that the setter for `paulis` rejects different-sized inputs."""
         op = SparsePauliOp(["XY", "ZX"], coeffs=[1, 1j])

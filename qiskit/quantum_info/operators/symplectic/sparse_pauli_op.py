@@ -34,6 +34,7 @@ from qiskit._accelerate.sparse_observable import SparseObservable
 from qiskit.circuit.parameter import Parameter
 from qiskit.circuit.parameterexpression import ParameterExpression
 from qiskit.circuit.parametertable import ParameterView
+from qiskit.circuit.parametervector import ParameterVectorElement
 from qiskit.circuit import QuantumCircuit
 from qiskit.exceptions import QiskitError
 from qiskit.quantum_info.operators.custom_iterator import CustomIterator
@@ -1201,7 +1202,7 @@ class SparsePauliOp(LinearOp):
         for coeff in self.coeffs:
             if isinstance(coeff, ParameterExpression):
                 ret |= coeff.parameters
-        return ParameterView(ret)
+        return ParameterView(sorted(ret, key=_param_sort_key))
 
     def assign_parameters(
         self,
@@ -1313,6 +1314,13 @@ def sparsify_label(pauli_string):
     sparse_label = "".join(pauli_string[~i] for i in qubits)
 
     return sparse_label, qubits
+
+
+def _param_sort_key(param: Parameter):
+    """Sort key matching Rust ``Symbol::ord_key`` (name, optional vector index, UUID)."""
+    if isinstance(param, ParameterVectorElement):
+        return (param.vector.name, param.index, param.uuid)
+    return (param.name, -1, param.uuid)
 
 
 # Update docstrings for API docs
