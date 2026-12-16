@@ -545,25 +545,6 @@ fn route_control_flow_block<'a>(
     result
 }
 
-/// Mark all the outgoing edges of the given node as "satisfied" for the topological visitor, and
-/// mark the given node as "complete".
-///
-/// Calls the callback function with a node at the point that node becomes fully satisfied.
-fn satisfy_successor_edges(
-    node: NodeIndex,
-    sabre: &SabreDAG,
-    predecessors: &mut VecMap<NodeIndex, u32>,
-    mut callback: impl FnMut(NodeIndex),
-) {
-    predecessors[node] = u32::MAX;
-    for successor in sabre.dag.neighbors_directed(node, Direction::Outgoing) {
-        predecessors[successor] -= 1;
-        if predecessors[successor] == 0 {
-            callback(successor);
-        }
-    }
-}
-
 /// Long-term internal state of the Sabre routing algorithm.
 ///
 /// This includes all the scratch space and tracking that we use over the course of many swap
@@ -574,16 +555,14 @@ struct State {
     layers: Layers,
     /// How many predecessors still need to be satisfied for each node index before it can enter the
     /// layer at the same index.
-    ///
-    /// We store `u32::MAX` when a node has passed entirely through a layer; that is, it is neither
-    /// "yet to see" nor "in the layer".
     predecessors: Box<[VecMap<NodeIndex, u32>]>,
+    /// The layer each unrouted node is in, or the number of layers if it is beyond the last layer.
+    ///
+    /// When a node moves, `predecessors` shows only its new layer, so this records the old one.
+    current_layer: VecMap<NodeIndex, u16>,
     decay: VecMap<PhysicalQubit, f64>,
     /// Visit order for updates to the front- and lookahead-layer structure.
     visit: VecDeque<NodeIndex>,
-    /// Temporary storage for instructions that are capable of being added to a layer (i.e. 2q
-    /// gates) and were newly seen in the previous layer's visit.
-    reached_previous_layer: Vec<NodeIndex>,
     /// Reusable allocated storage space for accumulating and scoring swaps.  This is owned as part
     /// of the general state to avoid reallocation costs.
     swap_scores: Vec<([PhysicalQubit; 2], f64)>,
@@ -608,86 +587,29 @@ impl State {
             .as_ref()
             .map(|lookahead| lookahead.num_layers())
             .unwrap_or(0);
-        let mut layers = Layers::new(
-            num_layers,
-            num_qubits,
-            problem.sabre.dag.node_count() as u32,
-        );
+        let num_nodes = problem.sabre.dag.node_count();
+        let layers = Layers::new(num_layers, num_qubits, num_nodes as u32);
 
-        // Initialise the layer structures.  This has slightly different logic to subsequent delta
-        // updates, because in this first step, we need to set the entire frontiers at every level,
-        // including the frontiers advanced beyond instructions that are immediately routable.
-        // After that point, layers only updated because of a `TwoQ` gate moving in the layer
-        // structure, and in those cases, we know that each time we stop the visit to insert a node
-        // in a layer, it must already have been in the following layer.
-        let mut visit = VecDeque::new();
-        let mut predecessors = vec![VecMap::from(vec![0; problem.sabre.dag.node_count()])];
-
-        // First, this is the general structure of the graph before we start doing anything.
+        // Every node starts beyond the last layer with no incoming edge satisfied, and
+        // `update_layers` fills the layers from `first_layer` as it does after a routing step.
+        let mut in_degree = VecMap::from(vec![0; num_nodes]);
         for edge in problem.sabre.dag.edge_references() {
-            predecessors[0][edge.target()] += 1;
+            in_degree[edge.target()] += 1;
         }
 
-        // Route any available initial gates, to populate the front layer.
-        visit.extend(problem.sabre.first_layer.iter().copied());
-        while let Some(node) = visit.pop_front() {
-            match try_route(node, &mut None, problem, &mut order, &layout, seed) {
-                Ok(()) => satisfy_successor_edges(
-                    node,
-                    problem.sabre,
-                    &mut predecessors[0],
-                    |satisfied| visit.push_back(satisfied),
-                ),
-                Err(qubits) => layers.insert(0, node, qubits, &layout),
-            }
-        }
-
-        // For the rest of the layers, we start from the topological state of the previous layer,
-        // but consider all 2q gates in the previous layer to _also_ be satisfied.  We don't need
-        // the `new_in_layer` tracker yet because everything in the previous layer is new.
-        for num_layer in 1..num_layers {
-            let mut these_predecessors = predecessors
-                .last()
-                .expect("we always have at least the front layer")
-                .clone();
-            for (node, _) in layers.layers()[num_layer as usize - 1].iter_gates() {
-                satisfy_successor_edges(
-                    node,
-                    problem.sabre,
-                    &mut these_predecessors,
-                    |satisfied| visit.push_back(satisfied),
-                );
-            }
-            while let Some(node) = visit.pop_front() {
-                match &problem.sabre.dag[node].kind {
-                    InteractionKind::Synchronize | InteractionKind::ControlFlow(_) => {
-                        satisfy_successor_edges(
-                            node,
-                            problem.sabre,
-                            &mut these_predecessors,
-                            |satisfied| visit.push_back(satisfied),
-                        );
-                    }
-                    InteractionKind::TwoQ(qubits) => {
-                        layers.insert(num_layer, node, *qubits, &layout)
-                    }
-                }
-            }
-            predecessors.push(these_predecessors);
-        }
-
-        let state = State {
-            predecessors: predecessors.into(),
+        let mut state = State {
+            predecessors: vec![in_degree; num_layers as usize].into(),
+            current_layer: vec![num_layers; num_nodes].into(),
             decay: vec![1.; num_qubits as usize].into(),
             layers,
             layout,
-            visit,
-            reached_previous_layer: Vec::new(),
+            visit: problem.sabre.first_layer.iter().copied().collect(),
             swap_scores: Vec::with_capacity(problem.target.neighbors.edge_count() / 2),
             best_swaps: Vec::new(),
             rng: Pcg64Mcg::seed_from_u64(seed),
             seed,
         };
+        state.update_layers(problem, &mut order);
         (state, order)
     }
 
@@ -750,82 +672,92 @@ impl State {
                 self.seed,
             )
             .expect("incoming nodes must be routable");
-            satisfy_successor_edges(
-                node,
-                problem.sabre,
-                &mut self.predecessors[0],
-                |satisfied| self.visit.push_back(satisfied),
-            )
+            let old_unsatisfied = self.unsatisfied_layers(problem.sabre, node, 0);
+            self.satisfy_successor_edges(problem.sabre, node, 0, old_unsatisfied);
         }
-        let sabre_dag = &problem.sabre.dag;
-        while let Some(node) = self.visit.pop_front() {
-            if self.layers.num_layers().get() > 1
-                && let InteractionKind::TwoQ(_) = &sabre_dag[node].kind
-            {
-                self.layers.remove(node, &self.layout);
-                self.reached_previous_layer.push(node);
-            }
-            match try_route(
-                node,
-                &mut initial_swaps,
-                problem,
-                order,
-                &self.layout,
-                self.seed,
-            ) {
-                Ok(()) => satisfy_successor_edges(
-                    node,
-                    problem.sabre,
-                    &mut self.predecessors[0],
-                    |satisfied| self.visit.push_back(satisfied),
-                ),
-                Err(qubits) => {
-                    self.layers.insert(0, node, qubits, &self.layout);
-                }
-            }
-        }
-
-        for num_layer in 1..self.layers.num_layers().get() {
-            if self.reached_previous_layer.is_empty() {
-                break;
-            }
-            let [prev_predecessors, predecessors] =
-                &mut self.predecessors[num_layer as usize - 1..num_layer as usize + 1]
-            else {
-                panic!("not enough predecessor trackers in self");
-            };
-            for node in self.reached_previous_layer.drain(..) {
-                satisfy_successor_edges(node, problem.sabre, predecessors, |satisfied| {
-                    // We only want to visit the `satisfied` node at our own level if the previous
-                    // level hasn't reached it.  If it's in the previous layer, or passed completely
-                    // through the previous level, then we're going to see it later in
-                    // `reached_previous_layer`, so it's not eligible for visiting to add to our own
-                    // layer.
-                    if !matches!(prev_predecessors[satisfied], 0 | u32::MAX) {
-                        self.visit.push_back(satisfied);
-                    }
-                })
-            }
-            while let Some(node) = self.visit.pop_front() {
-                match &sabre_dag[node].kind {
-                    InteractionKind::Synchronize | InteractionKind::ControlFlow(_) => {
-                        satisfy_successor_edges(node, problem.sabre, predecessors, |satisfied| {
-                            self.visit.push_back(satisfied)
-                        });
-                    }
-                    InteractionKind::TwoQ(qubits) => {
-                        self.layers.insert(num_layer, node, *qubits, &self.layout);
-                        if num_layer < self.layers.num_layers().get() - 1 {
-                            self.reached_previous_layer.push(node);
-                        }
-                    }
-                }
-            }
-        }
+        self.update_layers(problem, order);
         assert!(
             initial_swaps.is_none(),
             "if initial swaps are given, at least one node must be known to be routable"
         );
+    }
+
+    /// Move each node in `visit` to the first layer where its count is zero.
+    ///
+    /// A node that reaches the front layer is routed if it can be.  Each successor that can then
+    /// move is added to `visit`.
+    fn update_layers<'a>(&mut self, problem: RoutingProblem<'a>, order: &mut Order<'a>) {
+        while let Some(node) = self.visit.pop_front() {
+            let old_layer = self.current_layer[node];
+            let mut layer = old_layer;
+            while layer > 0 && self.predecessors[layer as usize - 1][node] == 0 {
+                layer -= 1;
+            }
+            self.current_layer[node] = layer;
+
+            let unsatisfied = if layer == 0 {
+                match try_route(node, &mut None, problem, order, &self.layout, self.seed) {
+                    Ok(()) => {
+                        self.layers.remove(node, &self.layout);
+                        0
+                    }
+                    Err(qubits) => {
+                        self.layers.insert(0, node, qubits, &self.layout);
+                        self.unsatisfied_layers(problem.sabre, node, 0)
+                    }
+                }
+            } else {
+                if let InteractionKind::TwoQ(qubits) = &problem.sabre.dag[node].kind {
+                    self.layers.insert(layer, node, *qubits, &self.layout);
+                }
+                self.unsatisfied_layers(problem.sabre, node, layer)
+            };
+            let old_unsatisfied = self.unsatisfied_layers(problem.sabre, node, old_layer);
+            self.satisfy_successor_edges(problem.sabre, node, unsatisfied, old_unsatisfied);
+        }
+    }
+
+    /// Get the number of layers in which the outgoing edges of `node` are unsatisfied.
+    ///
+    /// `node` must be unrouted and in `layer`.
+    fn unsatisfied_layers(&self, sabre: &SabreDAG, node: NodeIndex, layer: u16) -> u16 {
+        match sabre.dag[node].kind {
+            InteractionKind::TwoQ(_) => (layer + 1).min(self.layers.num_layers().get()),
+            // Barriers and control-flow operations take up no layer of their own.
+            InteractionKind::Synchronize | InteractionKind::ControlFlow(_) => layer,
+        }
+    }
+
+    /// Satisfy the outgoing edges of `node` in layers `unsatisfied..old_unsatisfied`.
+    ///
+    /// `unsatisfied` and `old_unsatisfied` are the new and old [`State::unsatisfied_layers`] of
+    /// `node`.  Each successor that can then move is added to `visit`.
+    fn satisfy_successor_edges(
+        &mut self,
+        sabre: &SabreDAG,
+        node: NodeIndex,
+        unsatisfied: u16,
+        old_unsatisfied: u16,
+    ) {
+        // Without this, the check in the loop might add a successor twice, or index the layer
+        // before the front layer.
+        if unsatisfied == old_unsatisfied {
+            return;
+        }
+        for successor in sabre.dag.neighbors_directed(node, Direction::Outgoing) {
+            for counts in &mut self.predecessors[unsatisfied as usize..old_unsatisfied as usize] {
+                counts[successor] -= 1;
+            }
+            // The edge from `node` was unsatisfied before layer `old_unsatisfied`, so `successor`
+            // is in that layer or later.  It moves only if it is in that layer and its count in the
+            // layer before is now zero.  That count stays zero until `successor` is visited, so
+            // `successor` is added at most once.
+            if self.current_layer[successor] == old_unsatisfied
+                && self.predecessors[old_unsatisfied as usize - 1][successor] == 0
+            {
+                self.visit.push_back(successor);
+            }
+        }
     }
 
     /// Add swaps to the current set that greedily bring the nearest node together.  This is a
