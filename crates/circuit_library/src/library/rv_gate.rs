@@ -25,7 +25,7 @@ use pyo3::{prelude::*, types::PyDict};
 use qiskit_circuit::circuit_data::CircuitData;
 #[cfg(feature = "py")]
 use qiskit_circuit::operations::PyCustomOperation;
-use qiskit_circuit::operations::multiply_param;
+use qiskit_circuit::operations::{DynError, PartialInstruction, multiply_param};
 use qiskit_circuit::{
     operations::{CustomOperation, Operation, Param},
     packed_instruction::PackedOperation,
@@ -37,7 +37,6 @@ use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet, un
 use qiskit_util::complex::c64;
 #[cfg(feature = "py")]
 use qiskit_util::py::ImportOnceCell;
-#[cfg(feature = "py")]
 use smallvec::SmallVec;
 use smallvec::smallvec;
 
@@ -103,27 +102,24 @@ impl CustomOperation for RVGate {
     fn inverse(
         &self,
         params: &[qiskit_circuit::operations::Param],
-    ) -> Result<
-        Option<(PackedOperation, SmallVec<[Param; 3]>)>,
-        std::boxed::Box<dyn std::error::Error + 'static>,
-    > {
+    ) -> Result<Option<PartialInstruction>, std::boxed::Box<DynError>> {
         let [vx, vy, vz] = params else {
             return Ok(None);
         };
-        Ok(Some((
-            PackedOperation::from_custom_operation(Box::new(self.clone())),
-            smallvec![
+        Ok(Some(PartialInstruction {
+            op: PackedOperation::from_custom_operation(Box::new(self.clone())),
+            params: smallvec![
                 multiply_param(vx, -1.0),
                 multiply_param(vy, -1.0),
                 multiply_param(vz, -1.0)
             ],
-        )))
+        }))
     }
 
     fn matrix(
         &self,
         params: &[Param],
-    ) -> Result<Option<ndarray::prelude::Array2<Complex64>>, Box<dyn std::error::Error>> {
+    ) -> Result<Option<ndarray::prelude::Array2<Complex64>>, Box<DynError>> {
         let [Param::Float(vx), Param::Float(vy), Param::Float(vz)] = params else {
             return Ok(None);
         };
@@ -164,7 +160,7 @@ impl CustomOperation for RVGate {
     fn definition(
         &self,
         params: &[Param],
-    ) -> Result<Option<CircuitData>, std::boxed::Box<dyn std::error::Error + 'static>> {
+    ) -> Result<Option<CircuitData>, std::boxed::Box<DynError>> {
         let Ok(Some(matrix)) = self.matrix(params) else {
             return Ok(None);
         };

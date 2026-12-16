@@ -2505,6 +2505,19 @@ impl PyCustomOperation {
     }
 }
 
+/// Convert an error from a [CustomOperation] method into a Python exception.
+///
+/// An implementor can box a [PyErr] to choose the Python exception class, and that error is
+/// raised unchanged.  Any other error is raised as a `QiskitError` that names the operation.
+#[inline]
+#[cfg(feature = "py")]
+fn dyn_err_to_pyerr(name: &str, method: &str, err: Box<dyn error::Error>) -> PyErr {
+    match err.downcast::<PyErr>() {
+        Ok(py_err) => *py_err,
+        Err(err) => QiskitError::new_err(format!("Error getting {method} of gate {name}: {err}")),
+    }
+}
+
 #[cfg(feature = "py")]
 #[pymethods]
 impl PyCustomOperation {
@@ -2548,11 +2561,7 @@ impl PyCustomOperation {
             Ok(circ) => circ
                 .map(|circ| circ.into_py_quantum_circuit(py))
                 .transpose(),
-            Err(e) => Err(QiskitError::new_err(format!(
-                "Error getting definition of gate {}: {}",
-                self.inner.name(),
-                e
-            ))),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "definition", e)),
         }
     }
 
@@ -2574,7 +2583,7 @@ impl PyCustomOperation {
                 "No matrix is available for '{}' with the given parameters",
                 self.inner.name()
             ))),
-            Err(e) => Err(QiskitError::new_err(e.to_string())),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "matrix", e)),
         }
     }
 
@@ -2591,7 +2600,7 @@ impl PyCustomOperation {
     /// operation doesn't implement one.
     fn inverse(&self, py: Python, params: SmallVec<[Param; 3]>) -> PyResult<Option<Py<PyAny>>> {
         match self.inner.inverse(&params) {
-            Ok(Some((op, params))) => Some(create_py_op(
+            Ok(Some(PartialInstruction { op, params })) => Some(create_py_op(
                 py,
                 op.view(),
                 Some(Parameters::Params(params)),
@@ -2599,11 +2608,7 @@ impl PyCustomOperation {
             ))
             .transpose(),
             Ok(None) => Ok(None),
-            Err(e) => Err(QiskitError::new_err(format!(
-                "Error getting definition of gate {}: {}",
-                self.inner.name(),
-                e
-            ))),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "inverse", e)),
         }
     }
 }
