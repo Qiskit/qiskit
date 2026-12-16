@@ -13,12 +13,9 @@
 //! Validate memory analysis of Mir structs using mem_dbg feature works.   
 
 use mem_dbg::{DbgFlags, MemDbg, MemSize, SizeFlags};
-use qiskit_mir::instruction::MirInstruction;
 use qiskit_mir::line_graph::LineGraph;
-use qiskit_mir::ops::MirOp;
 use qiskit_mir::ops::pbc::{AngleType, Pauli, PauliRotation, PauliString};
-use qiskit_mir::qid::{Qid, QidList};
-use qiskit_mir::symbol_table::SymbolIdList;
+use qiskit_mir::prelude::*;
 
 #[test]
 fn validate_mem_dbg() {
