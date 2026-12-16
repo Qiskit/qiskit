@@ -64,15 +64,15 @@ fn choose3(n: usize) -> Option<usize> {
 }
 
 /// A borrowed view of a CNOT-dihedral element, mirroring the data model of the
-/// Python ``qiskit.quantum_info.CNOTDihedral`` class: an affine function given
-/// by an invertible binary matrix ``linear`` and a binary vector ``shift``,
-/// together with a phase polynomial of degree at most 3 over ``num_qubits``
+/// Python `qiskit.quantum_info.CNOTDihedral` class: an affine function given
+/// by an invertible binary matrix `linear` and a binary vector `shift`,
+/// together with a phase polynomial of degree at most 3 over `num_qubits`
 /// Z_2 variables with coefficients in Z_8.
 ///
 /// The phase polynomial coefficients use the same lexicographically packed
-/// layout as the Python ``SpecialPolynomial`` class: ``weight1[i]`` is the
-/// coefficient of `x_i`, ``weight2`` stores the coefficients of `x_i x_j` for
-/// `i < j`, and ``weight3`` stores those of `x_i x_j x_k` for `i < j < k`.
+/// layout as the Python `SpecialPolynomial` class: `weight1[i]` is the
+/// coefficient of `x_i`, `weight2` stores the coefficients of `x_i x_j` for
+/// `i < j`, and `weight3` stores those of `x_i x_j x_k` for `i < j < k`.
 /// Coefficients are interpreted modulo 8.
 #[derive(Clone, Copy, Debug)]
 pub struct CNOTDihedralView<'a> {
@@ -160,7 +160,7 @@ fn push_prefix_2q(
 
 /// Decompose a 1-qubit or 2-qubit CNOT-dihedral element into a [`CircuitData`]
 /// with an optimal number of CX gates, following the structure theorems of
-/// Garion & Cross, `arXiv:2006.12042 <https://arxiv.org/abs/2006.12042>`__.
+/// Garion & Cross, [arXiv:2006.12042](https://arxiv.org/abs/2006.12042).
 pub fn synth_cnotdihedral_two_qubits_inner(
     elem: &CNOTDihedralView<'_>,
 ) -> Result<CircuitData, CNOTDihedralSynthesisError> {
@@ -337,7 +337,7 @@ pub fn synth_cnotdihedral_two_qubits_inner(
 #[derive(Clone, Copy)]
 enum AffineGate {
     X(Qubit),
-    Cx(Qubit, Qubit),
+    CX(Qubit, Qubit),
 }
 
 /// Decompose a general CNOT-dihedral element into a [`CircuitData`].  The
@@ -387,9 +387,9 @@ pub fn synth_cnotdihedral_general_inner(
             };
             let qj = Qubit::new(j);
             // Swap rows i and j via 3 CX gates.
-            affine_gates.push(AffineGate::Cx(qj, qi));
-            affine_gates.push(AffineGate::Cx(qi, qj));
-            affine_gates.push(AffineGate::Cx(qj, qi));
+            affine_gates.push(AffineGate::CX(qj, qi));
+            affine_gates.push(AffineGate::CX(qi, qj));
+            affine_gates.push(AffineGate::CX(qj, qi));
             rows.swap(i, j);
         }
         // Zero all other entries in column i.
@@ -397,13 +397,13 @@ pub fn synth_cnotdihedral_general_inner(
         let (pivot, after) = rest.split_first_mut().expect("i is within 0..num_qubits");
         for (j, row) in before.iter_mut().enumerate() {
             if row[i] {
-                affine_gates.push(AffineGate::Cx(qi, Qubit::new(j)));
+                affine_gates.push(AffineGate::CX(qi, Qubit::new(j)));
                 *row ^= &*pivot;
             }
         }
         for (offset, row) in after.iter_mut().enumerate() {
             if row[i] {
-                affine_gates.push(AffineGate::Cx(qi, Qubit::new(i + 1 + offset)));
+                affine_gates.push(AffineGate::CX(qi, Qubit::new(i + 1 + offset)));
                 *row ^= &*pivot;
             }
         }
@@ -518,7 +518,7 @@ pub fn synth_cnotdihedral_general_inner(
     for gate in affine_gates.into_iter().rev() {
         match gate {
             AffineGate::X(q) => circuit.push_standard_gate(StandardGate::X, &[], &[q])?,
-            AffineGate::Cx(ctrl, tgt) => {
+            AffineGate::CX(ctrl, tgt) => {
                 circuit.push_standard_gate(StandardGate::CX, &[], &[ctrl, tgt])?
             }
         }
@@ -544,9 +544,11 @@ pub fn synth_cnotdihedral_full_inner(
 mod tests {
     use super::*;
     use ndarray::{Array1, Array2, azip, s};
+    use rand::{RngExt, SeedableRng};
+    use rand_pcg::Pcg64Mcg;
 
     /// Owned CNOT-dihedral simulator used to verify synthesized circuits in
-    /// unit tests, mirroring ``qiskit.quantum_info.operators.dihedral``.
+    /// unit tests, mirroring `qiskit.quantum_info.operators.dihedral`.
     #[derive(Clone, PartialEq, Eq, Debug)]
     struct CNOTDihedral {
         num_qubits: usize,
@@ -667,23 +669,15 @@ mod tests {
 
     fn pseudo_random_elem(num_qubits: usize, seed: u64) -> CNOTDihedral {
         let mut elem = CNOTDihedral::identity(num_qubits);
-        let mut state = seed
-            .wrapping_mul(2862933555777941757)
-            .wrapping_add(3037000493);
-        let mut next = |bound: usize| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((state >> 33) as usize) % bound
-        };
+        let mut rng = Pcg64Mcg::seed_from_u64(seed);
         for _ in 0..(8 * num_qubits) {
-            match next(3) {
-                0 => elem.append_x(next(num_qubits)),
-                1 => elem.append_phase(next(8) as u8, next(num_qubits)),
+            match rng.random_range(0..3) {
+                0 => elem.append_x(rng.random_range(0..num_qubits)),
+                1 => elem.append_phase(rng.random_range(0..8), rng.random_range(0..num_qubits)),
                 _ => {
                     if num_qubits > 1 {
-                        let ctrl = next(num_qubits);
-                        let mut tgt = next(num_qubits);
+                        let ctrl = rng.random_range(0..num_qubits);
+                        let mut tgt = rng.random_range(0..num_qubits);
                         if tgt == ctrl {
                             tgt = (tgt + 1) % num_qubits;
                         }
