@@ -257,6 +257,8 @@ struct SymbolTable {
     bitinfo: Vec<HashMap<BitType, IdentifierOrSubscripted>>,
     reginfo: Vec<HashMap<RegisterType, IdentifierOrSubscripted>>,
     gates: IndexMap<String, QuantumGateDefinition>,
+    /// The emitted (escaped) identifiers of every gate in `gates`, for O(1) collision checks.
+    gate_identifiers: HashSet<String>,
     stdgates: HashSet<String>,
     _counter: Counter,
 }
@@ -271,6 +273,7 @@ impl SymbolTable {
             bitinfo,
             reginfo,
             gates: IndexMap::default(),
+            gate_identifiers: HashSet::new(),
             stdgates: HashSet::new(),
             _counter: Counter::new(),
         }
@@ -307,11 +310,7 @@ impl SymbolTable {
     }
 
     fn gate_identifier_defined(&self, name: &str) -> bool {
-        self.gates.contains_key(name)
-            || self
-                .gates
-                .values()
-                .any(|gate| gate.quantum_gate_signature.name.string == name)
+        self.gates.contains_key(name) || self.gate_identifiers.contains(name)
     }
 
     fn symbol_defined(&self, name: &str) -> bool {
@@ -438,6 +437,7 @@ impl SymbolTable {
         // before being written out; the gate is still keyed by its Qiskit name for lookups.
         let name = self.escaped_declarable_name(op_name.clone(), true, false)?;
         self.bind(&name)?;
+        self.gate_identifiers.insert(name.clone());
         let ident = Identifier { string: name };
         self.gates.insert(
             op_name,
@@ -521,6 +521,9 @@ impl SymbolTable {
     fn new_context(&mut self) -> Self {
         let mut new_table = SymbolTable::new();
         new_table.gates.clone_from(&self.gates);
+        new_table
+            .gate_identifiers
+            .clone_from(&self.gate_identifiers);
         new_table.stdgates.clone_from(&self.stdgates);
         new_table
     }
@@ -745,6 +748,7 @@ impl<'a> QASM3Builder {
         std::mem::swap(&mut self.circuit_scope, &mut old_scope);
         std::mem::swap(&mut self.symbol_table, &mut old_symbol_table);
         self.symbol_table.gates = old_symbol_table.gates;
+        self.symbol_table.gate_identifiers = old_symbol_table.gate_identifiers;
 
         result
     }
