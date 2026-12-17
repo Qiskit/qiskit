@@ -3383,7 +3383,7 @@ pub unsafe extern "C" fn qk_circuit_if_else_bit(
 ///     ``qk_circuit_num_clbits(true_body)``, mapping the bodies' clbits onto ``circuit``'s
 ///     clbits. This can be a null pointer if the bodies have no clbits.
 /// @param creg A pointer to the ``QkClassicalRegister`` that the condition tests. ``creg`` must exist in ``circuit``.
-/// @param value The value of the register for which ``true_body`` is executed. For values that do not fit in 
+/// @param value The value of the register for which ``true_body`` is executed. For values that do not fit in
 ///     ``uint64_t``, use ``qk_circuit_if_else_reg_biguint``.
 ///
 /// @return An exit code.
