@@ -2266,7 +2266,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the inverse.
-    fn inverse(&self, _params: &[Param]) -> Result<Option<InverseOp>, Box<dyn error::Error>> {
+    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<dyn error::Error>> {
         Ok(None)
     }
 
@@ -2307,13 +2307,13 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     fn is_unitary(&self) -> bool;
 }
 
-/// Represent a computed Inverse from a [`CustomOperation`] implementor
-pub struct InverseOp {
+/// Collection of a [`PackedOperation`] and its parameters.
+pub struct PartialInstruction {
     pub op: PackedOperation,
     pub params: SmallVec<[Param; 3]>,
 }
 
-impl InverseOp {
+impl PartialInstruction {
     pub fn new(op: PackedOperation, params: SmallVec<[Param; 3]>) -> Self {
         Self { op, params }
     }
@@ -2580,9 +2580,9 @@ mod test_custom_operations {
         fn inverse(
             &self,
             params: &[Param],
-        ) -> Result<Option<InverseOp>, Box<dyn std::error::Error + 'static>> {
+        ) -> Result<Option<PartialInstruction>, Box<dyn std::error::Error + 'static>> {
             match params {
-                [] => Ok(Some(InverseOp::new(
+                [] => Ok(Some(PartialInstruction::new(
                     PackedOperation::from_custom_operation(Box::new(Self)),
                     smallvec![],
                 ))),
@@ -2795,7 +2795,7 @@ mod test_custom_operations {
         let reversible = Reversible;
 
         // Retrieve the reverse, should be itself
-        let Ok(Some(InverseOp {
+        let Ok(Some(PartialInstruction {
             op: reversed,
             params,
         })) = reversible.inverse(&[])

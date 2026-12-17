@@ -16,7 +16,7 @@ use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{
-    operations::{CustomOperation, InverseOp, Operation, Param},
+    operations::{CustomOperation, PartialInstruction, Operation, Param},
     packed_instruction::PackedOperation,
 };
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
@@ -131,7 +131,7 @@ impl CustomOperation for PauliEvolution {
     fn inverse(
         &self,
         _params: &[Param],
-    ) -> Result<Option<InverseOp>, std::boxed::Box<dyn std::error::Error + 'static>> {
+    ) -> Result<Option<PartialInstruction>, std::boxed::Box<dyn std::error::Error + 'static>> {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -147,7 +147,7 @@ impl CustomOperation for PauliEvolution {
         }
 
         let inverse = PackedOperation::from_custom_operation(Box::new(inverse));
-        Ok(Some(InverseOp::new(inverse, SmallVec::new())))
+        Ok(Some(PartialInstruction::new(inverse, SmallVec::new())))
     }
 
     fn matrix(
@@ -211,7 +211,7 @@ mod tests {
         let obs = xy();
 
         let gate = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        let InverseOp {
+        let PartialInstruction {
             op: packed,
             params: _,
         } = gate.inverse(&[]).unwrap().unwrap();
@@ -233,7 +233,7 @@ mod tests {
 
         let expr = Arc::new(ParameterExpression::from_f64(3.0));
         let gate = PauliEvolution::new(obs, Param::ParameterExpression(expr)).unwrap();
-        let InverseOp {
+        let PartialInstruction {
             op: packed,
             params: _,
         } = gate.inverse(&[]).unwrap().unwrap();
