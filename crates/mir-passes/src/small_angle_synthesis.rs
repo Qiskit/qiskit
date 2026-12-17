@@ -19,20 +19,12 @@ use qiskit_mir::{
 use qiskit_passmanager::{PassContext, StaticPass};
 use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, gridsynth_rz};
 
-// #[derive(thiserror::Error, Debug)]
-// pub enum SmallAngleSynthesisError {
-//     SomethingWentWrong,
-// }
-
 /// `StaticPass` that synthesizes small-angle Pauli rotations.
 ///
 /// More details here
-/// PauliString uses convention `PauliRotation(P,a) = exp(-i a π P/2)`
-///
 ///
 /// gridsynth_rz returns a gate sequence `G_m..G_1 \in \{T,S,X,H\}`
-/// so that the matrix product `G_m..G_1 \approx exp(-i \phi Z / 2)` up to a global phase.
-///
+/// so that the matrix product `G_m..G_1 \approx exp(-i \pi \phi Z / 2)`, up to a global phase.
 ///
 /// # Preconditons
 ///
@@ -50,11 +42,7 @@ impl SmallAngleSynthesis {
     pub fn new(epsilon: f64) -> Self {
         Self { epsilon }
     }
-    pub fn small_angle_synthesis(
-        &self,
-        ir: &mut Mir,
-        idx: Index,
-    ) -> Result<bool, RossSelingerError> {
+    fn small_angle_synthesis(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
         let inst = ir.instructions()[idx].weight();
         let MirOp::PauliRotation(rot) = inst.op() else {
             panic!("small_angle_synthesis called on non-PauliRotation instruction");
@@ -64,7 +52,7 @@ impl SmallAngleSynthesis {
 
         // todo, am I doing odd with ownership here?
         // I have to clone a clone when writing back the output
-        let qid = inst.qids().clone();
+        let qids = inst.qids().clone();
 
         // todo, fix with AngleType % implementation
         // AngleType doesn't support %, so use .get() first
@@ -81,10 +69,10 @@ impl SmallAngleSynthesis {
         // construct a change of basis so we can synthesize
         // our instruction as a rotation around a single-qubit axis:
         // PauliRotation(P, \phi)
-        // = exp (- i P \phi / 2)
-        //  = U^-0.5 exp(-i Q \phi / 2) U^+0.5, where Q is a weight-1 Pauli string
-        //  = U^-0.5 (V exp(-i Z_k \phi / 2) V^\dagger) U^+0.5
-        //  \approx U (V G_m..G_1 V^\dagger) U^\dagger
+        // = exp(-i \pi \phi P / 2)
+        // = exp(i \pi/4 U) exp(-i \pi \phi Q / 2) exp(-i \pi/4 U), where Q is a weight-1 Pauli string
+        // = exp(i \pi/4 U) (V exp(-i \pi \phi Z_k / 2) V^\dagger) exp(-i \pi/4 U)
+        // \approx exp(i \pi/4 U) (V G_m..G_1 V^\dagger) exp(-i \pi/4 U)
         //
         // there always exists a convenient choice of U
         // defined to be anticommuting with the first non-identity Pauli in P (index k)
@@ -93,13 +81,13 @@ impl SmallAngleSynthesis {
             // if paulis is all identity, return early
             // but will leave a small-angle global phase rotation
             // should they be removed instead of ignored?
-            // ir.instructions_mut().remove(idx);
-            // return Ok(true);
             return Ok(false);
         };
-        // P = U^-0.5 Q U+0.5
-        // U_k (choice of) anticommutator with P_k
-        // then Q_k = U^0.5 P_k U^-0.5 = +i P_k U_k
+        // P = exp(i \pi/4 U) Q exp(-i \pi/4 U)
+        // U_k = (choice of) anticommuting Pauli with P_k
+        // then Q = exp(-i \pi/4 U) P exp(i \pi/4 U) = +i P U, so
+        // Q_k = +i P_k U_k (e.g. +i XZ = +i(-iY) = +Y)
+        // Q_j = P_j U_j = P_j P_j = I for j != k
         let (u_k, q_k) = match p_paulis.as_slice()[k] {
             Pauli::X => (Pauli::Z, Pauli::Y),
             Pauli::Y => (Pauli::X, Pauli::Z),
@@ -149,7 +137,7 @@ impl SmallAngleSynthesis {
                 idx,
                 MirInstruction::new(
                     MirOp::PauliRotation(PauliRotation::new(u_paulis.clone(), AngleType::S_LIKE)),
-                    qid.clone(),
+                    qids.clone(),
                     Default::default(),
                     Default::default(),
                 ),
@@ -164,7 +152,7 @@ impl SmallAngleSynthesis {
                     idx,
                     MirInstruction::new(
                         MirOp::PauliRotation(PauliRotation::new(padded_g, g_angle)),
-                        qid.clone(),
+                        qids.clone(),
                         Default::default(),
                         Default::default(),
                     ),
@@ -180,7 +168,7 @@ impl SmallAngleSynthesis {
                         u_paulis,
                         AngleType::new(-AngleType::S_LIKE.get()),
                     )),
-                    qid.clone(),
+                    qids.clone(),
                     Default::default(),
                     Default::default(),
                 ),
@@ -205,6 +193,7 @@ impl StaticPass<Mir> for SmallAngleSynthesis {
         let mut modified = false;
         let mut next_index = ir.instructions().head_index();
 
+        //todo, input validation on epsilon and angle?
         while let Some(cur_index) = next_index {
             let node = &ir.instructions()[cur_index];
             next_index = node.next();
