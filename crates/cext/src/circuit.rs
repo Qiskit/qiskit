@@ -3277,11 +3277,6 @@ pub unsafe extern "C" fn qk_circuit_while_loop_expr(
 /// @ingroup QkCircuit
 /// Append an if/else with a classical-bit condition to a circuit.
 ///
-/// An if/else executes ``true_body`` if its condition holds, and otherwise ``false_body``, if
-/// one is given. Here the condition is that the clbit at index ``clbit`` in ``circuit`` has the
-/// value ``value``. To condition on a register or an expression instead, use
-/// ``qk_circuit_if_else_reg`` or ``qk_circuit_if_else_expr``.
-///
 /// This function takes ownership of ``true_body`` and, if it is not null, ``false_body``, even on
 /// failure. The caller must not use or free them afterwards.
 ///
