@@ -860,6 +860,8 @@ pub fn synth_mcx_1_nzs24(
     }
 
     /// The base case of the recursion - covering `k <= 4`
+    /// Relative phase gates can be used here because the circuit is symmetrical. All relative phases
+    /// introduced by this function with inverse=false are canceled by calls to it with inverse=true
     fn base_case(
         circuit: &mut CircuitData,
         controls: &[Qubit],
