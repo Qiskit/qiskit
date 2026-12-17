@@ -549,8 +549,9 @@ def synth_mcx_2_dirty_kg24(num_ctrl_qubits: int) -> QuantumCircuit:
 
 def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     r"""
-    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single dirty ancilla.
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` total depth, :math:`O(k)` total size, and with a single dirty ancilla.
     The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`.
+    Total depth, CX-count and T-count were empirically found to have upper bounds of :math:`185log(k) - 287`, :math:`22k - 40`, and :math:`26k - 48`, respectively.
 
     For :math:`k \leq 4` the function falls back to explicit gate decomposition.
 
@@ -585,7 +586,8 @@ def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
 
 def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     r"""
-    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` depth, :math:`O(k)` size, and with a single clean ancilla.
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` total depth, :math:`O(k)` total size, and with a single clean ancilla.
+    Total depth, CX-count and T-count were empirically found to have upper bounds of :math:`93log(k) - 99`, :math:`11k - 2`, and :math:`13k - 4`, respectively.
     For :math:`k \leq 4` the function falls back to explicit gate decomposition.
 
     The construction is described in theorem 1 in [1].
