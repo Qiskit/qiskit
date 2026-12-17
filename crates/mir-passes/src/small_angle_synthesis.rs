@@ -26,7 +26,7 @@ use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, grid
 /// gridsynth_rz returns a gate sequence `G_m..G_1 \in \{T,S,X,H\}`
 /// so that the matrix product `G_m..G_1 \approx exp(-i \pi \phi Z / 2)`, up to a global phase.
 ///
-/// # Preconditons
+/// # Preconditions
 ///
 /// Run ...
 ///
@@ -60,9 +60,6 @@ impl SmallAngleSynthesis {
         if angle.get() % AngleType::T_LIKE.get() == 0.0 {
             return Ok(false);
         }
-
-        // todo, what are we doing with the non small part?
-        // do we let gridsynth split it for us or should we split it first?
 
         // todo, consider an optimization where U is skipped if P is already weight-1?
 
@@ -138,14 +135,14 @@ impl SmallAngleSynthesis {
                 MirInstruction::new(
                     MirOp::PauliRotation(PauliRotation::new(u_paulis.clone(), AngleType::S_LIKE)),
                     qids.clone(),
-                    Default::default(),
-                    Default::default(),
+                    SymbolIdList::default(),
+                    SymbolIdList::default(),
                 ),
             );
 
             // padded with Id, so written with respect to the full qid
             for (g_pauli, g_angle) in g_sequence {
-                let mut padded_g = vec![Pauli::I; u_paulis.as_slice().len()];
+                let mut padded_g = vec![Pauli::I; u_paulis.len()];
                 padded_g[k] = g_pauli;
                 let padded_g = PauliString::new(padded_g);
                 ir.instructions_mut().insert_before(
@@ -153,15 +150,15 @@ impl SmallAngleSynthesis {
                     MirInstruction::new(
                         MirOp::PauliRotation(PauliRotation::new(padded_g, g_angle)),
                         qids.clone(),
-                        Default::default(),
-                        Default::default(),
+                        SymbolIdList::default(),
+                        SymbolIdList::default(),
                     ),
                 );
             }
 
             // todo, fix negating S_LIKE
             // AngleType doesnt have Mul or Neg implementations
-            ir.instructions_mut().insert_after(
+            ir.instructions_mut().insert_before(
                 idx,
                 MirInstruction::new(
                     MirOp::PauliRotation(PauliRotation::new(
@@ -169,14 +166,23 @@ impl SmallAngleSynthesis {
                         AngleType::new(-AngleType::S_LIKE.get()),
                     )),
                     qids.clone(),
-                    Default::default(),
-                    Default::default(),
+                    SymbolIdList::default(),
+                    SymbolIdList::default(),
                 ),
             );
         }
 
-        // finally, remove the original
-        ir.instructions_mut().remove(idx);
+        // todo, edge cases on angle-phi (?)
+        // finally, update the original instruction's angle
+        let clifford_remainder = AngleType::new(angle.get() - phi.get());
+        if clifford_remainder.get() == 0.0 {
+            ir.instructions_mut().remove(idx);
+        } else {
+            let MirOp::PauliRotation(rot) = ir.instructions_mut()[idx].weight_mut().op_mut() else {
+                unreachable!();
+            };
+            *rot = PauliRotation::new(rot.paulis().clone(), clifford_remainder);
+        }
 
         Ok(true)
     }
