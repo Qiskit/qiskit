@@ -1,0 +1,9 @@
+---
+upgrade_qasm:
+  - Removed the experimental ``qiskit.qasm3.experimental_load`` and ``qiskit.qasm3.experimental_loads``
+    functions. These functions were always marked as experimental and never had any stability
+    guarantees. The original intent was to grow the functionality in the experimental import
+    functions over time and eventually have it replace the stable ``qasm3.load``
+    function. However, since it's introduction in Qiskit 1.0 these functions never
+    really saw much development after the initial introduction, and the
+    maintenance burden of keeping the functions exceeds the benefits.

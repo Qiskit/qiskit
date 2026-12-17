@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    :class:`.VF2Layout` now deprioritizes physical qubits that have no single-qubit operations, when
+    using its unknown-error fallback heuristic.  Fixed `#17659
+    <https://github.com/Qiskit/qiskit/issues/17659>`__.

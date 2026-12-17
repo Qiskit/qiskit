@@ -26,6 +26,11 @@ pub(super) fn promotable(dtype: DType) -> bool {
     promotion(dtype, dtype).is_some()
 }
 
+/// Admit the floating-point dtypes.
+pub(super) fn float(dtype: DType) -> bool {
+    matches!(dtype, DType::F32 | DType::F64)
+}
+
 /// Infer the result type of an elementwise operation over two operands.
 ///
 /// The operand dtypes promote and the shapes broadcast. `accepts` is checked against the promoted
@@ -83,6 +88,14 @@ pub(super) fn broadcast_to(x: &TensorType, target: &[Dim]) -> Result<TensorType,
     })
 }
 
+/// Return the axes of `shape` before its last, if that last axis is `len` long.
+pub(super) fn leading_axes(shape: &[Dim], len: usize) -> Option<&[Dim]> {
+    match shape.split_last() {
+        Some((&Dim::Fixed(size), leading)) if size == len => Some(leading),
+        _ => None,
+    }
+}
+
 /// Validate that a single operand's dtype is admitted.
 fn check_accepts(dtype: DType, accepts: Accepts) -> Result<(), MathOpError> {
     if !accepts(dtype) {
@@ -94,10 +107,11 @@ fn check_accepts(dtype: DType, accepts: Accepts) -> Result<(), MathOpError> {
 /// Return the dtype a cast from `from` to `to` produces.
 ///
 /// This is the evaluation-time counterpart of [`cast`]. Every cast is supported except from a
-/// complex dtype to a real one, and any cast involving a [`DType::Key`], which is opaque.
+/// complex dtype to a real one, and any cast involving a dtype outside the promotion lattice, such
+/// as [`DType::Key`] or [`DType::Pauli`].
 pub(super) fn cast_dtype(from: DType, to: DType) -> Result<DType, MathOpError> {
     let complex = |dtype| matches!(dtype, DType::C64 | DType::C128);
-    if (complex(from) && !complex(to)) || from.prng_kind().is_some() || to.prng_kind().is_some() {
+    if (complex(from) && !complex(to)) || !promotable(from) || !promotable(to) {
         return Err(MathOpError::UnsupportedCast { from, to });
     }
     Ok(to)
@@ -273,6 +287,18 @@ mod test {
     }
 
     #[test]
+    fn test_pauli_is_not_promoteable() {
+        let pauli_type = ty(DType::Pauli, &[3]);
+        let f64_type = ty(DType::F64, &[3]);
+        for (lhs, rhs) in [(&pauli_type, &f64_type), (&f64_type, &pauli_type)] {
+            assert!(matches!(
+                elementwise_binary(lhs, rhs, promotable).unwrap_err(),
+                MathOpError::NoPromotion { .. }
+            ));
+        }
+    }
+
+    #[test]
     fn test_promoted_dtype_is_the_dtype_elementwise_binary_infers() {
         for (lhs, rhs) in [
             (DType::Bit, DType::F64),
@@ -362,5 +388,34 @@ mod test {
             MathOpError::Tensor(TensorError::DimShapeMismatch { lhs, rhs })
                 if lhs == [Dim::Fixed(2)] && rhs == target
         ));
+    }
+
+    #[test]
+    fn test_leading_axes_splits_off_the_trailing_axis() {
+        assert_eq!(
+            leading_axes(&ty(DType::F64, &[2]).shape, 2),
+            Some(&[] as &[Dim]),
+            "a shape of one axis has no leading axes"
+        );
+        assert_eq!(
+            leading_axes(&ty(DType::F32, &[5, 3, 2]).shape, 2).unwrap(),
+            [Dim::Fixed(5), Dim::Fixed(3)]
+        );
+        assert_eq!(
+            leading_axes(&[Dim::Bounded { max: 4 }, Dim::Fixed(0)], 0).unwrap(),
+            [Dim::Bounded { max: 4 }],
+            "a leading axis passes through whatever it is, and a trailing axis may be empty"
+        );
+    }
+
+    #[test]
+    fn test_leading_axes_refuses_a_trailing_axis_of_another_length() {
+        assert_eq!(leading_axes(&[Dim::Fixed(3)], 2), None);
+        assert_eq!(leading_axes(&[], 0), None, "there is no trailing axis");
+        assert_eq!(
+            leading_axes(&[Dim::Bounded { max: 2 }], 2),
+            None,
+            "a bounded axis is not known to be two long"
+        );
     }
 }

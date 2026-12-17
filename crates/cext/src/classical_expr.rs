@@ -17,7 +17,9 @@ use crate::util;
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 use qiskit_circuit::{
-    bit::{ClassicalRegister, ShareableClbit},
+    Clbit,
+    bit::ClassicalRegister,
+    circuit_data::CircuitData,
     classical::{
         expr::{Binary, BinaryOp, Cast, Expr, Index, Stretch, Unary, UnaryOp, Value, Var},
         types::Type,
@@ -58,6 +60,25 @@ impl From<&Expr> for CExprNodeKind {
             Expr::Var(_) => Self::Var,
         }
     }
+}
+
+/// The different kinds of variable that can appear in a classical expression.
+///
+/// A variable is either a new-style ``Standalone`` variable, which owns its own storage and has
+/// an associated name, or one of the two legacy variants, which wrap a classical bit or a
+/// classical register owned by some containing circuit.
+#[repr(u8)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum CVarKind {
+    /// No variable kind. ``qk_var_kind`` never returns this. It is the value a fallible function
+    /// reports when it has no variable to describe.
+    Unknown = 0,
+    /// A new-style variable that owns its own backing storage and has a name.
+    Standalone = 1,
+    /// A legacy variable that wraps a single classical bit of a circuit.
+    Bit = 2,
+    /// A legacy variable that wraps a classical register of a circuit.
+    Register = 3,
 }
 
 /// The data types that can be used in classical expressions.
@@ -116,8 +137,8 @@ impl From<CExprTypeInfo> for Type {
     }
 }
 
-impl From<&Type> for CExprTypeInfo {
-    fn from(ty: &Type) -> Self {
+impl From<Type> for CExprTypeInfo {
+    fn from(ty: Type) -> Self {
         match ty {
             Type::Bool => CExprTypeInfo {
                 ty: CExprType::Bool,
@@ -133,7 +154,7 @@ impl From<&Type> for CExprTypeInfo {
             },
             Type::Uint(w) => CExprTypeInfo {
                 ty: CExprType::Uint,
-                width: *w,
+                width: w,
             },
         }
     }
@@ -684,10 +705,8 @@ pub unsafe extern "C" fn qk_expr_kind(expr: *const Expr) -> CExprNodeKind {
 ///
 /// @param expr A pointer to a binary expression node.
 ///
-/// @return A `QkBinaryExprInfo` struct describing the operator, operands,
-/// result type, and whether the expression is constant.
-///
-/// Panics if ``expr`` does not point to a binary expression node.
+/// @return A `QkBinaryExprInfo` struct describing the operator, operands, result type, and whether
+/// the expression is constant. The returned values are invalid if `expr` isn't binary.
 ///
 /// # Example
 /// ```c
@@ -704,16 +723,25 @@ pub unsafe extern "C" fn qk_expr_binary_info(expr: *const Expr) -> CBinaryExprIn
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Binary(binary) = expr else {
-        panic!("qk_expr_binary_info called on non-binary expression")
-    };
-
-    CBinaryExprInfo {
-        op: CBinaryOpType::from(binary.op),
-        left: ptr::from_ref(&binary.left),
-        right: ptr::from_ref(&binary.right),
-        ty: CExprTypeInfo::from(&binary.ty),
-        constant: binary.constant,
+    if let Expr::Binary(expr) = expr {
+        CBinaryExprInfo {
+            op: expr.op.into(),
+            left: &expr.left,
+            right: &expr.right,
+            ty: expr.ty.into(),
+            constant: expr.constant,
+        }
+    } else {
+        CBinaryExprInfo {
+            op: CBinaryOpType::BitAnd,
+            left: ptr::null(),
+            right: ptr::null(),
+            ty: CExprTypeInfo {
+                ty: CExprType::Bool,
+                width: 0,
+            },
+            constant: false,
+        }
     }
 }
 
@@ -722,10 +750,8 @@ pub unsafe extern "C" fn qk_expr_binary_info(expr: *const Expr) -> CBinaryExprIn
 ///
 /// @param expr A pointer to a unary expression node.
 ///
-/// @return A `QkUnaryExprInfo` struct describing the operator, operand,
-/// result type, and whether the expression is constant.
-///
-/// Panics if ``expr`` does not point to a unary expression node.
+/// @return A `QkUnaryExprInfo` struct describing the operator, operand, result type, and whether
+/// the expression is constant. The returned values are invalid if `expr` isn't unary.
 ///
 /// # Example
 /// ```c
@@ -741,15 +767,23 @@ pub unsafe extern "C" fn qk_expr_unary_info(expr: *const Expr) -> CUnaryExprInfo
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Unary(unary) = expr else {
-        panic!("qk_expr_unary_info called on non-unary expression")
-    };
-
-    CUnaryExprInfo {
-        op: CUnaryOpType::from(unary.op),
-        operand: ptr::from_ref(&unary.operand),
-        ty: CExprTypeInfo::from(&unary.ty),
-        constant: unary.constant,
+    if let Expr::Unary(unary) = expr {
+        CUnaryExprInfo {
+            op: unary.op.into(),
+            operand: &unary.operand,
+            ty: unary.ty.into(),
+            constant: unary.constant,
+        }
+    } else {
+        CUnaryExprInfo {
+            op: CUnaryOpType::BitNot,
+            operand: ptr::null(),
+            ty: CExprTypeInfo {
+                ty: CExprType::Bool,
+                width: 0,
+            },
+            constant: false,
+        }
     }
 }
 
@@ -758,10 +792,9 @@ pub unsafe extern "C" fn qk_expr_unary_info(expr: *const Expr) -> CUnaryExprInfo
 ///
 /// @param expr A pointer to a cast expression node.
 ///
-/// @return A `QkCastExprInfo` struct describing the operand, destination
-/// type, whether the cast is implicit, and whether the expression is constant.
-///
-/// Panics if ``expr`` does not point to a cast expression node.
+/// @return A `QkCastExprInfo` struct describing the operand, destination type, whether the cast is
+/// implicit, and whether the expression is constant. The returned values are invalid if `expr`
+/// isn't a cast.
 ///
 /// # Example
 /// ```c
@@ -777,15 +810,23 @@ pub unsafe extern "C" fn qk_expr_cast_info(expr: *const Expr) -> CCastExprInfo {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Cast(cast) = expr else {
-        panic!("qk_expr_cast_info called on non-cast expression")
-    };
-
-    CCastExprInfo {
-        operand: ptr::from_ref(&cast.operand),
-        ty: CExprTypeInfo::from(&cast.ty),
-        implicit: cast.implicit,
-        constant: cast.constant,
+    if let Expr::Cast(cast) = expr {
+        CCastExprInfo {
+            operand: &cast.operand,
+            ty: cast.ty.into(),
+            implicit: cast.implicit,
+            constant: cast.constant,
+        }
+    } else {
+        CCastExprInfo {
+            operand: ptr::null(),
+            ty: CExprTypeInfo {
+                ty: CExprType::Bool,
+                width: 0,
+            },
+            implicit: false,
+            constant: false,
+        }
     }
 }
 
@@ -794,10 +835,9 @@ pub unsafe extern "C" fn qk_expr_cast_info(expr: *const Expr) -> CCastExprInfo {
 ///
 /// @param expr A pointer to an index expression node.
 ///
-/// @return A `QkIndexExprInfo` struct describing the indexed target,
-/// index expression, result type, and whether the expression is constant.
-///
-/// Panics if ``expr`` does not point to an index expression node.
+/// @return A `QkIndexExprInfo` struct describing the indexed target, index expression, result
+/// type, and whether the expression is constant. The returned values are invalid if `expr` isn't
+/// an index.
 ///
 /// # Example
 /// ```c
@@ -814,15 +854,23 @@ pub unsafe extern "C" fn qk_expr_index_info(expr: *const Expr) -> CIndexExprInfo
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Index(index) = expr else {
-        panic!("qk_expr_index_info called on non-index expression")
-    };
-
-    CIndexExprInfo {
-        target: ptr::from_ref(&index.target),
-        index: ptr::from_ref(&index.index),
-        ty: CExprTypeInfo::from(&index.ty),
-        constant: index.constant,
+    if let Expr::Index(index) = expr {
+        CIndexExprInfo {
+            target: &index.target,
+            index: &index.index,
+            ty: index.ty.into(),
+            constant: index.constant,
+        }
+    } else {
+        CIndexExprInfo {
+            target: ptr::null(),
+            index: ptr::null(),
+            ty: CExprTypeInfo {
+                ty: CExprType::Bool,
+                width: 0,
+            },
+            constant: false,
+        }
     }
 }
 
@@ -831,9 +879,8 @@ pub unsafe extern "C" fn qk_expr_index_info(expr: *const Expr) -> CIndexExprInfo
 ///
 /// @param expr A pointer to a value expression node.
 ///
-/// @return A pointer to the ``QkValue`` stored inside ``expr``.
-///
-/// Panics if ``expr`` does not point to a value expression node.
+/// @return A pointer to the ``QkValue`` stored inside ``expr``. Returns `NULL` if `expr` isn't a
+/// value.
 ///
 /// # Example
 /// ```c
@@ -848,11 +895,11 @@ pub unsafe extern "C" fn qk_expr_as_value(expr: *const Expr) -> *const Value {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Value(val) = expr else {
-        panic!("qk_expr_as_value called on non-value expression")
-    };
-
-    ptr::from_ref(val)
+    if let Expr::Value(val) = expr {
+        val
+    } else {
+        ptr::null()
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -860,9 +907,8 @@ pub unsafe extern "C" fn qk_expr_as_value(expr: *const Expr) -> *const Value {
 ///
 /// @param expr A pointer to a variable expression node.
 ///
-/// @return A pointer to the ``QkVar`` stored inside ``expr``.
-///
-/// Panics if ``expr`` does not point to a variable expression node.
+/// @return A pointer to the ``QkVar`` stored inside ``expr``. Returns `NULL` if `expr` isn't a
+/// variable.
 ///
 /// # Example
 /// ```c
@@ -877,11 +923,11 @@ pub unsafe extern "C" fn qk_expr_as_var(expr: *const Expr) -> *const Var {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Var(var) = expr else {
-        panic!("qk_expr_as_var called on non-variable expression")
-    };
-
-    ptr::from_ref(var)
+    if let Expr::Var(var) = expr {
+        var
+    } else {
+        ptr::null()
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -889,9 +935,8 @@ pub unsafe extern "C" fn qk_expr_as_var(expr: *const Expr) -> *const Var {
 ///
 /// @param expr A pointer to a stretch expression node.
 ///
-/// @return A pointer to the ``QkStretch`` stored inside ``expr``.
-///
-/// Panics if ``expr`` does not point to a stretch expression node.
+/// @return A pointer to the ``QkStretch`` stored inside ``expr``. Returns `NULL` if `expr` isn't a
+/// stretch.
 ///
 /// # Example
 /// ```c
@@ -906,11 +951,11 @@ pub unsafe extern "C" fn qk_expr_as_stretch(expr: *const Expr) -> *const Stretch
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let expr = unsafe { &*expr };
 
-    let Expr::Stretch(stretch) = expr else {
-        panic!("qk_expr_as_stretch called on non-stretch expression")
-    };
-
-    ptr::from_ref(stretch)
+    if let Expr::Stretch(stretch) = expr {
+        stretch
+    } else {
+        ptr::null()
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -938,7 +983,7 @@ pub unsafe extern "C" fn qk_value_type_info(value: *const Value) -> CExprTypeInf
             ty: CExprType::Duration,
             width: 0,
         },
-        Value::Float { ty, .. } | Value::Uint { ty, .. } => CExprTypeInfo::from(ty),
+        Value::Float { ty, .. } | Value::Uint { ty, .. } => (*ty).into(),
     }
 }
 
@@ -947,9 +992,8 @@ pub unsafe extern "C" fn qk_value_type_info(value: *const Value) -> CExprTypeInf
 ///
 /// @param value A pointer to a duration value.
 ///
-/// @return A `QkDurationInfo` struct containing the duration unit and raw value.
-///
-/// Panics if ``value`` does not point to a duration value.
+/// @return A `QkDurationInfo` struct containing the duration unit and raw value. The returned
+/// values are invalid if `value` isn't a duration.
 ///
 /// # Example
 /// ```c
@@ -964,11 +1008,14 @@ pub unsafe extern "C" fn qk_value_duration_info(value: *const Value) -> CDuratio
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let value = unsafe { &*value };
 
-    let Value::Duration(duration) = value else {
-        panic!("qk_value_duration_info called on non-duration value")
-    };
-
-    CDurationInfo::from(duration)
+    if let Value::Duration(duration) = value {
+        duration.into()
+    } else {
+        CDurationInfo {
+            ty: CDurationType::Dt,
+            value: CDurationValue { dt: 0 },
+        }
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -976,9 +1023,8 @@ pub unsafe extern "C" fn qk_value_duration_info(value: *const Value) -> CDuratio
 ///
 /// @param value A pointer to a float value.
 ///
-/// @return The ``double`` value stored in ``value``.
-///
-/// Panics if ``value`` does not point to a float value.
+/// @return The ``double`` value stored in ``value``. The returned value is invalid if `value`
+/// isn't a float.
 ///
 /// # Example
 /// ```c
@@ -993,15 +1039,15 @@ pub unsafe extern "C" fn qk_value_float(value: *const Value) -> f64 {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let value = unsafe { &*value };
 
-    let Value::Float {
+    if let Value::Float {
         raw,
         ty: Type::Float,
     } = value
-    else {
-        panic!("qk_value_float called on non-float value")
-    };
-
-    *raw
+    {
+        *raw
+    } else {
+        0.0
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -1012,10 +1058,8 @@ pub unsafe extern "C" fn qk_value_float(value: *const Value) -> f64 {
 ///
 /// @param value A pointer to a uint value.
 ///
-/// @return The integer value converted to ``uint64_t``.
-///
-/// Panics if ``value`` does not point to a ``QkExprType_Uint`` value or if the
-/// stored integer does not fit in ``uint64_t``.
+/// @return The integer value converted to ``uint64_t``. The returned value is invalid
+/// if `value` isn't an integer that fits in a `uint64_t`.
 ///
 /// # Example
 /// ```c
@@ -1030,16 +1074,15 @@ pub unsafe extern "C" fn qk_value_uint(value: *const Value) -> u64 {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let value = unsafe { &*value };
 
-    let Value::Uint {
+    if let Value::Uint {
         raw,
         ty: Type::Uint(_),
     } = value
-    else {
-        panic!("qk_value_uint called on non-uint value")
-    };
-
-    raw.to_u64()
-        .expect("Integer value too large to fit in uint64_t")
+    {
+        raw.to_u64().unwrap_or(u64::MAX)
+    } else {
+        0
+    }
 }
 
 /// Representation of big-integer data.
@@ -1084,7 +1127,7 @@ impl CBigUint {
     /// # Safety
     ///
     /// The buffer must be valid for the lifetime of the returned slice.
-    unsafe fn to_biguint(&self) -> BigUint {
+    pub(crate) unsafe fn to_biguint(&self) -> BigUint {
         // SAFETY: Guaranteed by the caller.
         Self::biguint_from_u64_slice(unsafe { self.as_slice() })
     }
@@ -1200,9 +1243,8 @@ pub unsafe extern "C" fn qk_biguint_clear(biguint: *mut CBigUint) {
 ///
 /// @param value A pointer to a bool value.
 ///
-/// @return ``true`` if the stored integer representation is nonzero, otherwise ``false``.
-///
-/// Panics if ``value`` does not point to a bool value.
+/// @return ``true`` if the stored integer representation is nonzero, otherwise ``false``. The
+/// returned value is invalid if `value` is not a boolean.
 ///
 /// # Example
 /// ```c
@@ -1217,15 +1259,61 @@ pub unsafe extern "C" fn qk_value_bool(value: *const Value) -> bool {
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let value = unsafe { &*value };
 
-    let Value::Uint {
+    if let Value::Uint {
         raw,
         ty: Type::Bool,
     } = value
-    else {
-        panic!("qk_value_bool called on non-bool value")
-    };
+    {
+        !raw.is_zero()
+    } else {
+        false
+    }
+}
 
-    !raw.is_zero()
+/// @ingroup QkClassicalExpressions
+/// Return the kind of a variable.
+///
+/// @param var A pointer to the variable to inspect.
+///
+/// @return The kind enum describing which concrete variable variant ``var`` contains.
+///
+/// # Example
+/// ```c
+/// switch (qk_var_kind(var)) {
+/// case QkVarKind_Standalone: {
+///     char *name = qk_var_name(var);
+///     // Use the name...
+///     qk_str_free(name);
+///     break;
+/// }
+/// case QkVarKind_Bit: {
+///     uint32_t clbit = qk_var_clbit(var, circuit);
+///     // Use the clbit index...
+///     break;
+/// }
+/// case QkVarKind_Register: {
+///     const QkClassicalRegister *creg = qk_var_register(var);
+///     // Use the register...
+///     break;
+/// }
+/// default:
+///     break;
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_kind(var: *const Var) -> CVarKind {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+
+    match var {
+        Var::Standalone { .. } => CVarKind::Standalone,
+        Var::Bit { .. } => CVarKind::Bit,
+        Var::Register { .. } => CVarKind::Register,
+    }
 }
 
 /// @ingroup QkClassicalExpressions
@@ -1234,7 +1322,9 @@ pub unsafe extern "C" fn qk_value_bool(value: *const Value) -> bool {
 /// @param var A pointer to the variable to inspect.
 ///
 /// @return A null-terminated string containing the variable name, or ``NULL``
-/// if ``var`` refers to a non-standalone variable (i.e. based on a classical bit or a classical register).
+/// if ``var`` refers to a non-standalone variable (i.e. based on a classical bit or a classical
+/// register). Use ``qk_var_kind`` to distinguish the cases, and ``qk_var_clbit`` or
+/// ``qk_var_register`` to inspect the source of an old-style variable.
 /// The caller owns the returned string and must free it with `qk_str_free`.
 ///
 /// # Example
@@ -1264,9 +1354,8 @@ pub unsafe extern "C" fn qk_var_name(var: *const Var) -> *mut c_char {
 ///
 /// @param var A pointer to the variable to inspect.
 ///
-/// @return A `QkExprTypeInfo` struct containing the variable type information.
-///
-/// Panics if ``var`` is a bit variable, which is not yet supported by this API.
+/// @return A `QkExprTypeInfo` struct containing the variable type information. Variables of kind
+/// ``QkVarKind_Bit`` always report ``QkExprType_Bool``.
 ///
 /// # Example
 /// ```c
@@ -1294,6 +1383,83 @@ pub unsafe extern "C" fn qk_var_type_info(var: *const Var) -> CExprTypeInfo {
             _ => 0,
         },
     }
+}
+
+/// @ingroup QkClassicalExpressions
+/// Return the index of the classical bit that an old-style bit variable wraps.
+///
+/// A ``QkVarKind_Bit`` variable is identified solely by the classical bit it wraps, and is not
+/// registered with any circuit, so this function maps the variable onto the clbits of
+/// ``circuit``: it reports where that bit sits in ``circuit``, and ``UINT32_MAX`` if the bit is
+/// not one of them.
+///
+/// @param var A pointer to the variable to inspect.
+/// @param circuit A pointer to the circuit to resolve the classical bit against.
+///
+/// @return The index of the classical bit in ``circuit``, or ``UINT32_MAX`` if ``var`` is not of
+/// kind ``QkVarKind_Bit``, or if the bit is not part of ``circuit``.
+///
+/// # Example
+/// ```c
+/// if (qk_var_kind(var) == QkVarKind_Bit) {
+///     uint32_t clbit = qk_var_clbit(var, circuit);
+///     if (clbit != UINT32_MAX) {
+///         printf("Variable wraps clbit %u\n", clbit);
+///     }
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``, or if
+/// ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_clbit(var: *const Var, circuit: *const CircuitData) -> u32 {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let circuit = unsafe { &*circuit };
+
+    let Var::Bit { bit } = var else {
+        return u32::MAX;
+    };
+
+    circuit.clbit_index(bit).unwrap_or(u32::MAX)
+}
+
+/// @ingroup QkClassicalExpressions
+/// Return a view of the classical register that an old-style register variable wraps.
+///
+/// @param var A pointer to the variable to inspect. Must be of kind ``QkVarKind_Register``.
+///
+/// @return A borrowed pointer to the ``QkClassicalRegister`` stored inside ``var``, or ``NULL``
+/// if ``var`` is not a register variable. The pointer remains valid as long as the expression
+/// tree containing ``var`` is alive, and must not be freed by the caller.
+///
+///
+/// # Example
+/// ```c
+/// if (qk_var_kind(var) == QkVarKind_Register) {
+///     const QkClassicalRegister *creg = qk_var_register(var);
+///     char *name = qk_classical_register_name(creg);
+///     printf("Variable wraps register %s\n", name);
+///     qk_str_free(name);
+/// }
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a ``QkVar``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_var_register(var: *const Var) -> *const ClassicalRegister {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+
+    let Var::Register { register, .. } = var else {
+        return ptr::null();
+    };
+
+    ptr::from_ref(register)
 }
 
 /// @ingroup QkClassicalExpressions
@@ -1562,13 +1728,30 @@ pub unsafe extern "C" fn inner_test_value_biguint(
     Box::into_raw(Box::new(value))
 }
 
+/// Build the two legacy variable expressions used in the C tests.
+///
+/// The bit variable wraps the clbit of ``circuit`` at index ``clbit``, and the register variable
+/// wraps a register equal to one named ``c1`` with two bits, so both can be resolved back against
+/// ``circuit`` by the public API.
+///
 /// cbindgen:qk-vtable-rules=[no-export]
 /// cbindgen:no-export
 #[allow(clippy::missing_safety_doc)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn inned_test_old_style_vars(out_vars: *mut *mut Expr) {
+pub unsafe extern "C" fn inner_test_old_style_vars(
+    circuit: *const CircuitData,
+    clbit: u32,
+    out_vars: *mut *mut Expr,
+) {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let circuit = unsafe { &*circuit };
+
     let bit_var = Var::Bit {
-        bit: ShareableClbit::new_anonymous(),
+        bit: circuit
+            .clbits()
+            .get(Clbit(clbit))
+            .expect("clbit should be in the circuit")
+            .clone(),
     };
     let reg_var = Var::Register {
         register: ClassicalRegister::new_owning("c1", 2),
