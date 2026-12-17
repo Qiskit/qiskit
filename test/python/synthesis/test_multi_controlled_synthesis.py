@@ -597,6 +597,32 @@ class TestMCSynthesisCounts(QiskitTestCase):
         self.assertEqual(cx_count, 12 * num_ctrl_qubits - 18)
         self.assertEqual(t_count, 16 * num_ctrl_qubits - 26)
 
+    @data(3, 5, 10, 15)
+    def test_mcx_1_clean_nzs_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_clean_nzs24 bound on CX count and T count."""
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        # Based on empirically found upper bounds
+        self.assertLessEqual(cx_count, 11 * num_ctrl_qubits - 2)
+        self.assertLessEqual(t_count, 13 * num_ctrl_qubits - 4)
+
+    @data(3, 5, 10, 15)
+    def test_mcx_1_dirty_nzs_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_dirty_nzs24 bound on CX count and T count."""
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        # Based on empirically found upper bounds
+        self.assertLessEqual(cx_count, 22 * num_ctrl_qubits - 40)
+        self.assertLessEqual(t_count, 16 * num_ctrl_qubits - 48)
+
     def test_c3x_cx_count(self):
         """Test synth_c3x bound on CX count."""
         synthesized_circuit = synth_c3x()
