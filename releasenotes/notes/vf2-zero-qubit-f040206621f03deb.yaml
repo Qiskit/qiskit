@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed a panic in :class:`.VF2Layout` when a :class:`.Target` contains a zero-qubit
+    instruction such as :class:`.GlobalPhaseGate` with an explicit empty qubit tuple.
