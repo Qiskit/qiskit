@@ -457,13 +457,13 @@ class TestMCXKG24LargeCorrectness(QiskitTestCase):
                         self.assertAlmostEqual(out[expected], 1.0)
 
     # For k = 20 and more, the mid-MCX of synth_mcx_2_kg24 has more than 4 controls.
-    @data(11, 19, 20, 25, 37)
+    @data(12, 19, 20, 21, 22, 25)
     def test_mcx_2_dirty_kg24_large(self, num_ctrl_qubits):
         """Test synth_mcx_2_dirty_kg24 for all ancilla start states."""
         circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
         self.assertMCXOnBasisStates(circuit, num_ctrl_qubits, clean=False)
 
-    @data(11, 20, 37)
+    @data(12, 20, 21, 37, 38)
     def test_mcx_2_clean_kg24_large(self, num_ctrl_qubits):
         """Test synth_mcx_2_clean_kg24 with ancillas in |0>."""
         circuit = synth_mcx_2_clean_kg24(num_ctrl_qubits)
