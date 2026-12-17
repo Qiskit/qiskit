@@ -3367,11 +3367,6 @@ pub unsafe extern "C" fn qk_circuit_if_else_bit(
 /// @ingroup QkCircuit
 /// Append an if/else with a classical-register condition to a circuit.
 ///
-/// This is ``qk_circuit_if_else_bit`` with the condition that the value of ``creg`` equals
-/// ``value``. ``creg`` must have been added to ``circuit``, for example with
-/// ``qk_circuit_add_classical_register``. For values that do not fit in ``uint64_t``, use
-/// ``qk_circuit_if_else_reg_biguint``.
-///
 /// This function takes ownership of ``true_body`` and, if it is not null, ``false_body``, even on
 /// failure. The caller must not use or free them afterwards. ``creg`` is copied, so the caller
 /// keeps ownership of it.
