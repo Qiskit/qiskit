@@ -228,6 +228,9 @@ fn build_average_error_map(target: &Target) -> Option<ErrorMap> {
             // so we can skip from here.
             continue;
         };
+        if qargs.is_empty() {
+            continue;
+        }
         let mut qarg_error: f64 = 0.;
         let mut count: usize = 0;
         // `operation_names_for_qargs` returns a `HashSet`, whose iteration order is randomised
