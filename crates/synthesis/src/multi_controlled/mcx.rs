@@ -818,9 +818,9 @@ pub fn synth_mcx_1_nzs24(
     impl BaseCaseSynths {
         fn new() -> Result<Self, CircuitDataError> {
             Ok(Self {
-                c4x_2d: synth_mcx_n_dirty_i15(4, false, false)?,
-                c3x_1d: synth_mcx_1_kg24(3, false)?,
-                c4x_1d: synth_mcx_1_kg24(4, false)?,
+                c4x_2d: synth_mcx_n_dirty_i15(4, true, false)?,
+                c3x_1d: synth_mcx_n_dirty_m15(3)?,
+                c4x_1d: synth_mcx_n_dirty_m15(4)?,
                 rc3x: rc3x(),
                 rc3x_inv: rc3x().inverse()?,
                 rccx: rccx(),
