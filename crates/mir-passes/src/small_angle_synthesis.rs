@@ -64,7 +64,7 @@ impl SmallAngleSynthesis {
         // todo, consider an optimization where U is skipped if P is already weight-1?
 
         // construct a change of basis so we can synthesize
-        // our instruction as a rotation around a single-qubit axis:
+        // each instruction as a rotation around a single-qubit axis:
         // PauliRotation(P, \phi)
         // = exp(-i \pi \phi P / 2)
         // = exp(i \pi/4 U) exp(-i \pi \phi Q / 2) exp(-i \pi/4 U), where Q is a weight-1 Pauli string
@@ -128,47 +128,35 @@ impl SmallAngleSynthesis {
             }
         }
 
+        // shorthand constructor
+        let rotation = |paulis, angle| {
+            MirInstruction::new(
+                MirOp::PauliRotation(PauliRotation::new(paulis, angle)),
+                qids.clone(),
+                SymbolIdList::default(),
+                SymbolIdList::default(),
+            )
+        };
         // write back the synthesized gate sequence
         {
-            ir.instructions_mut().insert_before(
-                idx,
-                MirInstruction::new(
-                    MirOp::PauliRotation(PauliRotation::new(u_paulis.clone(), AngleType::S_LIKE)),
-                    qids.clone(),
-                    SymbolIdList::default(),
-                    SymbolIdList::default(),
-                ),
-            );
+            ir.instructions_mut()
+                .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
 
+            // todo, how should this be handled?
             // padded with Id, so written with respect to the full qid
             for (g_pauli, g_angle) in g_sequence {
                 let mut padded_g = vec![Pauli::I; u_paulis.len()];
                 padded_g[k] = g_pauli;
                 let padded_g = PauliString::new(padded_g);
-                ir.instructions_mut().insert_before(
-                    idx,
-                    MirInstruction::new(
-                        MirOp::PauliRotation(PauliRotation::new(padded_g, g_angle)),
-                        qids.clone(),
-                        SymbolIdList::default(),
-                        SymbolIdList::default(),
-                    ),
-                );
+                ir.instructions_mut()
+                    .insert_before(idx, rotation(padded_g, g_angle));
             }
 
             // todo, fix negating S_LIKE
             // AngleType doesnt have Mul or Neg implementations
             ir.instructions_mut().insert_before(
                 idx,
-                MirInstruction::new(
-                    MirOp::PauliRotation(PauliRotation::new(
-                        u_paulis,
-                        AngleType::new(-AngleType::S_LIKE.get()),
-                    )),
-                    qids.clone(),
-                    SymbolIdList::default(),
-                    SymbolIdList::default(),
-                ),
+                rotation(u_paulis, AngleType::new(-AngleType::S_LIKE.get())),
             );
         }
 
