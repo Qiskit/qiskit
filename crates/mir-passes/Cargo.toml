@@ -20,6 +20,7 @@ pyo3 = { workspace = true, optional = true }
 qiskit-circuit = {workspace = true, features = ["passmanager"]}
 qiskit-mir = {workspace = true, features = ["passmanager"] }
 qiskit-passmanager.workspace = true
+qiskit-synthesis.workspace = true
 qiskit-util.workspace = true
 
 [features]

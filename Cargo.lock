@@ -2209,6 +2209,7 @@ dependencies = [
  "qiskit-circuit",
  "qiskit-mir",
  "qiskit-passmanager",
+ "qiskit-synthesis",
  "qiskit-util",
  "thiserror 2.0.21",
 ]
