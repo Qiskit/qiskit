@@ -806,7 +806,7 @@ pub fn synth_mcx_1_nzs24(
     /// helper struct to build base case gates once and reuse them throughout the recursion
     /// relative phase gates are used where phases cancel (this deviates from the original paper)
     struct BaseCaseSynths {
-        c4x_2d: CircuitData,
+        c4x_2d: CircuitData, // Exact C4X with 2 dirty helpers, qubits `[c0, c1, c2, c3, target, h1, h2]`
         c3x_1d: CircuitData, // Exact C3X with 1 dirty helper, qubits `[c0, c1, c2, target, h]`
         c4x_1d: CircuitData, // Exact C4X with 1 dirty helper, qubits `[c0, c1, c2, c3, target, h]`
         rc3x: CircuitData,
