@@ -17,15 +17,15 @@ use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use crate::QiskitError;
 use crate::target::Target;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
-use qiskit_circuit::operations::Operation;
+use qiskit_circuit::operations::{DynError, Operation};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum Unroll3qError {
     #[error("Cannot unroll all 3q or more gates. No rule to expand {0}")]
     NoDefinition(String),
-    #[error("Failed to build the definition of {name}: {message}")]
-    DefinitionError { name: String, message: String },
+    #[error("Failed to build the definition of {name}: {error}")]
+    DefinitionError { name: String, error: Box<DynError> },
     #[error("Failed to substitute the definition")]
     SubstitutionError(#[from] DAGError),
 }
@@ -38,7 +38,15 @@ pub fn py_unroll_3q_or_more(dag: &mut PyDAGCircuit, target: Option<&Target>) -> 
             "Cannot unroll all 3q or more gates. No rule to expand {}",
             e
         )),
-        Unroll3qError::DefinitionError { .. } => QiskitError::new_err(err.to_string()),
+        Unroll3qError::DefinitionError {
+            name,
+            error: dyn_err,
+        } => match dyn_err.downcast::<PyErr>() {
+            Ok(err) => *err,
+            Err(error) => {
+                QiskitError::new_err(Unroll3qError::DefinitionError { name, error }.to_string())
+            }
+        },
         Unroll3qError::SubstitutionError(e) => e.into(),
     })
 }
@@ -64,10 +72,10 @@ pub fn run_unroll_3q_or_more(
                     Ok(None) => {
                         return Some(Err(Unroll3qError::NoDefinition(inst.op.name().to_string())));
                     }
-                    Err(err) => {
+                    Err(error) => {
                         return Some(Err(Unroll3qError::DefinitionError {
                             name: inst.op.name().to_string(),
-                            message: err.to_string(),
+                            error,
                         }));
                     }
                 };

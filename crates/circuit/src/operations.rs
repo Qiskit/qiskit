@@ -2266,7 +2266,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the inverse.
-    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<dyn error::Error>> {
+    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
         Ok(None)
     }
 
@@ -2276,7 +2276,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem building the definition.
-    fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
+    fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
         Ok(None)
     }
 
@@ -2286,10 +2286,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the matrix.
-    fn matrix(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+    fn matrix(&self, _params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
         Ok(None)
     }
 
@@ -2306,6 +2303,8 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// Returns whether the operation is based on a unitary matrix.
     fn is_unitary(&self) -> bool;
 }
+
+pub type DynError = dyn error::Error + Send + Sync + 'static;
 
 /// Collection of a [`PackedOperation`] and its parameters.
 pub struct PartialInstruction {
@@ -2474,7 +2473,7 @@ mod test_custom_operations {
         fn definition(
             &self,
             _params: &[Param],
-        ) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
+        ) -> Result<Option<CircuitData>, Box<DynError + Sync + Send>> {
             Ok(Some(CircuitData::from_standard_gates(
                 1,
                 [(StandardGate::H, smallvec![], smallvec![Qubit(0)])],
@@ -2482,10 +2481,7 @@ mod test_custom_operations {
             )?))
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             Ok(params.is_empty().then_some(aview2(&H_GATE).to_owned()))
         }
 
@@ -2512,20 +2508,14 @@ mod test_custom_operations {
             true
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             match params {
                 [Param::Float(theta)] => Ok(Some(aview2(&rz_gate(*theta)).to_owned())),
                 _ => Ok(None),
             }
         }
 
-        fn definition(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<CircuitData>, Box<dyn error::Error>> {
+        fn definition(&self, params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
             match params {
                 [Param::Float(theta)] => Ok(Some(CircuitData::from_standard_gates(
                     1,

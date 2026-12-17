@@ -22,7 +22,7 @@ use qiskit_circuit::bit::{ClassicalRegister, QuantumRegister, Register};
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{
-    Condition, ControlFlow, ControlFlowInstruction, CustomOperation, Operation, Param,
+    self, Condition, ControlFlow, ControlFlowInstruction, CustomOperation, Operation, Param,
     StandardInstruction,
 };
 use qiskit_circuit::packed_instruction::PackedOperation;
@@ -185,7 +185,7 @@ impl CustomOperation for DefinedGate {
     fn definition(
         &self,
         params: &[Param],
-    ) -> Result<Option<CircuitData>, Box<dyn std::error::Error>> {
+    ) -> Result<Option<CircuitData>, Box<operations::DynError>> {
         Ok(self.template.build_definition(params)?)
     }
 }

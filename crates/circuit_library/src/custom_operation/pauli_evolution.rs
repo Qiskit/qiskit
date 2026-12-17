@@ -10,13 +10,13 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{error, sync::Arc};
+use std::sync::Arc;
 
 use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{
-    operations::{CustomOperation, PartialInstruction, Operation, Param},
+    operations::{self, CustomOperation, Operation, Param, PartialInstruction},
     packed_instruction::PackedOperation,
 };
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
@@ -131,7 +131,7 @@ impl CustomOperation for PauliEvolution {
     fn inverse(
         &self,
         _params: &[Param],
-    ) -> Result<Option<PartialInstruction>, std::boxed::Box<dyn std::error::Error + 'static>> {
+    ) -> Result<Option<PartialInstruction>, std::boxed::Box<operations::DynError>> {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -153,7 +153,7 @@ impl CustomOperation for PauliEvolution {
     fn matrix(
         &self,
         _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+    ) -> Result<Option<Array2<Complex64>>, Box<operations::DynError>> {
         self.to_matrix().map(Some).map_err(Box::from)
     }
 }
