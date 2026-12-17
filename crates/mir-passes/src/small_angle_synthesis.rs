@@ -11,21 +11,213 @@
 // that they have been altered from the originals.
 
 //! Small angle synthesis pass for MIR.
-
-use qiskit_mir::prelude::*;
+use qiskit_circuit::operations::{OperationRef, StandardGate};
+use qiskit_mir::{
+    ops::pbc::{AngleType, Pauli, PauliRotation, PauliString},
+    prelude::*,
+};
 use qiskit_passmanager::{PassContext, StaticPass};
+use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, gridsynth_rz};
 
-pub fn small_angle_synthesis(_mir: &mut Mir) -> anyhow::Result<()> {
-    todo!()
-}
+// #[derive(thiserror::Error, Debug)]
+// pub enum SmallAngleSynthesisError {
+//     SomethingWentWrong,
+// }
 
 /// `StaticPass` that synthesizes small-angle Pauli rotations.
-pub struct SmallAngleSynthesis;
+///
+/// More details here
+/// PauliString uses convention `PauliRotation(P,a) = exp(-i a π P/2)`
+///
+///
+/// gridsynth_rz returns a gate sequence `G_m..G_1 \in \{T,S,X,H\}`
+/// so that the matrix product `G_m..G_1 \approx exp(-i \phi Z / 2)` up to a global phase.
+///
+///
+/// # Preconditons
+///
+/// Run ...
+///
+/// # Postconditions
+///
+/// Then ...
+pub struct SmallAngleSynthesis {
+    // todo, make optional/default value
+    epsilon: f64,
+}
+
+impl SmallAngleSynthesis {
+    pub fn new(epsilon: f64) -> Self {
+        Self { epsilon }
+    }
+    pub fn small_angle_synthesis(
+        &self,
+        ir: &mut Mir,
+        idx: Index,
+    ) -> Result<bool, RossSelingerError> {
+        let inst = ir.instructions()[idx].weight();
+        let MirOp::PauliRotation(rot) = inst.op() else {
+            panic!("small_angle_synthesis called on non-PauliRotation instruction");
+        };
+        let p_paulis = rot.paulis();
+        let angle = rot.angle();
+
+        // todo, am I doing odd with ownership here?
+        // I have to clone a clone when writing back the output
+        let qid = inst.qids().clone();
+
+        // todo, fix with AngleType % implementation
+        // AngleType doesn't support %, so use .get() first
+        // Similar to #17760 which added Neg, we could add an % implementation
+        if angle.get() % AngleType::T_LIKE.get() == 0.0 {
+            return Ok(false);
+        }
+
+        // todo, what are we doing with the non small part?
+        // do we let gridsynth split it for us or should we split it first?
+
+        // todo, consider an optimization where U is skipped if P is already weight-1?
+
+        // construct a change of basis so we can synthesize
+        // our instruction as a rotation around a single-qubit axis:
+        // PauliRotation(P, \phi)
+        // = exp (- i P \phi / 2)
+        //  = U^-0.5 exp(-i Q \phi / 2) U^+0.5, where Q is a weight-1 Pauli string
+        //  = U^-0.5 (V exp(-i Z_k \phi / 2) V^\dagger) U^+0.5
+        //  \approx U (V G_m..G_1 V^\dagger) U^\dagger
+        //
+        // there always exists a convenient choice of U
+        // defined to be anticommuting with the first non-identity Pauli in P (index k)
+        // and identical to P everywhere else.
+        let Some(k) = p_paulis.as_slice().iter().position(|&p| p != Pauli::I) else {
+            // if paulis is all identity, return early
+            // but will leave a small-angle global phase rotation
+            // should they be removed instead of ignored?
+            // ir.instructions_mut().remove(idx);
+            // return Ok(true);
+            return Ok(false);
+        };
+        // P = U^-0.5 Q U+0.5
+        // U_k (choice of) anticommutator with P_k
+        // then Q_k = U^0.5 P_k U^-0.5 = +i P_k U_k
+        let (u_k, q_k) = match p_paulis.as_slice()[k] {
+            Pauli::X => (Pauli::Z, Pauli::Y),
+            Pauli::Y => (Pauli::X, Pauli::Z),
+            Pauli::Z => (Pauli::Y, Pauli::X),
+            Pauli::I => unreachable!(),
+        };
+        let mut u_paulis = p_paulis.as_slice().to_vec();
+        u_paulis[k] = u_k;
+        let u_paulis = PauliString::new(u_paulis);
+
+        // todo, remove this and fold it into the match cases parsing gridsynth?
+        // next, prep the change of basis V
+        let _v = match q_k {
+            Pauli::X => Pauli::I,
+            Pauli::Y => Pauli::I,
+            Pauli::Z => Pauli::I,
+            Pauli::I => unreachable!(),
+        };
+
+        // todo, fix with AngleType % implementation
+        let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
+        let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
+
+        // todo, push directly into ir instead of a temporary Vec?
+        // todo, actually perform the change of basis V
+        let mut g_sequence = Vec::new();
+        for inst in circuit_res.data() {
+            let OperationRef::StandardGate(gate) = inst.op.view() else {
+                unreachable!()
+            };
+            match gate {
+                StandardGate::T => g_sequence.push((Pauli::Z, AngleType::T_LIKE)),
+                StandardGate::S => g_sequence.push((Pauli::Z, AngleType::S_LIKE)),
+                StandardGate::X => g_sequence.push((Pauli::X, AngleType::PAULI_LIKE)),
+                StandardGate::H => g_sequence.extend([
+                    (Pauli::Z, AngleType::S_LIKE),
+                    (Pauli::X, AngleType::S_LIKE),
+                    (Pauli::Z, AngleType::S_LIKE),
+                ]),
+                _ => unreachable!("unexpected gate from gridsynth_rz"),
+            }
+        }
+
+        // write back the synthesized gate sequence
+        {
+            ir.instructions_mut().insert_before(
+                idx,
+                MirInstruction::new(
+                    MirOp::PauliRotation(PauliRotation::new(u_paulis.clone(), AngleType::S_LIKE)),
+                    qid.clone(),
+                    Default::default(),
+                    Default::default(),
+                ),
+            );
+
+            // padded with Id, so written with respect to the full qid
+            for (g_pauli, g_angle) in g_sequence {
+                let mut padded_g = vec![Pauli::I; u_paulis.as_slice().len()];
+                padded_g[k] = g_pauli;
+                let padded_g = PauliString::new(padded_g);
+                ir.instructions_mut().insert_before(
+                    idx,
+                    MirInstruction::new(
+                        MirOp::PauliRotation(PauliRotation::new(padded_g, g_angle)),
+                        qid.clone(),
+                        Default::default(),
+                        Default::default(),
+                    ),
+                );
+            }
+
+            // todo, fix negating S_LIKE
+            // AngleType doesnt have Mul or Neg implementations
+            ir.instructions_mut().insert_after(
+                idx,
+                MirInstruction::new(
+                    MirOp::PauliRotation(PauliRotation::new(
+                        u_paulis,
+                        AngleType::new(-AngleType::S_LIKE.get()),
+                    )),
+                    qid.clone(),
+                    Default::default(),
+                    Default::default(),
+                ),
+            );
+        }
+
+        // finally, remove the original
+        ir.instructions_mut().remove(idx);
+
+        Ok(true)
+    }
+}
 
 impl StaticPass<Mir> for SmallAngleSynthesis {
-    fn run(&self, mut mir: Box<Mir>, _context: &mut PassContext) -> anyhow::Result<Box<Mir>> {
-        small_angle_synthesis(&mut mir)?;
-        Ok(mir)
+    fn run(&self, mut ir: Box<Mir>, ctx: &mut PassContext) -> anyhow::Result<Box<Mir>> {
+        // clears the cache
+        // where should this be, outside of run()?
+        // the cache is invalidated when epsilon changes, so for now leave this here
+        // unless we could guarantee nothing invalidates the cache between calls to run
+        gridsynth_cleanup();
+
+        let mut modified = false;
+        let mut next_index = ir.instructions().head_index();
+
+        while let Some(cur_index) = next_index {
+            let node = &ir.instructions()[cur_index];
+            next_index = node.next();
+            let inst = node.weight();
+
+            let MirOp::PauliRotation(_) = inst.op() else {
+                continue;
+            };
+            modified |= self.small_angle_synthesis(&mut ir, cur_index)?;
+        }
+
+        ctx.ir_modified = modified;
+        Ok(ir)
     }
 }
 
@@ -54,17 +246,12 @@ mod test {
     }
 
     #[test]
-    fn test_small_angle_synthesis() {
-        let mut mir = small_angle_mir();
-        small_angle_synthesis(&mut mir).unwrap();
-    }
-
-    #[test]
     fn test_small_angle_synthesis_pass() {
-        let mir = small_angle_mir();
-        SmallAngleSynthesis
+        let pass = SmallAngleSynthesis::new(1e-10);
+        let (_mir, _) = pass
             .into_passmanager()
-            .run::<_, Mir>(mir)
+            .run::<_, Mir>(small_angle_mir())
             .unwrap();
+        // TODO, assert correctness
     }
 }
