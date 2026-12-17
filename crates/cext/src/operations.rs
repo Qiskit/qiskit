@@ -213,9 +213,9 @@ impl CustomOperation for CustomOp {
         &self,
         params: &[Param],
     ) -> Result<Option<CircuitData>, Box<qiskit_circuit::operations::DynError>> {
-        // The C vtable has no error channel, so a null pointer always means "no definition".
         let params: Vec<*const Param> = params.iter().map(|obj| obj as *const Param).collect();
         let definition = unsafe { (({ &*self.v_table }).definition)(self.orig, params.as_ptr()) };
+        // The C vtable has no error channel, so a null pointer always means "no definition".
         if definition.is_null() {
             return Ok(None);
         }
