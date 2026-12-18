@@ -1,0 +1,5 @@
+fixes:
+  - |
+    Fixed :attr:`.SparsePauliOp.parameters` to return parameters sorted by name,
+    with :class:`.ParameterVector` elements sorted numerically by index, matching
+    :attr:`.QuantumCircuit.parameters`.
