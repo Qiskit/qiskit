@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use qiskit_circuit::interner::Interned;
 use qiskit_circuit::operations::{CustomOperation, Operation};
 use qiskit_circuit::packed_instruction::PackedInstruction;
 
@@ -238,7 +239,7 @@ pub struct Collect {
     pub synth: Arc<dyn Synth>,
     /// How the span is grouped into factors, one virtual gate each.
     factorization: Partition<u32>,
-    /// The gathered instructions in multiplication order.
+    /// The gathered instructions in multiplication order, each with its qargs and cargs cleared.
     instructions: Vec<PackedInstruction>,
     /// Where each instruction's row of `qubit_idxs` ends, after a leading zero.
     offsets: Vec<u32>,
@@ -297,7 +298,7 @@ impl Collect {
     pub fn push(
         &mut self,
         qubit_idxs: impl IntoIterator<Item = u32>,
-        instruction: PackedInstruction,
+        mut instruction: PackedInstruction,
     ) -> Result<(), CollectError> {
         let qubit_idxs: Vec<u32> = qubit_idxs.into_iter().collect();
         let expected = instruction.op.num_qubits();
@@ -318,6 +319,11 @@ impl Collect {
         }
         self.qubit_idxs.extend_from_slice(&qubit_idxs);
         self.offsets.push(self.qubit_idxs.len() as u32);
+        // The row of `qubit_idxs` holds the wires, so the instruction's own qargs and cargs index
+        // an interner this collect does not travel with. Clear them rather than leave a reader a
+        // key that resolves to something unrelated.
+        instruction.qubits = Interned::default();
+        instruction.clbits = Interned::default();
         self.instructions.push(instruction);
         Ok(())
     }
@@ -380,7 +386,9 @@ impl CustomOperation for Collect {
 
 #[cfg(test)]
 mod tests {
-    use qiskit_circuit::operations::StandardGate;
+    use qiskit_circuit::Qubit;
+    use qiskit_circuit::circuit_data::CircuitData;
+    use qiskit_circuit::operations::{Param, StandardGate};
 
     use super::super::DistributionKind;
     use super::super::distributions::Noise;
@@ -643,6 +651,35 @@ mod tests {
 
         let rows: Vec<&[u32]> = collect.iter().map(|(qubits, _)| qubits).collect();
         assert_eq!(rows, [[0].as_slice(), [2, 1].as_slice()]);
+    }
+
+    #[test]
+    fn test_a_gathered_instruction_keeps_no_wiring_of_its_own() {
+        let mut source =
+            CircuitData::with_capacity(2, 0, 1, Param::Float(0.0)).expect("a two qubit circuit");
+        source
+            .push_standard_gate(StandardGate::H, &[], &[Qubit(1)])
+            .expect("a gate on qubit 1");
+        let instruction = source.iter().next().expect("the gate just pushed").clone();
+        assert_ne!(
+            instruction.qubits,
+            Interned::default(),
+            "the source circuit interned real qargs, so the reset has something to clear"
+        );
+
+        let mut collect = collect(2);
+        collect
+            .push([1], instruction)
+            .expect("a gate on one of the collect's wires");
+
+        let (on, gathered) = collect.step(0).expect("a gathered step");
+        assert_eq!(on, [1], "the row holds the wire");
+        assert_eq!(
+            gathered.qubits,
+            Interned::default(),
+            "a gathered instruction indexes no interner of its own"
+        );
+        assert_eq!(gathered.clbits, Interned::default(), "nor any cargs");
     }
 
     #[test]
