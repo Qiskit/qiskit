@@ -25,11 +25,6 @@ from unittest import mock
 
 from . import ffi
 
-# Exception type + message substring for each known, pre-existing gap between the two importers.
-# A pattern that stops matching anything just means those tests now pass for real; remove it then.
-_KNOWN_GAPS = ()
-_KNOWN_GAP_EXCEPTION_TYPES = tuple({exc_type for exc_type, _ in _KNOWN_GAPS})
-
 # The C API importer builds `gate` and `opaque` declarations as `GateFromRust`, not
 # `_DefinedGate`.  `Instruction.__eq__` compares `base_class`, so these gates never equal the
 # `Gate` or `_DefinedGate` instances that the tests build in Python.
@@ -112,15 +107,7 @@ def _skip_known_gaps(test_method, qualified_name):
                 f"known behavioural divergence: {_KNOWN_DIVERGENT_TESTS[qualified_name]}"
             )
         with mock.patch("qiskit.qasm2.loads", _loads_via_c):
-            try:
-                return test_method(self, *args, **kwargs)
-            except _KNOWN_GAP_EXCEPTION_TYPES as exc:
-                if any(
-                    isinstance(exc, exc_type) and message in str(exc)
-                    for exc_type, message in _KNOWN_GAPS
-                ):
-                    raise unittest.SkipTest(f"known C-API gap: {exc}") from None
-                raise
+            return test_method(self, *args, **kwargs)
 
     return wrapper
 
