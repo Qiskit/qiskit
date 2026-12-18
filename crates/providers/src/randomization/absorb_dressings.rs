@@ -88,9 +88,6 @@ fn reach(
 }
 
 /// Absorb every collect's dressing into it in place.
-///
-/// **Errors** leave the circuit part-rewritten. A collect that has already taken its dressing keeps
-/// it while the gates it took are still on their wires, so the circuit holds them twice.
 pub fn absorb_dressings(dag: &mut DAGCircuit) -> Result<()> {
     on_every_box(dag, &mut absorb_in_scope)
 }
@@ -98,9 +95,9 @@ pub fn absorb_dressings(dag: &mut DAGCircuit) -> Result<()> {
 /// Absorb dressings into collects in one scope.
 ///
 /// The walk gathers every collect's dressing in composition order, then rewrites the circuit.
-/// Gathering builds the collects aside from the circuit, so it fails without touching anything. The
-/// rewrite substitutes every collect before it takes a single gate off its wire, so an error
-/// between the two leaves the gates it has already gathered in both places.
+/// Gathering builds the collects beside the circuit, so fails without touching anything. The
+/// rewrite substitutes collects before it removes gates, errors between the two can potentially
+/// leave duplicate gates.
 fn absorb_in_scope(dag: &mut DAGCircuit) -> Result<()> {
     let mut gathering: Vec<(NodeIndex, Collect)> = Vec::new();
     let mut folder: HashMap<NodeIndex, (usize, Vec<Qubit>)> = HashMap::new();

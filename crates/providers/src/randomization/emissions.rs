@@ -319,9 +319,8 @@ impl Collect {
         }
         self.qubit_idxs.extend_from_slice(&qubit_idxs);
         self.offsets.push(self.qubit_idxs.len() as u32);
-        // The row of `qubit_idxs` holds the wires, so the instruction's own qargs and cargs index
-        // an interner this collect does not travel with. Clear them rather than leave a reader a
-        // key that resolves to something unrelated.
+        // TODO: once collect's instructions are no longer PackedInstructions, these two
+        // fields can be removed.
         instruction.qubits = Interned::default();
         instruction.clbits = Interned::default();
         self.instructions.push(instruction);
