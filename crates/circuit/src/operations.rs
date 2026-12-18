@@ -2471,6 +2471,7 @@ impl From<Box<dyn CustomOperation>> for BoxedCustomOperation {
 #[pyclass(
     name = "GenericRustOperation",
     module = "qiskit._accelerate.circuit",
+    frozen,
     weakref,
     from_py_object
 )]
@@ -2598,7 +2599,7 @@ impl PyCustomOperation {
         let Ok(as_own) = other.cast::<Self>() else {
             return false;
         };
-        self.inner.as_ref() == as_own.borrow().inner.as_ref()
+        self.inner.as_ref() == as_own.get().inner.as_ref()
     }
 
     /// Return the native inverse of the operation for the given parameters, or `None` if the
