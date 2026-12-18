@@ -23,16 +23,11 @@ import inspect
 import unittest
 from unittest import mock
 
-import qiskit.qasm2
-import qiskit.qpy.exceptions
-
 from . import ffi
 
 # Exception type + message substring for each known, pre-existing gap between the two importers.
 # A pattern that stops matching anything just means those tests now pass for real; remove it then.
-_KNOWN_GAPS = (
-    (qiskit.qpy.exceptions.QpyError, "compiled custom operations are not yet supported in QPY"),
-)
+_KNOWN_GAPS = ()
 _KNOWN_GAP_EXCEPTION_TYPES = tuple({exc_type for exc_type, _ in _KNOWN_GAPS})
 
 # The C API importer builds `gate` and `opaque` declarations as `GateFromRust`, not
