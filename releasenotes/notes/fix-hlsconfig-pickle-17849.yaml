@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed an issue where :class:`.HLSConfig` and transpilation passes utilizing
+    it (such as :class:`.HighLevelSynthesis`) could not be pickled because the
+    default evaluation function was assigned as an anonymous local lambda.
+    See `#17849 <https://github.com/Qiskit/qiskit/issues/17849>`__.
