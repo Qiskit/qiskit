@@ -17,8 +17,11 @@ use std::sync::OnceLock;
 
 use nalgebra::U4;
 use num_complex::Complex64;
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::intern;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::DAGError;
 use qiskit_synthesis::matrix::two_qubit::VersorFromGateError;
@@ -27,9 +30,11 @@ use rustworkx_core::petgraph::algo::toposort;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::NodeIndexable;
 
+#[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
 use qiskit_circuit::instruction::Parameters;
+#[cfg(feature = "py")]
 use qiskit_circuit::operations::PythonOperation;
 use qiskit_circuit::operations::{Operation, OperationRef, Param};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
@@ -41,6 +46,8 @@ use crate::passes::unitary_synthesis::{
     Approximation, QpuConstraint, TwoQSynthesisResult, fidelity_2q_sequence, synthesize_2q_matrix,
 };
 use crate::passes::{UnitarySynthesisConfig, UnitarySynthesisState};
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::Target;
 use qiskit_circuit::PhysicalQubit;
 use qiskit_synthesis::linalg::nalgebra_array_view;
@@ -59,10 +66,12 @@ pub enum TwoQubitUnitaryPeepholeError {
     VersorFromGate(#[from] VersorFromGateError),
     #[error(transparent)]
     Dag(#[from] DAGError),
+    #[cfg(feature = "py")]
     #[error(transparent)]
     Python(PyErr),
 }
 
+#[cfg(feature = "py")]
 impl From<TwoQubitUnitaryPeepholeError> for PyErr {
     fn from(value: TwoQubitUnitaryPeepholeError) -> Self {
         match value {
@@ -83,11 +92,12 @@ impl From<TwoQubitUnitaryPeepholeError> for PyErr {
 /// This function explicitly releases the GIL prior to entering the parallel portion of the pass.
 /// This is necessary because if there are any Python defined and owned objects in the circuit
 /// the pass will need GIL access to interact with that object in parallel.
+#[cfg(feature = "py")]
 #[pyfunction(name = "two_qubit_unitary_peephole_optimize")]
 pub fn py_two_qubit_unitary_peephole_optimize(
     py: Python,
     dag: &PyDAGCircuit,
-    target: &Target,
+    target: &PyTarget,
     approximation_degree: Option<f64>,
 ) -> PyResult<Option<PyDAGCircuit>> {
     let dag_ref = dag.try_read()?;
@@ -371,6 +381,7 @@ fn two_qubit_unitary_peephole_optimize_apply(
                 };
                 let op = match gate.view() {
                     OperationRef::StandardGate(gate) => PackedOperation::from(gate),
+                    #[cfg(feature = "py")]
                     OperationRef::PyCustom(py_gate) => Python::attach(|py| -> PyResult<_> {
                         let gate = py_gate.py_copy(py)?;
                         gate.ob.setattr(py, intern!(py, "params"), params)?;
@@ -408,6 +419,7 @@ fn two_qubit_unitary_peephole_optimize_apply(
     Ok(Some(out_dag_builder.build()))
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "two_qubit_peephole")]
 pub mod two_qubit_peephole_mod {
     #[pymodule_export]

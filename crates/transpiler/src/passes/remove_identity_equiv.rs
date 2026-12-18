@@ -9,18 +9,27 @@
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
+
 use num_complex::Complex64;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use rustworkx_core::petgraph::visit::NodeIndexable;
+#[cfg(not(feature = "py"))]
+use std::convert::Infallible;
 
 use crate::commutation_checker::try_matrix_with_definition;
 use crate::gate_metrics::rotation_trace_and_dim;
 use crate::passes::common::{MINIMUM_TOL, average_gate_fidelity_below_tol};
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::Target;
 use qiskit_circuit::PhysicalQubit;
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType};
+#[cfg(feature = "py")]
 use qiskit_circuit::imports;
 use qiskit_circuit::operations::Param;
 use qiskit_circuit::operations::StandardGate;
@@ -33,6 +42,11 @@ use qiskit_util::getenv_use_multiple_threads;
 // https://github.com/Qiskit/qiskit/pull/14719 it can be tweaked
 // if the performance of this pass changes over time.
 const PARALLEL_THRESHOLD: usize = 50_000;
+
+#[cfg(not(feature = "py"))]
+type IdentityEquivResult<T> = Result<T, Infallible>;
+#[cfg(feature = "py")]
+type IdentityEquivResult<T> = PyResult<T>;
 
 /// Fidelity-based computation to check whether an operation `inst` is equivalent
 /// to identity up to a global phase.
@@ -55,7 +69,7 @@ pub fn is_identity_equiv<F>(
     matrix_from_definition: bool,
     matrix_from_definition_max_qubits: Option<u32>,
     error_cutoff_fn: F,
-) -> PyResult<Option<f64>>
+) -> IdentityEquivResult<Option<f64>>
 where
     F: Fn(&PackedInstruction) -> f64,
 {
@@ -169,6 +183,7 @@ where
     }
 
     // Special handling for pauli evolution gates.
+    #[cfg(feature = "py")]
     if view.name() == "PauliEvolution"
         && let OperationRef::PyCustom(py_gate) = view
     {
@@ -209,13 +224,14 @@ where
     Ok(None)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "remove_identity_equiv", signature=(dag, approx_degree=Some(1.0), target=None))]
 pub fn py_remove_identity_equiv(
     py: Python,
     dag: &mut PyDAGCircuit,
     approx_degree: Option<f64>,
-    target: Option<&Target>,
+    target: Option<&PyTarget>,
 ) -> PyResult<()> {
     let dag = dag.try_write()?;
     // TODO: This is a hack to avoid panicking in the case that the global phase contains `Py`
@@ -230,7 +246,7 @@ pub fn py_remove_identity_equiv(
 
     // Explicitly release GIL because threads may call Python to get
     // the matrix for a PyGate
-    py.detach(|| run_remove_identity_equiv(dag, approx_degree, target))?;
+    py.detach(|| run_remove_identity_equiv(dag, approx_degree, target.map(|v| &**v)))?;
 
     dag.add_global_phase(&old_phase)?;
     Ok(())
@@ -240,7 +256,7 @@ pub fn run_remove_identity_equiv(
     dag: &mut DAGCircuit,
     approx_degree: Option<f64>,
     target: Option<&Target>,
-) -> PyResult<()> {
+) -> IdentityEquivResult<()> {
     // Minimum threshold to compare average gate fidelity to 1. This is chosen to account
     // for roundoff errors and to be consistent with other places.
     let get_error_cutoff = |inst: &PackedInstruction| -> f64 {
@@ -301,11 +317,11 @@ pub fn run_remove_identity_equiv(
                         None
                     }
                 })
-                .collect::<PyResult<Vec<(NodeIndex, f64)>>>()?
+                .collect::<IdentityEquivResult<Vec<(NodeIndex, f64)>>>()?
         } else {
             dag.op_nodes(false)
                 .filter_map(|x| process_node(x.0, x.1).transpose())
-                .collect::<PyResult<Vec<(NodeIndex, f64)>>>()?
+                .collect::<IdentityEquivResult<Vec<(NodeIndex, f64)>>>()?
         };
 
     for (node, phase_update) in remove_list {
@@ -316,6 +332,7 @@ pub fn run_remove_identity_equiv(
     Ok(())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",

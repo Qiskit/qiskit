@@ -23,4 +23,4 @@ qiskit-passmanager.workspace = true
 qiskit-util.workspace = true
 
 [features]
-py = ["dep:pyo3", "qiskit-mir/py"]
+py = ["dep:pyo3", "qiskit-mir/py", "qiskit-circuit/py", "qiskit-util/py"]

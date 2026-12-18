@@ -10,17 +10,24 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{PyDict, PyList};
+#[cfg(feature = "py")]
 use pyo3::{PyResult, Python, pyfunction};
 
 use qiskit_util::IndexMap;
 use rayon::prelude::*;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
-use crate::commutation_checker::{CommutationChecker, CommutationError, PyCommutationChecker};
+#[cfg(feature = "py")]
+use crate::commutation_checker::PyCommutationChecker;
+use crate::commutation_checker::{CommutationChecker, CommutationError};
 use qiskit_circuit::Qubit;
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit, Wire};
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, Wire};
 
 // Custom types to store the commutation sets and node indices,
 // see the docstring below for more information.
@@ -154,6 +161,7 @@ pub fn analyze_commutations(
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "analyze_commutations", signature = (py_dag, commutation_checker, approximation_degree=1.))]
 pub fn py_analyze_commutations(
@@ -219,6 +227,7 @@ pub fn py_analyze_commutations(
     Ok(out_dict.unbind())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",

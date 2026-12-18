@@ -10,20 +10,23 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use crate::TranspilerError;
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::Target;
 use hashbrown::HashSet;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_circuit::bit::{QuantumRegister, Register};
 use qiskit_circuit::dag_circuit::DAGError;
+#[cfg(feature = "py")]
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::operations::{OperationRef, StandardGate};
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::{
-    Block, PhysicalQubit, Qubit,
-    dag_circuit::{DAGCircuit, PyDAGCircuit},
-    operations::Operation,
-    operations::Param,
+    Block, PhysicalQubit, Qubit, dag_circuit::DAGCircuit, operations::Operation, operations::Param,
 };
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 use smallvec::SmallVec;
@@ -59,6 +62,7 @@ pub enum GateDirectionError {
     DAGCircuit(#[from] DAGError),
 }
 
+#[cfg(feature = "py")]
 impl From<GateDirectionError> for PyErr {
     fn from(value: GateDirectionError) -> Self {
         use GateDirectionError::*;
@@ -82,6 +86,7 @@ impl From<GateDirectionError> for PyErr {
 ///
 /// Returns:
 ///     true iff all two-qubit gates comply with the coupling constraints
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "check_gate_direction_coupling")]
 fn py_check_direction_coupling_map(
@@ -110,9 +115,10 @@ pub fn check_direction_coupling_map(dag: &DAGCircuit, coupling_edges: HashSet<[Q
 ///
 /// Returns:
 ///     true iff all two-qubit gates comply with the target's coupling constraints
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "check_gate_direction_target")]
-fn py_check_direction_target(dag: &PyDAGCircuit, target: &Target) -> PyResult<bool> {
+fn py_check_direction_target(dag: &PyDAGCircuit, target: &PyTarget) -> PyResult<bool> {
     Ok(check_direction_target(dag.try_read()?, target))
 }
 
@@ -210,6 +216,7 @@ where
 ///
 /// Returns:
 ///     the transformed DAGCircuit
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "fix_gate_direction_coupling")]
 fn py_fix_direction_coupling_map(
@@ -252,9 +259,10 @@ pub fn fix_direction_coupling_map(
 ///
 /// Returns:
 ///     the transformed DAGCircuit
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "fix_gate_direction_target")]
-fn py_fix_direction_target(dag: &mut PyDAGCircuit, target: &Target) -> PyResult<()> {
+fn py_fix_direction_target(dag: &mut PyDAGCircuit, target: &PyTarget) -> PyResult<()> {
     Ok(fix_direction_target(dag.try_write()?, target)?)
 }
 /// Try to swap two-qubit gate directions using pre-defined mapping to follow the right direction with respect to the given target.
@@ -581,6 +589,7 @@ fn rzx_replacement_dag(param: &[Param]) -> Result<DAGCircuit, DAGError> {
     Ok(new_dag)
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "gate_direction")]
 pub mod gate_direction_mod {
     #[pymodule_export]

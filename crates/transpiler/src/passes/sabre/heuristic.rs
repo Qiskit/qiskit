@@ -10,16 +10,25 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::IntoPyObjectExt;
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::PyString;
 
+#[cfg(feature = "py")]
 use qiskit_circuit::impl_intopyobject_for_copy_pyclass;
 
 /// Affect the dynamic scaling of the weight of node-set-based heuristics (basic and lookahead).
-#[pyclass(module = "qiskit._accelerate.sabre", frozen, eq, from_py_object)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.sabre", frozen, eq, from_py_object)
+)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SetScaling {
     /// No dynamic scaling of the weight.
@@ -28,7 +37,9 @@ pub enum SetScaling {
     /// the weight will be multiplied by ``0.2``).
     Size,
 }
+#[cfg(feature = "py")]
 impl_intopyobject_for_copy_pyclass!(SetScaling);
+#[cfg(feature = "py")]
 #[pymethods]
 impl SetScaling {
     pub fn __reduce__(&self, py: Python) -> PyResult<Py<PyAny>> {
@@ -46,7 +57,10 @@ impl SetScaling {
 
 /// Define the characteristics of the basic heuristic.  This is a simple sum of the physical
 /// distances of every gate in the front layer.
-#[pyclass(module = "qiskit._accelerate.sabre", frozen, from_py_object)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.sabre", frozen, from_py_object)
+)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BasicHeuristic {
     /// The relative weighting of this heuristic to others.  Typically you should just set this to
@@ -55,7 +69,9 @@ pub struct BasicHeuristic {
     /// Set the dynamic scaling of the weight based on the layer it is applying to.
     pub scale: SetScaling,
 }
+#[cfg(feature = "py")]
 impl_intopyobject_for_copy_pyclass!(BasicHeuristic);
+#[cfg(feature = "py")]
 #[pymethods]
 impl BasicHeuristic {
     #[new]
@@ -80,7 +96,10 @@ impl BasicHeuristic {
 }
 
 /// Define the characteristics of the lookahead heuristic.
-#[pyclass(module = "qiskit._accelerate.sabre", frozen, from_py_object)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.sabre", frozen, from_py_object)
+)]
 #[derive(Clone, PartialEq, Debug)]
 pub struct LookaheadHeuristic {
     /// The relative weights of each sequential layer in this heuristic.  Typically each of these is
@@ -110,6 +129,7 @@ impl LookaheadHeuristic {
         &self.weights
     }
 }
+#[cfg(feature = "py")]
 #[pymethods]
 impl LookaheadHeuristic {
     #[new]
@@ -141,8 +161,10 @@ impl LookaheadHeuristic {
 /// multiplier associated with it, beginning at 1.0, and has :attr:`increment` added to it each time
 /// the qubit is involved in a swap.  The final heuristic is calculated by multiplying all other
 /// components by the maximum multiplier involved in a given swap.
-#[pyclass(from_py_object)]
-#[pyo3(module = "qiskit._accelerate.sabre", frozen)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(from_py_object, module = "qiskit._accelerate.sabre", frozen)
+)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DecayHeuristic {
     /// The amount to add onto the multiplier of a physical qubit when it is used.
@@ -150,7 +172,9 @@ pub struct DecayHeuristic {
     /// How frequently (in terms of swaps in the layer) to reset all qubit multipliers back to 1.0.
     pub reset: usize,
 }
+#[cfg(feature = "py")]
 impl_intopyobject_for_copy_pyclass!(DecayHeuristic);
+#[cfg(feature = "py")]
 #[pymethods]
 impl DecayHeuristic {
     #[new]
@@ -184,7 +208,10 @@ impl DecayHeuristic {
 ///     available options and configuration of it may change without warning in minor versions of
 ///     Qiskit.  If you are doing research using this, be sure to pin the version of Qiskit in your
 ///     requirements.
-#[pyclass(module = "qiskit._accelerate.sabre", frozen, eq)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.sabre", frozen, eq)
+)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heuristic {
     pub basic: Option<BasicHeuristic>,
@@ -194,29 +221,7 @@ pub struct Heuristic {
     pub attempt_limit: usize,
 }
 
-#[pymethods]
 impl Heuristic {
-    /// Construct a new Sabre heuristic.  This can either be made directly of the desired
-    /// components, or you can make an empty heuristic and use the ``with_*`` methods to add
-    /// components to it.
-    ///
-    /// Args:
-    ///     basic (BasicHeuristic | None): the ``basic`` component of the heuristic, as set by
-    ///         :meth:`with_basic`, or ``None`` to leave it out.
-    ///     lookahead (LookaheadHeuristic | None): the ``lookahead`` component of the heuristic, as
-    ///         set by :meth:`with_lookahead`, or ``None`` to leave it out.
-    ///     decay (DecayHeuristic | None): the ``decay`` component of the heuristic, as set by
-    ///         :meth:`with_decay`, or ``None`` to leave it out.
-    ///     attempt_limit (int): the maximum number of swaps to attempt before using a fallback
-    ///         "escape" mechanism to forcibly route a gate.  Set this to ``None`` to entirely
-    ///         disable the mechanism, but beware that it's possible (on large coupling maps with a
-    ///         lookahead heuristic component) for Sabre to get stuck in an inescapable arbitrarily
-    ///         deep local minimum of the heuristic.  If this happens, and the escape mechanism is
-    ///         disabled entirely, Sabre will enter an infinite loop.
-    ///     best_epsilon (float): the floating-point epsilon to use when comparing scores to find
-    ///         the best value.
-    #[new]
-    #[pyo3(signature = (basic=None, lookahead=None, decay=None, attempt_limit=1000, best_epsilon=1e-10))]
     pub fn new(
         basic: Option<BasicHeuristic>,
         lookahead: Option<LookaheadHeuristic>,
@@ -231,17 +236,6 @@ impl Heuristic {
             best_epsilon,
             attempt_limit: attempt_limit.unwrap_or(usize::MAX),
         }
-    }
-
-    pub fn __getnewargs__(&self, py: Python) -> PyResult<Py<PyAny>> {
-        (
-            self.basic,
-            self.lookahead.clone(),
-            self.decay,
-            self.attempt_limit,
-            self.best_epsilon,
-        )
-            .into_py_any(py)
     }
 
     /// Set the weight of the ``basic`` heuristic (the sum of distances of gates in the front
@@ -265,15 +259,84 @@ impl Heuristic {
 
     /// Set the multiplier increment and reset interval of the decay heuristic.  The reset interval
     /// must be non-zero.
-    pub fn with_decay(&self, increment: f64, reset: usize) -> PyResult<Self> {
+    pub fn with_decay(&self, increment: f64, reset: usize) -> Option<Self> {
         if reset == 0 {
-            Err(PyValueError::new_err("decay reset interval cannot be zero"))
+            None
         } else {
-            Ok(Self {
+            Some(Self {
                 decay: Some(DecayHeuristic { increment, reset }),
                 ..self.clone()
             })
         }
+    }
+}
+
+#[cfg(feature = "py")]
+#[pymethods]
+impl Heuristic {
+    /// Construct a new Sabre heuristic.  This can either be made directly of the desired
+    /// components, or you can make an empty heuristic and use the ``with_*`` methods to add
+    /// components to it.
+    ///
+    /// Args:
+    ///     basic (BasicHeuristic | None): the ``basic`` component of the heuristic, as set by
+    ///         :meth:`with_basic`, or ``None`` to leave it out.
+    ///     lookahead (LookaheadHeuristic | None): the ``lookahead`` component of the heuristic, as
+    ///         set by :meth:`with_lookahead`, or ``None`` to leave it out.
+    ///     decay (DecayHeuristic | None): the ``decay`` component of the heuristic, as set by
+    ///         :meth:`with_decay`, or ``None`` to leave it out.
+    ///     attempt_limit (int): the maximum number of swaps to attempt before using a fallback
+    ///         "escape" mechanism to forcibly route a gate.  Set this to ``None`` to entirely
+    ///         disable the mechanism, but beware that it's possible (on large coupling maps with a
+    ///         lookahead heuristic component) for Sabre to get stuck in an inescapable arbitrarily
+    ///         deep local minimum of the heuristic.  If this happens, and the escape mechanism is
+    ///         disabled entirely, Sabre will enter an infinite loop.
+    ///     best_epsilon (float): the floating-point epsilon to use when comparing scores to find
+    ///         the best value.
+    #[new]
+    #[pyo3(signature = (basic=None, lookahead=None, decay=None, attempt_limit=1000, best_epsilon=1e-10))]
+    pub fn py_new(
+        basic: Option<BasicHeuristic>,
+        lookahead: Option<LookaheadHeuristic>,
+        decay: Option<DecayHeuristic>,
+        attempt_limit: Option<usize>,
+        best_epsilon: f64,
+    ) -> Self {
+        Self::new(basic, lookahead, decay, attempt_limit, best_epsilon)
+    }
+
+    pub fn __getnewargs__(&self, py: Python) -> PyResult<Py<PyAny>> {
+        (
+            self.basic,
+            self.lookahead.clone(),
+            self.decay,
+            self.attempt_limit,
+            self.best_epsilon,
+        )
+            .into_py_any(py)
+    }
+
+    /// Set the weight of the ``basic`` heuristic (the sum of distances of gates in the front
+    /// layer).  This is often set to ``1.0``.  You almost certainly should enable this part of the
+    /// heuristic, or it's highly unlikely that Sabre will be able to make any progress.
+    #[pyo3(name = "with_basic")]
+    pub fn py_with_basic(&self, weight: f64, scale: SetScaling) -> Self {
+        self.with_basic(weight, scale)
+    }
+
+    /// Set the layer weights of the ``lookahead`` heuristic.  The weight here should typically be
+    /// less than that of ``basic``.  The number of weights dictates the number of layers.
+    #[pyo3(name = "with_lookahead")]
+    pub fn py_with_lookahead(&self, weights: Vec<f64>, scale: SetScaling) -> Self {
+        self.with_lookahead(weights, scale)
+    }
+
+    /// Set the multiplier increment and reset interval of the decay heuristic.  The reset interval
+    /// must be non-zero.
+    #[pyo3(name = "with_decay")]
+    pub fn py_with_decay(&self, increment: f64, reset: usize) -> PyResult<Self> {
+        self.with_decay(increment, reset)
+            .ok_or_else(|| PyValueError::new_err("decay reset interval cannot be zero"))
     }
 
     pub fn __repr__(&self, py: Python) -> PyResult<Py<PyAny>> {

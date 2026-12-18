@@ -18,6 +18,7 @@ use basis_search::basis_search;
 use compose_transforms::compose_transforms;
 use errors::BasisTranslatorError;
 use hashbrown::{HashMap, HashSet};
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use qiskit_util::{IndexMap, IndexSet};
 use rustworkx_core::petgraph::algo::toposort;
@@ -36,13 +37,19 @@ use qiskit_circuit::parameter::symbol_expr::SymbolExpr;
 use qiskit_circuit::parameter::symbol_expr::Value;
 use qiskit_circuit::{
     BlocksMode, VarsMode,
-    dag_circuit::{DAGCircuit, DAGCircuitBuilder, NodeType, PyDAGCircuit},
-    operations::{Operation, OperationRef, Param, PauliBased, PythonOperation},
+    dag_circuit::{DAGCircuit, DAGCircuitBuilder, NodeType},
+    operations::{Operation, OperationRef, Param, PauliBased},
 };
 use qiskit_circuit::{Clbit, PhysicalQubit, Qubit};
+#[cfg(feature = "py")]
+use qiskit_circuit::{dag_circuit::PyDAGCircuit, operations::PythonOperation};
 use smallvec::SmallVec;
 
 use crate::equivalence::EquivalenceLibrary;
+#[cfg(feature = "py")]
+use crate::equivalence::PyEquivalenceLibrary;
+#[cfg(feature = "py")]
+use crate::target::PyTarget;
 use crate::target::Qargs;
 use crate::target::QargsRef;
 use crate::target::Target;
@@ -53,12 +60,13 @@ type InstMap = AhashIndexMap<GateIdentifier, BasisTransformOut>;
 type ExtraInstructionMap<'a> = AhashIndexMap<&'a PhysicalQargs, InstMap>;
 type PhysicalQargs = SmallVec<[PhysicalQubit; 2]>;
 
+#[cfg(feature = "py")]
 #[pyfunction(name = "base_run", signature = (dag, equiv_lib, min_qubits, target=None, target_basis=None))]
 fn py_run_basis_translator(
     dag: &PyDAGCircuit,
-    equiv_lib: &mut EquivalenceLibrary,
+    equiv_lib: &mut PyEquivalenceLibrary,
     min_qubits: usize,
-    target: Option<&Target>,
+    target: Option<&PyTarget>,
     target_basis: Option<HashSet<String>>,
 ) -> PyResult<Option<PyDAGCircuit>> {
     let target_basis_ref: Option<HashSet<&str>> = target_basis
@@ -66,9 +74,9 @@ fn py_run_basis_translator(
         .map(|set| set.iter().map(|obj| obj.as_str()).collect());
     Ok(run_basis_translator(
         dag.try_read()?,
-        equiv_lib,
+        equiv_lib.inner_mut(),
         min_qubits,
-        target,
+        target.map(|v| &**v),
         target_basis_ref,
     )?
     // Turn into Python DAG and restore metadata
@@ -511,6 +519,7 @@ fn replace_node(
                 .map(|clbit| old_cargs[clbit.0 as usize])
                 .collect();
             let new_op: PackedOperation = match inner_node.op.view() {
+                #[cfg(feature = "py")]
                 OperationRef::PyCustom(inst) => Python::attach(|py| inst.py_copy(py))
                     .map_err(|err| BasisTranslatorError::BasisDAGCircuitError(err.to_string()))?
                     .into(),
@@ -581,6 +590,7 @@ fn replace_node(
                 .collect();
             let new_op: PackedOperation = match inner_node.op.view() {
                 OperationRef::ControlFlow(cf) => cf.clone().into(),
+                #[cfg(feature = "py")]
                 OperationRef::PyCustom(inst) => Python::attach(|py| inst.py_copy(py))
                     .map_err(|err| BasisTranslatorError::BasisDAGCircuitError(err.to_string()))?
                     .into(),
@@ -612,6 +622,7 @@ fn replace_node(
                         _ => Ok(param.clone()),
                     })
                     .collect::<Result<_, BasisTranslatorError>>()?;
+                #[cfg(feature = "py")]
                 if let OperationRef::PyCustom(inst) = new_op.view() {
                     // TODO: Remove this.
                     // Acquire the gil if the operation is not native to set the operation parameters in
@@ -648,7 +659,9 @@ fn replace_node(
             Param::Float(_) => dag
                 .add_global_phase(target_dag.global_phase())
                 .map_err(|e| BasisTranslatorError::BasisDAGCircuitError(e.to_string())),
-            Param::Obj(_) | Param::Int(_) => Ok(()),
+            Param::Int(_) => Ok(()),
+            #[cfg(feature = "py")]
+            Param::Obj(_) => Ok(()),
         }?
     }
 
@@ -669,6 +682,7 @@ fn param_expr_assignment(
             Param::Float(val) => {
                 bind_map.insert(key, Value::Real(*val));
             }
+            #[cfg(feature = "py")]
             Param::Obj(val) => {
                 let val = Python::attach(|py| val.extract::<Value>(py))
                     .map_err(|_| ParameterError::InvalidValue)?;
@@ -704,6 +718,7 @@ fn param_assignment_expr(
     }
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "basis_translator")]
 pub mod basis_translator_mod {
     #[pymodule_export]
