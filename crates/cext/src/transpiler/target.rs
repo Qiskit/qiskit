@@ -1479,9 +1479,8 @@ pub unsafe extern "C" fn qk_target_op_get(
 
 /// @ingroup QkTarget
 /// Tries to retrieve a ``QkGate`` based on the operation stored in an index.
-/// The user is responsible for checking whether this operation is a gate in
-/// the ``QkTarget`` via using ``qk_target_op_get``. If not, this function may
-/// return a ``QkGate_I`` in all other cases.
+/// The returned `QkGate_I` is invalid if `index` is out of bounds or the
+/// retrieved operation isn't a standard gate.
 ///
 /// @param target A pointer to the ``Target`` instance.
 /// @param index The index at which the operation is located.
