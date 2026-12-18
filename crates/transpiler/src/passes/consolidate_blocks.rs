@@ -12,12 +12,14 @@
 
 use std::cell::RefCell;
 
+use qiskit_synthesis::two_qubit_decompose::WeylDecompositionError;
 use rayon::prelude::*;
 use thread_local::ThreadLocal;
 
 use super::optimize_1q_gates_decomposition::matmul_1q;
 use hashbrown::{HashMap, HashSet};
-use nalgebra::{Matrix2, U4};
+use nalgebra::Matrix2;
+use nalgebra::U4;
 use ndarray::ArrayView2;
 use ndarray::aview2;
 use num_complex::Complex64;
@@ -27,9 +29,12 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::CircuitData;
-use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+use qiskit_circuit::circuit_data::CircuitDataError;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
+use qiskit_circuit::dag_circuit::{NodeType, PyDAGCircuit};
+use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
 use qiskit_circuit::gate_matrix::{
-    CH_GATE, CX_GATE, CY_GATE, CZ_GATE, DCX_GATE, ECR_GATE, ISWAP_GATE, ONE_QUBIT_IDENTITY,
+    CH_GATE, CX_GATE, CY_GATE, CZ_GATE, DCX_GATE, ECR_GATE, ISWAP_GATE,
 };
 use qiskit_circuit::imports::QI_OPERATOR;
 use qiskit_circuit::interner::Interned;
@@ -59,6 +64,39 @@ use crate::TranspilerError;
 /// Threshold in number of blocks to run the pass multithreaded vs serially
 /// At smaller block counts the overhead of multithreading outweighs the speedup
 const PARALLEL_THRESHOLD: usize = 50;
+
+/// Possible errors coming from the `ConsolidateBlocks` pass.
+#[derive(Debug, thiserror::Error)]
+pub enum ConsolidateBlocksError {
+    #[error("node index in run or block was not a valid operation")]
+    InvalidIndexOp,
+    #[error(transparent)]
+    DAGCircuit(#[from] DAGError),
+    #[error(transparent)]
+    Circuit(#[from] CircuitDataError),
+    #[error("Error calculating Weyl coordinates while decomposing Two Qubit Basis")]
+    Evd,
+    #[error(transparent)]
+    WeylDecomposition(#[from] WeylDecompositionError),
+    // TODO: Replace with decomposer rust native error
+    #[error(transparent)]
+    PyMatrixError(PyErr),
+}
+
+impl From<ConsolidateBlocksError> for PyErr {
+    fn from(value: ConsolidateBlocksError) -> Self {
+        match value {
+            ConsolidateBlocksError::DAGCircuit(dagcircuit_inner_error) => {
+                dagcircuit_inner_error.into()
+            }
+            ConsolidateBlocksError::Circuit(circuit_data_error) => circuit_data_error.into(),
+            ConsolidateBlocksError::InvalidIndexOp => PyIndexError::new_err(value.to_string()),
+            err @ ConsolidateBlocksError::Evd => TranspilerError::new_err(err.to_string()),
+            ConsolidateBlocksError::WeylDecomposition(err) => err.into(),
+            ConsolidateBlocksError::PyMatrixError(py_err) => py_err,
+        }
+    }
+}
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
@@ -122,7 +160,7 @@ fn get_decomposer_and_basis_gate(
         }) {
             return (
                 DecomposerType::TwoQubitControlledU(
-                    TwoQubitControlledUDecomposer::new(RXXEquivalent::Standard(gate), "ZXZ")
+                    TwoQubitControlledUDecomposer::new_inner(RXXEquivalent::Standard(gate), "ZXZ")
                         .unwrap_or_else(|_| {
                             panic!(
                                 "Error while creating TwoQubitControlledUDecomposer using a {} gate.",
@@ -244,7 +282,7 @@ fn should_substitute(
     phys_qargs: &mut PhysQargsMap,
     force_consolidate: bool,
     tol: f64,
-) -> PyResult<ConsolidateResult> {
+) -> Result<ConsolidateResult, ConsolidateBlocksError> {
     block_qargs.clear();
     if block.len() == 1 {
         let inst_node = block[0];
@@ -337,7 +375,8 @@ fn should_substitute(
                 .as_array()
                 .to_owned();
             Ok(matrix)
-        })?;
+        })
+        .map_err(ConsolidateBlocksError::PyMatrixError)?;
         let trace = matrix.diag().sum();
         let dim = matrix.nrows() as f64;
         if let Some(phase_update) = average_gate_fidelity_below_tol(trace / dim, dim, tol) {
@@ -368,7 +407,7 @@ fn should_substitute(
                             .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
                                 matrix.as_view(),
                             ))
-                            .map_err(|e| TranspilerError::new_err(format!("{:?}", e)))?,
+                            .map_err(|_| ConsolidateBlocksError::Evd)?,
                         DecomposerType::TwoQubitControlledU(decomp) => decomp
                             .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
                                 matrix.as_view(),
@@ -412,7 +451,7 @@ fn consolidation_analysis_parallel<'a>(
     qubit_map: Option<Vec<PhysicalQubit>>,
     force_consolidate: bool,
     tol: f64,
-) -> PyResult<Vec<(&'a [NodeIndex], ConsolidateResult)>> {
+) -> Result<Vec<(&'a [NodeIndex], ConsolidateResult)>, ConsolidateBlocksError> {
     let block_qargs = ThreadLocal::new();
     let phys_qargs = ThreadLocal::new();
     blocks
@@ -442,7 +481,7 @@ fn apply_consolidation(
     dag: &mut DAGCircuit,
     block: &[NodeIndex],
     consolidation: ConsolidateResult,
-) -> PyResult<()> {
+) -> Result<(), ConsolidateBlocksError> {
     match consolidation {
         ConsolidateResult::NoConsolidate => {}
         ConsolidateResult::Identity(phase_update) => {
@@ -507,15 +546,14 @@ fn py_run_consolidate_blocks(
     // trust that they come from a correct analysis (or the block/run collection might have been
     // invalidated). Rather than panicking, we should raise Python-space exceptions. We don't have
     // to check indices that are generated by trusted Rust-only methods within this function.
-    let valid_op_node = |dag: &mut DAGCircuit, index: usize| -> PyResult<NodeIndex> {
-        let index = NodeIndex::new(index);
-        match dag.dag().node_weight(index) {
-            Some(NodeType::Operation(_)) => Ok(index),
-            _ => Err(PyIndexError::new_err(
-                "node index in run or block was not a valid operation",
-            )),
-        }
-    };
+    let valid_op_node =
+        |dag: &mut DAGCircuit, index: usize| -> Result<NodeIndex, ConsolidateBlocksError> {
+            let index = NodeIndex::new(index);
+            match dag.dag().node_weight(index) {
+                Some(NodeType::Operation(_)) => Ok(index),
+                _ => Err(ConsolidateBlocksError::InvalidIndexOp),
+            }
+        };
     let blocks = match blocks {
         Some(runs) => runs
             .into_iter()
@@ -693,7 +731,7 @@ pub fn run_consolidate_blocks(
     force_consolidate: bool,
     approximation_degree: Option<f64>,
     target: Option<&Target>,
-) -> PyResult<()> {
+) -> Result<(), ConsolidateBlocksError> {
     let approximation_degree = approximation_degree.unwrap_or(1.0);
     let tol = MINIMUM_TOL.max(1. - approximation_degree);
 
