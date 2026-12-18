@@ -19,11 +19,11 @@ use thiserror::Error;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
 use qiskit_circuit::Qubit;
-use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, DuplicateWireError};
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
 use qiskit_circuit::packed_instruction::PackedOperation;
 
 use super::Direction;
-use super::emissions::{Collect, CollectError, EmitError};
+use super::emissions::{Collect, CollectError};
 use super::navigation::{
     ContentKind, WireContent, collect_at, collectors, next_on_wire, on_every_box, wires_of,
 };
@@ -34,11 +34,7 @@ pub enum AbsorbDressingError {
     #[error(transparent)]
     Collect(#[from] CollectError),
     #[error(transparent)]
-    Emit(#[from] EmitError),
-    #[error(transparent)]
     Dag(#[from] DAGError),
-    #[error(transparent)]
-    DuplicateWire(#[from] DuplicateWireError),
 }
 
 pub type Result<T> = std::result::Result<T, AbsorbDressingError>;
@@ -92,6 +88,9 @@ fn reach(
 }
 
 /// Absorb every collect's dressing into it in place.
+///
+/// **Errors** leave the circuit part-rewritten. A collect that has already taken its dressing keeps
+/// it while the gates it took are still on their wires, so the circuit holds them twice.
 pub fn absorb_dressings(dag: &mut DAGCircuit) -> Result<()> {
     on_every_box(dag, &mut absorb_in_scope)
 }
@@ -99,6 +98,9 @@ pub fn absorb_dressings(dag: &mut DAGCircuit) -> Result<()> {
 /// Absorb dressings into collects in one scope.
 ///
 /// The walk gathers every collect's dressing in composition order, then rewrites the circuit.
+/// Gathering builds the collects aside from the circuit, so it fails without touching anything. The
+/// rewrite substitutes every collect before it takes a single gate off its wire, so an error
+/// between the two leaves the gates it has already gathered in both places.
 fn absorb_in_scope(dag: &mut DAGCircuit) -> Result<()> {
     let mut gathering: Vec<(NodeIndex, Collect)> = Vec::new();
     let mut folder: HashMap<NodeIndex, (usize, Vec<Qubit>)> = HashMap::new();
@@ -261,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_dressing_composes_in_circuit_order_either_side_of_its_collect() {
+    fn test_a_right_dressing_is_the_easy_run_after_the_twirl_point() {
         let lowered = twirled(
             Dressing::Right,
             circuit(2, |b| {
@@ -271,15 +273,41 @@ mod tests {
         );
 
         let folded = dressed(&lowered);
+        assert_eq!(folded.len(), 2, "one collect on each side of the box");
         assert!(
-            folded.contains(&vec!["h".to_string()]),
-            "the gate after the entangler is the trailing collect's: {folded:?}"
+            folded[0].is_empty(),
+            "the entangler blocks the leading collect: {folded:?}"
+        );
+        assert_eq!(
+            folded[1],
+            ["h"],
+            "the gate after the entangler is the trailing collect's"
         );
         assert!(
             folded
                 .iter()
                 .all(|steps| !steps.iter().any(|name| name == "emit")),
             "no dressing takes an emit: {folded:?}"
+        );
+    }
+
+    #[test]
+    fn test_a_trailing_dressing_composes_its_steps_in_circuit_order() {
+        let lowered = twirled(
+            Dressing::Right,
+            circuit(2, |b| {
+                entangler(b, 0, 1);
+                gate(b, StandardGate::H, 0);
+                gate(b, StandardGate::X, 0);
+            }),
+        );
+
+        let folded = dressed(&lowered);
+        assert_eq!(folded.len(), 2, "one collect on each side of the box");
+        assert_eq!(
+            folded[1],
+            ["h", "x"],
+            "the trailing run composes the way it is written: {folded:?}"
         );
     }
 
