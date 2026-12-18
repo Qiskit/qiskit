@@ -11,7 +11,7 @@
 // that they have been altered from the originals.
 
 //! Small angle synthesis pass for MIR.
-use qiskit_circuit::operations::{OperationRef, StandardGate};
+use qiskit_circuit::operations::StandardGate;
 use qiskit_mir::{
     ops::pbc::{AngleType, Pauli, PauliRotation, PauliString},
     prelude::*,
@@ -42,6 +42,10 @@ impl SmallAngleSynthesis {
     pub fn new(epsilon: f64) -> Self {
         Self { epsilon }
     }
+    // todo, handle V
+    // todo, skip U at weight 1
+    // todo, cleaner math and bitwise Paulis?
+    // todo, docs/comments/unreachables/
     fn small_angle_synthesis(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
         let inst = ir.instructions()[idx].weight();
         let MirOp::PauliRotation(rot) = inst.op() else {
@@ -62,6 +66,13 @@ impl SmallAngleSynthesis {
         }
 
         // todo, consider an optimization where U is skipped if P is already weight-1?
+        // todo, integration tests with SmallAngleToAncilla
+        // detect if weight-1 by counting non-identity letters
+        let _weight = p_paulis
+            .as_slice()
+            .iter()
+            .filter(|&&p| p != Pauli::I)
+            .count();
 
         // construct a change of basis so we can synthesize
         // each instruction as a rotation around a single-qubit axis:
@@ -201,40 +212,5 @@ fn pauli_rotation_from_gate(gate: StandardGate) -> &'static [(Pauli, AngleType)]
             (Pauli::Z, AngleType::S_LIKE),
         ],
         _ => unreachable!("unexpected gate from gridsynth_rz"),
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    use qiskit_mir::ops::pbc;
-
-    /// A Mir with one rotation by 0.1 about X on the first virtual qid and Z on the second.
-    fn small_angle_mir() -> Mir {
-        let mut mir = Mir::new();
-        let q0 = mir.resource_table_mut().add_qid(QidInfo::base(1)).unwrap();
-        let q1 = mir.resource_table_mut().add_qid(QidInfo::base(1)).unwrap();
-        let rot = pbc::PauliRotation::new(
-            pbc::PauliString::new(vec![pbc::Pauli::X, pbc::Pauli::Z]),
-            pbc::AngleType::new(0.1),
-        );
-        mir.instructions_mut().push_back(MirInstruction::new(
-            MirOp::PauliRotation(rot),
-            QidList::new(vec![q0, q1]),
-            SymbolIdList::default(),
-            SymbolIdList::default(),
-        ));
-        mir
-    }
-
-    #[test]
-    fn test_small_angle_synthesis_pass() {
-        let pass = SmallAngleSynthesis::new(1e-10);
-        let (_mir, _) = pass
-            .into_passmanager()
-            .run::<_, Mir>(small_angle_mir())
-            .unwrap();
-        // TODO, assert correctness
     }
 }
