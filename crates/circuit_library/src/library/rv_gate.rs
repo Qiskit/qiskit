@@ -37,6 +37,7 @@ use qiskit_synthesis::euler_one_qubit_decomposer::{EulerBasis, EulerBasisSet, un
 use qiskit_util::complex::c64;
 #[cfg(feature = "py")]
 use qiskit_util::py::ImportOnceCell;
+#[cfg(feature = "py")]
 use smallvec::SmallVec;
 use smallvec::smallvec;
 
