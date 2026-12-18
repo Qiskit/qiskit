@@ -93,21 +93,33 @@ impl DefinedGateTemplate {
     /// The evaluator is detached because [CustomOperation::definition] hands us no interpreter
     /// token, and a C caller may have none to attach.
     ///
-    /// [None] covers every failure, since [CustomOperation::definition] has no error channel, so
-    /// an unevaluable body is indistinguishable from an `opaque` gate's missing one.  Python's
-    /// `_DefinedGate` raises `QASM2ParseError` for the same inputs.
-    fn build_definition(&self, params: &[Param]) -> Option<CircuitData> {
-        let body = self.body.as_ref()?;
-        let float_params: Vec<f64> = params
+    /// Returns `Ok(None)` for an `opaque` gate, or if any parameter isn't a float.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the body can't be evaluated with the given parameters, for example
+    /// because of a division by zero.  Python's `_DefinedGate` raises `QASM2ParseError` for the
+    /// same inputs.
+    fn build_definition(&self, params: &[Param]) -> Result<Option<CircuitData>, ParseError> {
+        let Some(body) = self.body.as_ref() else {
+            return Ok(None);
+        };
+        let Some(float_params) = params
             .iter()
             .map(|p| match p {
                 Param::Float(v) => Some(*v),
                 _ => None,
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<f64>>>()
+        else {
+            return Ok(None);
+        };
 
-        let mut circuit = CircuitData::new(None, None, Param::Float(0.0)).ok()?;
-        circuit.add_anonymous_qubits(self.num_qubits).ok()?;
+        let mut circuit = CircuitData::new(None, None, Param::Float(0.0))
+            .map_err(|err| ParseError::new(format!("failed to create circuit: {err}")))?;
+        circuit
+            .add_anonymous_qubits(self.num_qubits)
+            .map_err(|err| ParseError::new(format!("failed to add qubits: {err}")))?;
 
         for instruction in body {
             match instruction {
@@ -116,13 +128,11 @@ impl DefinedGateTemplate {
                     arguments,
                     qubits,
                 } => {
-                    let arguments: Vec<f64> = arguments
+                    let arguments = arguments
                         .iter()
-                        .map(|expr| {
-                            evaluate(expr, &float_params, ClassicalEvaluator::detached()).ok()
-                        })
-                        .collect::<Option<_>>()?;
-                    push_gate(&mut circuit, entry, &arguments, qubits).ok()?;
+                        .map(|expr| evaluate(expr, &float_params, ClassicalEvaluator::detached()))
+                        .collect::<Result<Vec<f64>, _>>()?;
+                    push_gate(&mut circuit, entry, &arguments, qubits)?;
                 }
                 BodyInstruction::Barrier { qubits } => {
                     push_standard_instruction(
@@ -130,13 +140,12 @@ impl DefinedGateTemplate {
                         StandardInstruction::Barrier(qubits.len() as u32),
                         qubits,
                         &[],
-                    )
-                    .ok()?;
+                    )?;
                 }
             }
         }
 
-        Some(circuit)
+        Ok(Some(circuit))
     }
 }
 
@@ -173,8 +182,24 @@ impl CustomOperation for DefinedGate {
         true
     }
 
-    fn definition(&self, params: &[Param]) -> Option<CircuitData> {
-        self.template.build_definition(params)
+    fn definition(
+        &self,
+        params: &[Param],
+    ) -> Result<Option<CircuitData>, Box<qiskit_circuit::operations::DynError>> {
+        // With Python available, box the error as a `QASM2ParseError` so that it reaches Python
+        // as the same exception that the Python importer raises.
+        self.template.build_definition(params).map_err(
+            |err| -> Box<qiskit_circuit::operations::DynError> {
+                #[cfg(feature = "py")]
+                {
+                    Box::new(pyo3::PyErr::from(err))
+                }
+                #[cfg(not(feature = "py"))]
+                {
+                    Box::new(err)
+                }
+            },
+        )
     }
 }
 
@@ -607,6 +632,7 @@ mod tests {
         assert_eq!(custom.name(), "my_rz");
         let definition = custom
             .definition(&[Param::Float(std::f64::consts::PI / 4.0)])
+            .expect("my_rz's definition should build")
             .expect("my_rz has a known definition");
         assert_eq!(definition.data().len(), 1);
         assert!(matches!(
@@ -715,7 +741,10 @@ mod tests {
         };
         assert_eq!(outer.name(), "double_h");
 
-        let outer_definition = outer.definition(&[]).expect("double_h has a definition");
+        let outer_definition = outer
+            .definition(&[])
+            .expect("double_h's definition should build")
+            .expect("double_h has a definition");
         assert_eq!(outer_definition.data().len(), 2);
         for instruction in outer_definition.data() {
             let OperationRef::CustomOperation(inner) = instruction.op.view() else {
@@ -723,7 +752,10 @@ mod tests {
             };
             assert_eq!(inner.name(), "my_h");
 
-            let inner_definition = inner.definition(&[]).expect("my_h has a definition");
+            let inner_definition = inner
+                .definition(&[])
+                .expect("my_h's definition should build")
+                .expect("my_h has a definition");
             assert_eq!(inner_definition.data().len(), 1);
             assert!(matches!(
                 inner_definition.data()[0].op.view(),
@@ -739,7 +771,25 @@ mod tests {
             panic!("expected a custom operation");
         };
         assert_eq!(custom.name(), "black_box");
-        assert!(custom.definition(&[]).is_none());
+        assert!(matches!(custom.definition(&[]), Ok(None)));
+    }
+
+    #[test]
+    fn invalid_arithmetic_in_definition_is_an_error() {
+        let circuit =
+            build("qreg q[1];\ngate g(a) qq { U(a / (a - a), 0.0, 0.0) qq; }\ng(1.0) q[0];\n");
+        let OperationRef::CustomOperation(custom) = circuit.data()[0].op.view() else {
+            panic!("expected a custom operation");
+        };
+        let Err(err) = custom.definition(circuit.data()[0].params_view()) else {
+            panic!("expected the definition to fail");
+        };
+        // With Python available the error is a `QASM2ParseError`, which can't be formatted without
+        // an interpreter, so only check its type.
+        #[cfg(feature = "py")]
+        assert!(err.is::<pyo3::PyErr>());
+        #[cfg(not(feature = "py"))]
+        assert!(err.to_string().contains("cannot divide by zero"), "{err}");
     }
 
     /// Custom instructions aren't supported yet, so must be refused, not mis-resolved.

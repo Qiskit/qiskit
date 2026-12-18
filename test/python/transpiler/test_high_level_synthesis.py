@@ -54,6 +54,7 @@ from qiskit.circuit.library import (
     QAOAAnsatz,
     GlobalPhaseGate,
     MultiplierGate,
+    RVGate,
 )
 from qiskit.circuit.library import LinearFunction, PauliEvolutionGate
 from qiskit.quantum_info import (
@@ -329,6 +330,18 @@ class GlobalPhaseGatePlugin(HighLevelSynthesisPlugin):
         decomposition = QuantumCircuit(1)
         decomposition.global_phase = high_level_object.params[0]
         return decomposition
+
+
+class RecordingPlugin(HighLevelSynthesisPlugin):
+    """Plugin that records the objects it receives and returns their definitions."""
+
+    def __init__(self):
+        self.received = []
+
+    def run(self, high_level_object, coupling_map=None, target=None, qubits=None, **options):
+        """Record the object and return its definition."""
+        self.received.append(high_level_object)
+        return high_level_object.definition
 
 
 @ddt
@@ -743,6 +756,25 @@ class TestHighLevelSynthesisInterface(QiskitTestCase):
         pm = PassManager([HighLevelSynthesis(basis_gates=["PauliEvolution"])])
         qct = pm.run(qc)
         self.assertEqual(qct.count_ops()["PauliEvolution"], 2)
+
+    def test_plugin_receives_rust_operation(self):
+        """Test that a plugin receives a Rust-backed gate as its full Python object."""
+        plugin = RecordingPlugin()
+        hls_pass = HighLevelSynthesis(hls_config=HLSConfig(rv=[plugin]), basis_gates=["rz", "ry"])
+        qc = QuantumCircuit(1)
+        qc.append(RVGate(0.1, 0.2, 0.3, basis="ZYZ", label="rv"), [0])
+        # Since the plugin will be called from rust, this will trigger
+        # the `create_py_op` function from the extracted Rust-side rv-gate.
+        transpiled = hls_pass(qc)
+
+        self.assertEqual(len(plugin.received), 1)
+        gate = plugin.received[0]
+        self.assertIsInstance(gate, RVGate)
+        self.assertEqual(gate.params, [0.1, 0.2, 0.3])
+        self.assertEqual(gate.label, "rv")
+        self.assertEqual(gate._decomposer.basis, "ZYZ")
+        self.assertEqual(set(transpiled.count_ops()), {"rz", "ry"})
+        self.assertEqual(Operator(transpiled), Operator(qc))
 
     def test_track_global_phase(self):
         """Test that high-level-synthesis keeps track of the global phases."""

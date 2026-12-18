@@ -209,14 +209,18 @@ impl CustomOperation for CustomOp {
         NonZero::new(num_ctrl_qubits)
     }
 
-    fn definition(&self, params: &[Param]) -> Option<CircuitData> {
+    fn definition(
+        &self,
+        params: &[Param],
+    ) -> Result<Option<CircuitData>, Box<qiskit_circuit::operations::DynError>> {
         let params: Vec<*const Param> = params.iter().map(|obj| obj as *const Param).collect();
         let definition = unsafe { (({ &*self.v_table }).definition)(self.orig, params.as_ptr()) };
+        // The C vtable has no error channel, so a null pointer always means "no definition".
         if definition.is_null() {
-            return None;
+            return Ok(None);
         }
         let circ = unsafe { CircuitData::steal(definition) };
-        Some(*circ)
+        Ok(Some(*circ))
     }
 
     fn label(&self) -> Option<&str> {
@@ -606,6 +610,11 @@ pub unsafe extern "C" fn qk_custom_operation_free(data: *mut BoxedCustomOperatio
 /// | ``eq``               | `const void *`, `const void *` | `bool`        | ``QkCustomOpSlot_Eq``              |    No    | Pointer comparison  |
 /// | ``clone``            | `const void *`                 | `void *`      | ``QkCustomOpSlot_Clone``           |    No    |     pointer alias   |
 /// | ``delete``           | `void *`                       | `void`        | ``QkCustomOpSlot_Delete``          |    No    |       no-op         |
+///
+/// A unitary operation must have a matrix, but the C API has no slot for a matrix yet.
+/// A custom operation whose ``is_unitary`` slot returns ``true`` (the default) therefore
+/// has no matrix, and any request for its matrix fails. Until matrix support is added, give
+/// each unitary operation a ``definition`` slot so that the transpiler can synthesize it.
 ///
 /// Each function will be seen as a `void` pointer to Rust and will be transmuted
 /// to a function pointer of the correct signature.

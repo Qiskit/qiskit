@@ -16,6 +16,7 @@ import math
 import numpy
 from qiskit.circuit.gate import Gate
 from qiskit.circuit.exceptions import CircuitError
+from qiskit._accelerate.circuit_library.library import rv_gate
 
 
 class RVGate(Gate):
@@ -73,6 +74,13 @@ class RVGate(Gate):
 
         super().__init__("rv", 1, [v_x, v_y, v_z], label=label)
         self._decomposer = OneQubitEulerDecomposer(basis=basis)
+
+    @property
+    def _rust_operation(self):
+        # The native Rust representation of this gate, used when it's added to a circuit. It's
+        # rebuilt from the Python state on every access, so this object stays the single source
+        # of truth (and remains picklable). The params and label are read separately.
+        return rv_gate(self._decomposer.basis)
 
     def _define(self):
         try:

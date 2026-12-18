@@ -13,8 +13,6 @@
 """Parity tests between the native OpenQASM 2 importer, reached through the C API, and the
 Python-space bytecode interpreter behind :func:`qiskit.qasm2.loads`."""
 
-import unittest
-
 import ddt
 
 import qiskit.qasm2
@@ -72,9 +70,8 @@ class TestQasm2CParity(QiskitTestCase):
         self.assertEqual(circuit.data[0].operation.name, "id")
 
     @ddt.idata(DEFINED_GATE_PROGRAMS)
-    @unittest.expectedFailure
     def test_defined_gates_agree_on_structure_and_unitary(self, body):
-        """`gate` declarations cannot round-trip through the C API yet; see #17389."""
+        """`gate` declarations from the C API match the Python importer in structure and unitary."""
         program = HEADER + body
         from_python = qiskit.qasm2.loads(program)
         from_c = ffi.load_qasm2_from_c(program)
