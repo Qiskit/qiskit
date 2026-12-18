@@ -39,6 +39,11 @@ from qiskit._accelerate.high_level_synthesis import (
 from .plugin import HighLevelSynthesisPluginManager
 
 
+def _default_plugin_evaluation_fn(qc) -> int:
+    """Default evaluation function returning the size of the quantum circuit."""
+    return qc.size()
+
+
 class HLSConfig:
     """The high-level-synthesis config allows to specify a list of "methods" used by
     :class:`~.HighLevelSynthesis` transformation pass to synthesize different types
@@ -113,7 +118,7 @@ class HLSConfig:
         self.use_default_on_unspecified = use_default_on_unspecified
         self.plugin_selection = plugin_selection
         self.plugin_evaluation_fn = (
-            plugin_evaluation_fn if plugin_evaluation_fn is not None else lambda qc: qc.size()
+            plugin_evaluation_fn if plugin_evaluation_fn is not None else _default_plugin_evaluation_fn
         )
         self.methods = {}
 
