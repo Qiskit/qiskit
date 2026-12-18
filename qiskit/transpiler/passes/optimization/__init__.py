@@ -46,6 +46,7 @@ from .litinski_transformation import LitinskiTransformation
 from .light_cone import LightCone
 from .substitute_pi4_rotations import SubstitutePi4Rotations
 from .convert_to_pauli_rotations import ConvertToPauliRotations
+from .resynthesize_block_pairs import ResynthesizeBlockPairs
 
 __all__ = [
     "Collect1qRuns",
@@ -78,6 +79,7 @@ __all__ = [
     "RemoveIdentityEquivalent",
     "RemoveResetInZeroState",
     "ResetAfterMeasureSimplification",
+    "ResynthesizeBlockPairs",
     "Split2QUnitaries",
     "SubstitutePi4Rotations",
     "TemplateOptimization",

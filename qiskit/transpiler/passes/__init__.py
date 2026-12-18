@@ -96,6 +96,7 @@ Optimizations
    RemoveIdentityEquivalent
    RemoveResetInZeroState
    ResetAfterMeasureSimplification
+   ResynthesizeBlockPairs
    Split2QUnitaries
    SubstitutePi4Rotations
    TemplateOptimization
