@@ -2470,10 +2470,7 @@ mod test_custom_operations {
     impl_static_operation!(CustomH; "h", 1, 0, 0, false);
 
     impl CustomOperation for CustomH {
-        fn definition(
-            &self,
-            _params: &[Param],
-        ) -> Result<Option<CircuitData>, Box<DynError + Sync + Send>> {
+        fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
             Ok(Some(CircuitData::from_standard_gates(
                 1,
                 [(StandardGate::H, smallvec![], smallvec![Qubit(0)])],
@@ -2567,10 +2564,7 @@ mod test_custom_operations {
             false
         }
 
-        fn inverse(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<PartialInstruction>, Box<dyn std::error::Error + 'static>> {
+        fn inverse(&self, params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
             match params {
                 [] => Ok(Some(PartialInstruction::new(
                     PackedOperation::from_custom_operation(Box::new(Self)),
