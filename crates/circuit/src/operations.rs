@@ -2462,11 +2462,10 @@ impl From<Box<dyn CustomOperation>> for BoxedCustomOperation {
     }
 }
 
-/// Python-side carrier for a `dyn CustomOperation`.
+/// The Rust operation inside a `GateFromRust` or `InstructionFromRust`.
 ///
-/// This only holds the operation itself. The parameters and label belong to the Python
-/// `GateFromRust` / `InstructionFromRust` wrapper, which is the single source of truth for
-/// them, and are passed in to the methods that need them.
+/// This holds only the operation. The parameters and label belong to the Python object
+/// that contains it, and are passed to the methods that need them.
 #[cfg(feature = "py")]
 #[pyclass(
     name = "GenericRustOperation",
