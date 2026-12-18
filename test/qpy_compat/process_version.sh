@@ -20,7 +20,7 @@ function usage {
 }
 
 python="python"
-while getopts "p:" opt; do 
+while getopts "p:" opt; do
     case "$opt" in
         p)
             python="$OPTARG"
@@ -74,4 +74,8 @@ else
 fi
 echo "Loading qpy files from $version with dev Qiskit"
 "$python" "${our_dir}/test_qpy.py" load --version="$version"
+echo "Loading qpy files from $version with dev Qiskit from C"
+for filename in *.qpy ; do
+    "${our_dir}/test_qpy" "$version" "$filename"
+done
 popd
