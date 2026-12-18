@@ -282,7 +282,12 @@ class Gate(Instruction):
 
 
 class GateFromRust(Gate):
-    """Opaque unitary gate implemented in Rust"""
+    """A container for a gate implemented in Rust.
+
+    Circuits built outside of Python, for example with the C API, can contain gates that have no
+    Python class. When you access one of these gates from Python, it is a :class:`GateFromRust`.
+    A pickled :class:`GateFromRust` unpickles as a plain :class:`.Gate`.
+    """
 
     # Native instance of the gate originating from Rust
     _rust_operation = None

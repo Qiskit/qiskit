@@ -560,7 +560,13 @@ class Instruction(Operation):
 
 
 class InstructionFromRust(Instruction):
-    """Opaque non-unitary operation implemented in Rust"""
+    """A container for a non-unitary instruction implemented in Rust.
+
+    Circuits built outside of Python, for example with the C API, can contain instructions that
+    have no Python class. When you access one of these instructions from Python, it is an
+    :class:`InstructionFromRust`. A pickled :class:`InstructionFromRust` unpickles as a plain
+    :class:`.Instruction`.
+    """
 
     # Native instance of the instruction originating from Rust
     _rust_operation = None
