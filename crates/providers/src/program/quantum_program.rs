@@ -23,21 +23,32 @@ use super::program_function::{
 use crate::data_tree::DataTree;
 use crate::tensor::{Tensor, TensorType};
 
+/// The underlying index type of a [`FunctionId`].
+///
+/// A program has at most [`FunctionIdType::MAX`] functions.
+pub type FunctionIdType = u32;
+
 /// The identity of one function within a [`QuantumProgram`].
 ///
 /// An index is meaningful only against the program that issued it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FunctionId(u32);
+pub struct FunctionId(FunctionIdType);
 
 impl FunctionId {
     /// Return the id of the function at `index` in definition order.
     pub fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("a function id fits in a u32"))
+        Self(FunctionIdType::try_from(index).expect("a function id fits in a FunctionIdType"))
     }
 
     /// Return the underlying index, for use as a dense array subscript.
     pub fn index(self) -> usize {
         self.0 as usize
+    }
+}
+
+impl From<FunctionId> for FunctionIdType {
+    fn from(id: FunctionId) -> Self {
+        id.0
     }
 }
 
@@ -223,6 +234,8 @@ impl QuantumProgram {
         let Some(function) = functions.last() else {
             return Err(ProgramError::NoFunctions);
         };
+        FunctionIdType::try_from(functions.len())
+            .expect("a program has at most FunctionIdType::MAX functions");
 
         let leaves = input_structure.leaf_count();
         let parameters = function.parameters().len();

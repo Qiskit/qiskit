@@ -40,7 +40,7 @@ pub use data_tree::{
 };
 pub use ops::{BoxedOpError, BoxedProgramOp, Constant, ErasedProgramOp, ProgramOp};
 pub use program::{
-    FunctionError, FunctionEvalError, FunctionId, InstructionId, InstructionRef, InstructionRole,
-    InstructionView, MAX_NDIM, ProgramError, ProgramEvalError, ProgramFunction, QuantumProgram,
-    ResolveError, Signature, Value, resolve,
+    FunctionError, FunctionEvalError, FunctionId, FunctionIdType, InstructionId, InstructionIdType,
+    InstructionRef, InstructionRole, InstructionView, MAX_NDIM, ProgramError, ProgramEvalError,
+    ProgramFunction, QuantumProgram, ResolveError, Signature, Slot, Value, resolve,
 };
