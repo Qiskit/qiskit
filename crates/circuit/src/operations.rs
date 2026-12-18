@@ -2267,17 +2267,17 @@ impl Operation for Store {
 /// # Python conversion
 ///
 /// With this crate's `py` feature enabled, the trait has two additional methods,
-/// [`CustomOperation::create_py_op`] and [`CustomOperation::py_type`], which control how the
-/// operation is exposed to Python. Both have default implementations, so most implementors
-/// don't need to do anything.
+/// `create_py_op` and `py_type`, which control how the operation is exposed to Python. Both
+/// have default implementations, so most implementors don't need to do anything.
 ///
 /// If you override them:
 /// - Override both or neither. `py_type` must return the class of the objects that
-///   `create_py_op` builds, or Rust-side `isinstance` checks will disagree with the objects
+///   `create_py_op` builds, or Rust-side `isinstance` checks disagree with the objects
 ///   Python sees.
 /// - Gate the overrides on a feature of your own crate that enables `qiskit-circuit/py`
-///   (e.g. `py = ["dep:pyo3", "qiskit-circuit/py"]`). Because Cargo unifies features,
-///   `qiskit-circuit/py` may still be enabled by another crate while your feature is off. In
+///   (for example, `py = ["dep:pyo3", "qiskit-circuit/py"]`). Because Cargo unifies features,
+///   `qiskit-circuit/py` might still be enabled by another crate while your feature is off. In
+///   that case, your operation uses the default implementations.
 pub trait CustomOperation:
     Operation + Any + Debug + Send + Sync + DynEq + DynClone + CloneBox
 {
