@@ -17,7 +17,9 @@ from unittest.mock import patch
 
 from ddt import data, ddt
 
+from qiskit.circuit import QuantumCircuit
 from qiskit.transpiler import PassManager, StagedPassManager
+from qiskit.transpiler.basepasses import AnalysisPass
 from qiskit.transpiler.exceptions import TranspilerError
 from qiskit.transpiler.passes import Optimize1qGates, Depth, BasicSwap, BasisTranslator
 from qiskit.circuit.library.standard_gates.equivalence_library import (
@@ -156,3 +158,15 @@ class TestStagedPassManager(QiskitTestCase):
         with patch(mock_target, spec=True) as mock:
             _ = spm[0]
             mock.assert_called_once()
+
+    def test_run_initial_property_set(self):
+        """The initial property set is visible to passes in stages. See #17848."""
+        seen = []
+
+        class Reader(AnalysisPass):
+            def run(self, dag):
+                seen.append(self.property_set["seed_value"])
+
+        spm = StagedPassManager(stages=["init"], init=PassManager([Reader()]))
+        spm.run(QuantumCircuit(1), property_set={"seed_value": 7})
+        self.assertEqual(seen, [7])
