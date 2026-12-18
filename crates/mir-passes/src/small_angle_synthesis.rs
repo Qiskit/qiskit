@@ -108,25 +108,9 @@ impl SmallAngleSynthesis {
         let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
         let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
 
-        // todo, push directly into ir instead of a temporary Vec?
-        // todo, actually perform the change of basis V
-        let mut g_sequence = Vec::new();
-        for inst in circuit_res.data() {
-            let OperationRef::StandardGate(gate) = inst.op.view() else {
-                unreachable!()
-            };
-            match gate {
-                StandardGate::T => g_sequence.push((Pauli::Z, AngleType::T_LIKE)),
-                StandardGate::S => g_sequence.push((Pauli::Z, AngleType::S_LIKE)),
-                StandardGate::X => g_sequence.push((Pauli::X, AngleType::PAULI_LIKE)),
-                StandardGate::H => g_sequence.extend([
-                    (Pauli::Z, AngleType::S_LIKE),
-                    (Pauli::X, AngleType::S_LIKE),
-                    (Pauli::Z, AngleType::S_LIKE),
-                ]),
-                _ => unreachable!("unexpected gate from gridsynth_rz"),
-            }
-        }
+        let g_sequence = circuit_res
+            .iter()
+            .map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()));
 
         // shorthand constructor
         let rotation = |paulis, angle| {
@@ -143,8 +127,9 @@ impl SmallAngleSynthesis {
                 .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
 
             // todo, how should this be handled?
+            // todo, actually perform the change of basis V
             // padded with Id, so written with respect to the full qid
-            for (g_pauli, g_angle) in g_sequence {
+            for &(g_pauli, g_angle) in g_sequence.flatten() {
                 let mut padded_g = vec![Pauli::I; u_paulis.len()];
                 padded_g[k] = g_pauli;
                 let padded_g = PauliString::new(padded_g);
@@ -163,7 +148,7 @@ impl SmallAngleSynthesis {
         // todo, edge cases on angle-phi (?)
         // finally, update the original instruction's angle
         let clifford_remainder = AngleType::new(angle.get() - phi.get());
-        if clifford_remainder.get() == 0.0 {
+        if clifford_remainder == AngleType::ZERO {
             ir.instructions_mut().remove(idx);
         } else {
             let MirOp::PauliRotation(rot) = ir.instructions_mut()[idx].weight_mut().op_mut() else {
@@ -201,6 +186,21 @@ impl StaticPass<Mir> for SmallAngleSynthesis {
 
         ctx.ir_modified = modified;
         Ok(ir)
+    }
+}
+
+// todo, return PauliRotation instead of (Pauli, AngleType)?
+fn pauli_rotation_from_gate(gate: StandardGate) -> &'static [(Pauli, AngleType)] {
+    match gate {
+        StandardGate::T => &[(Pauli::Z, AngleType::T_LIKE)],
+        StandardGate::S => &[(Pauli::Z, AngleType::S_LIKE)],
+        StandardGate::X => &[(Pauli::X, AngleType::PAULI_LIKE)],
+        StandardGate::H => &[
+            (Pauli::Z, AngleType::S_LIKE),
+            (Pauli::X, AngleType::S_LIKE),
+            (Pauli::Z, AngleType::S_LIKE),
+        ],
+        _ => unreachable!("unexpected gate from gridsynth_rz"),
     }
 }
 
