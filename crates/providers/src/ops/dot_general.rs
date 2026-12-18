@@ -1082,9 +1082,9 @@ mod test {
     #[test]
     fn test_a_function_checks_and_evaluates_the_op() {
         let mut f = ProgramFunction::new();
-        let a = f.add_parameter(ty(DType::F64, &[5, 1, 2, 2]));
-        let b = f.add_parameter(ty(DType::F64, &[1, 7, 2, 2]));
-        let c = f.add_parameter(ty(DType::F64, &[4, 7, 2, 2]));
+        let a = f.add_parameter(ty(DType::F64, &[5, 1, 2, 2])).unwrap();
+        let b = f.add_parameter(ty(DType::F64, &[1, 7, 2, 2])).unwrap();
+        let c = f.add_parameter(ty(DType::F64, &[4, 7, 2, 2])).unwrap();
         let pairwise = dims(&[3], &[2], &[0, 1], &[0, 1]);
 
         // Broadcasting batch axes: accepted, with the inferred type.
@@ -1117,11 +1117,13 @@ mod test {
         // The number of matrices on the left is only bounded, and there is one matrix on the right,
         // with a batch axis of size 1. The op is accepted, and the result is bounded too.
         let mut f = ProgramFunction::new();
-        let a = f.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![bounded, two, two],
-        });
-        let b = f.add_parameter(ty(DType::F64, &[1, 2, 2]));
+        let a = f
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![bounded, two, two],
+            })
+            .unwrap();
+        let b = f.add_parameter(ty(DType::F64, &[1, 2, 2])).unwrap();
         let out = f.add_op(DotGeneral(pairwise.clone()), &[a, b]).unwrap()[0];
         assert_eq!(f.type_of(out).unwrap().shape, vec![bounded, two, two]);
 
@@ -1141,11 +1143,13 @@ mod test {
 
         // A bounded axis against a fixed size other than 1 is refused when the op is added.
         let mut g = ProgramFunction::new();
-        let a = g.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![bounded, two, two],
-        });
-        let b = g.add_parameter(ty(DType::F64, &[5, 2, 2]));
+        let a = g
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![bounded, two, two],
+            })
+            .unwrap();
+        let b = g.add_parameter(ty(DType::F64, &[5, 2, 2])).unwrap();
         assert!(g.add_op(DotGeneral(pairwise), &[a, b]).is_err());
     }
 

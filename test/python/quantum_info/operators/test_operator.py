@@ -16,6 +16,7 @@
 import unittest
 import logging
 import copy
+import itertools
 
 from test import combine
 import numpy as np
@@ -1305,14 +1306,81 @@ class TestOperator(OperatorTestCase):
         op = Operator(
             np.array(range(24 * 30)).reshape((24, 30)), input_dims=(6, 5), output_dims=(2, 3, 4)
         )
+        # The output subsystem k of the result is the output subsystem perm[k] of op.
         op2 = op.apply_permutation([1, 2, 0], front=False)
-        self.assertEqual(op2.output_dims(), (4, 2, 3))
+        self.assertEqual(op2.output_dims(), (3, 4, 2))
 
         op = Operator(
             np.array(range(24 * 30)).reshape((30, 24)), input_dims=(2, 3, 4), output_dims=(6, 5)
         )
+        # The input subsystem k of the result is the input subsystem argsort(perm)[k] of op.
         op2 = op.apply_permutation([2, 0, 1], front=True)
-        self.assertEqual(op2.input_dims(), (4, 2, 3))
+        self.assertEqual(op2.input_dims(), (3, 4, 2))
+
+    @staticmethod
+    def _subsystem_permutation_matrix(dims, perm):
+        """Return the matrix of the permutation that moves the subsystem ``perm[k]`` of a
+        space with the (little-endian) subsystem dimensions ``dims`` to position ``k``,
+        together with the subsystem dimensions of the permuted space."""
+        new_dims = tuple(dims[p] for p in perm)
+
+        def index(digits, dims):
+            return sum(d * int(np.prod(dims[:i])) for i, d in enumerate(digits))
+
+        mat = np.zeros((int(np.prod(dims)), int(np.prod(dims))))
+        for digits in itertools.product(*(range(d) for d in dims)):
+            new_digits = tuple(digits[p] for p in perm)
+            mat[index(new_digits, new_dims), index(digits, dims)] = 1
+        return mat, new_dims
+
+    def test_apply_permutation_matches_permutation_gate(self):
+        """Test that the permutation matrix used below agrees with PermutationGate on qubits."""
+        for perm in itertools.permutations(range(4)):
+            with self.subTest(perm=perm):
+                mat, _ = self._subsystem_permutation_matrix((2, 2, 2, 2), list(perm))
+                assert_allclose(mat, Operator(PermutationGate(list(perm))).data)
+
+    @combine(dims=((2, 2, 3), (3, 2, 2), (2, 3, 4), (2, 3, 4, 5), (3, 2, 2, 3)))
+    def test_apply_permutation_mixed_dims(self, dims):
+        """Test applying permutations to operators with heterogeneous subsystem dimensions,
+        comparing against explicit permutation matrices."""
+        rng = np.random.default_rng(1234)
+        dim = int(np.prod(dims))
+        for perm in map(list, itertools.permutations(range(len(dims)))):
+            with self.subTest(perm=perm):
+                # [P][O]: the output subsystems are permuted.
+                op = Operator(rng.normal(size=(dim, 3)), input_dims=(3,), output_dims=dims)
+                mat, new_dims = self._subsystem_permutation_matrix(dims, perm)
+                expected = Operator(mat @ op.data, input_dims=(3,), output_dims=new_dims)
+                self.assertEqual(op.apply_permutation(perm, front=False), expected)
+
+                # [O][P]: P maps the new input space onto the original input space.
+                op = Operator(rng.normal(size=(3, dim)), input_dims=dims, output_dims=(3,))
+                inv_perm = list(np.argsort(perm))
+                new_dims = tuple(dims[p] for p in inv_perm)
+                mat, _ = self._subsystem_permutation_matrix(new_dims, perm)
+                expected = Operator(op.data @ mat, input_dims=new_dims, output_dims=(3,))
+                self.assertEqual(op.apply_permutation(perm, front=True), expected)
+
+    @combine(perm=([0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]))
+    def test_apply_permutation_conjugation_mixed_dims(self, perm):
+        """Test that conjugating a tensor product of subsystems with different dimensions by a
+        permutation reorders the tensor factors."""
+        rng = np.random.default_rng(5678)
+        factors = [
+            Operator(
+                rng.normal(size=(d, d)) + 1j * rng.normal(size=(d, d)),
+                input_dims=(d,),
+                output_dims=(d,),
+            )
+            for d in (2, 3, 4)
+        ]
+        op = factors[0].expand(factors[1]).expand(factors[2])
+        expected = factors[perm[0]].expand(factors[perm[1]]).expand(factors[perm[2]])
+        actual = op.apply_permutation(perm, front=False).apply_permutation(
+            list(np.argsort(perm)), front=True
+        )
+        self.assertEqual(actual, expected)
 
     def test_equality_with_ancillas(self):
         """Check correctness of the equal_with_ancillas method."""

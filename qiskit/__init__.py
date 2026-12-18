@@ -104,6 +104,7 @@ sys.modules["qiskit._accelerate.synthesis"] = _accelerate.synthesis
 sys.modules["qiskit._accelerate.synthesis.permutation"] = _accelerate.synthesis.permutation
 sys.modules["qiskit._accelerate.synthesis.linear"] = _accelerate.synthesis.linear
 sys.modules["qiskit._accelerate.synthesis.clifford"] = _accelerate.synthesis.clifford
+sys.modules["qiskit._accelerate.synthesis.cnotdihedral"] = _accelerate.synthesis.cnotdihedral
 sys.modules["qiskit._accelerate.barrier_before_final_measurement"] = (
     _accelerate.barrier_before_final_measurement
 )
@@ -154,7 +155,7 @@ sys.modules["qiskit._accelerate.convert_to_pauli_rotations"] = (
 sys.modules["qiskit._accelerate.passmanager"] = _accelerate.passmanager
 sys.modules["qiskit._accelerate.mir"] = _accelerate.mir
 sys.modules["qiskit._accelerate.mir_passes"] = _accelerate.mir_passes
-sys.modules["qiskit._accelerate.quantum_program"] = _accelerate.quantum_program
+sys.modules["qiskit._accelerate.program"] = _accelerate.program
 
 
 from qiskit.exceptions import QiskitError, MissingOptionalLibraryError

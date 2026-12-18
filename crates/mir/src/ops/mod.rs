@@ -19,43 +19,16 @@ pub mod pbc;
 use std::any::Any;
 use std::fmt::{self, Debug};
 
+use dyn_clone::DynClone;
+use qiskit_util::dyn_types::DynEq;
+
 use crate::instruction::{InstructionVerificationError, MirInstruction};
-use crate::ops::custom_traits::{ClonableOp, ComparableOp};
-use crate::ops::pbc::{PauliMeasure, PauliRotation, PauliString};
+use crate::ops::pbc::{PauliMeasure, PauliRotation};
 use crate::qid::ResourceTable;
 use crate::symbol_table::SymbolTable;
 
-/// Helper traits that allow for the implementation of non dyn-compatible traits
-/// for [`MirCustomOp`]. Namely [`PartialEq`] and [`Clone`].
-mod custom_traits {
-    use super::MirCustomOp;
-
-    pub trait ComparableOp {
-        fn rich_eq(&self, other: &dyn MirCustomOp) -> bool;
-    }
-
-    impl<Op: PartialEq + MirCustomOp> ComparableOp for Op {
-        fn rich_eq(&self, other: &dyn MirCustomOp) -> bool {
-            let Some(other) = other.downcast_ref() else {
-                return false;
-            };
-            self.eq(other)
-        }
-    }
-
-    pub trait ClonableOp {
-        fn clone_dyn(&self) -> Box<dyn MirCustomOp>;
-    }
-
-    impl<Op: Clone + MirCustomOp> ClonableOp for Op {
-        fn clone_dyn(&self) -> Box<dyn MirCustomOp> {
-            Box::new(self.clone())
-        }
-    }
-}
-
 /// Trait that defines the interface for custom operations in Qiskit MIR.
-pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
+pub trait MirCustomOp: Any + Debug + Send + Sync + DynEq + DynClone {
     /// Namespace of the operation (e.g., "bicycle", "surface")
     fn namespace(&self) -> &str;
 
@@ -79,27 +52,6 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
         format!("{}.{}", self.namespace(), self.name())
     }
 
-    /// Computes the Clifford action on a Pauli string: P |-> U P U^dagger
-    fn transform_pauli(&self, _pauli: &PauliString) -> Option<PauliString> {
-        None
-    }
-
-    /// Checks if this operation commutes with a given Pauli operator
-    fn commutes_with_pauli(&self, _pauli: &PauliString) -> Option<bool> {
-        None
-    }
-
-    /// Decomposes this high-level custom op into native MIR instructions
-    /// (e.g., sequences of PauliRotation and PauliMeasure operations)
-    fn decompose(
-        &self,
-        _instruction: &MirInstruction,
-        _resources: &mut ResourceTable,
-        _symbols: &mut SymbolTable,
-    ) -> Option<Vec<MirInstruction>> {
-        None
-    }
-
     /// Formats the op when printing MIR; defaults to the full name, override to add parameters
     fn fmt_op(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.full_name())
@@ -113,15 +65,11 @@ pub trait MirCustomOp: Any + Debug + Send + Sync + ComparableOp + ClonableOp {
 
 impl PartialEq for dyn MirCustomOp {
     fn eq(&self, other: &Self) -> bool {
-        ComparableOp::rich_eq(self, other)
+        self.dyn_eq(other)
     }
 }
 
-impl Clone for Box<dyn MirCustomOp> {
-    fn clone(&self) -> Self {
-        self.clone_dyn()
-    }
-}
+dyn_clone::clone_trait_object!(MirCustomOp);
 
 impl fmt::Display for dyn MirCustomOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -204,8 +152,8 @@ impl fmt::Display for MirOp {
         match self {
             MirOp::PauliRotation(rotation) => write!(f, "{rotation}"),
             MirOp::PauliMeasure(measurement) => write!(f, "{measurement}"),
-            MirOp::CustomOperation(op) => write!(f, "{op}"),
             MirOp::BoolNot => write!(f, "BoolNot()"),
+            MirOp::CustomOperation(op) => write!(f, "{op}"),
         }
     }
 }
@@ -237,8 +185,6 @@ mod tests {
 pub(crate) mod test_custom_operations {
     use super::*;
     use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
-    use crate::qid::{QidInfo, QidList, QidSpace};
-    use crate::symbol_table::{Symbol, SymbolIdList, SymbolType};
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct CustomPauliRotation(pub PauliRotation);
@@ -305,20 +251,6 @@ pub(crate) mod test_custom_operations {
                 });
             }
             Ok(())
-        }
-
-        fn decompose(
-            &self,
-            instruction: &MirInstruction,
-            _resources: &mut ResourceTable,
-            _symbols: &mut SymbolTable,
-        ) -> Option<Vec<MirInstruction>> {
-            Some(vec![MirInstruction::new(
-                MirOp::PauliMeasure(self.0.clone()),
-                instruction.qids().clone(),
-                SymbolIdList::default(),
-                instruction.returns().clone(),
-            )])
         }
     }
 
@@ -440,39 +372,6 @@ pub(crate) mod test_custom_operations {
             cloned.downcast_ref::<CustomPauliRotation>(),
             rotation_boxed.downcast_ref::<CustomPauliRotation>()
         );
-    }
-
-    #[test]
-    fn test_decompose_pauli_measure_keeps_returns() {
-        let mut resources = ResourceTable::new(QidSpace::Virtual);
-        let mut symbols = SymbolTable::default();
-        let qids: Vec<_> = (0..2)
-            .map(|_| resources.add_qid(QidInfo::base(1)).unwrap())
-            .collect();
-        let result = symbols
-            .add(Symbol::new("c0".to_string(), SymbolType::Bool))
-            .unwrap();
-
-        let pbc_meas = measure(vec![Pauli::Z, Pauli::Z]);
-        let custom = CustomPauliMeasure(pbc_meas.clone());
-        let instruction = MirInstruction::new(
-            MirOp::CustomOperation(Box::new(custom.clone())),
-            QidList::new(qids),
-            SymbolIdList::default(),
-            SymbolIdList::new(vec![result]),
-        );
-
-        let lowered = custom
-            .decompose(&instruction, &mut resources, &mut symbols)
-            .expect("the op should decompose");
-
-        // Lowers to the single native measurement on the same qids, keeping the classical
-        // result of the original instruction, and the lowered instruction verifies.
-        assert_eq!(lowered.len(), 1);
-        assert_eq!(lowered[0].op(), &MirOp::PauliMeasure(pbc_meas));
-        assert_eq!(lowered[0].qids(), instruction.qids());
-        assert_eq!(lowered[0].returns(), instruction.returns());
-        assert!(lowered[0].verify(&resources, &symbols).is_ok());
     }
 
     #[test]
