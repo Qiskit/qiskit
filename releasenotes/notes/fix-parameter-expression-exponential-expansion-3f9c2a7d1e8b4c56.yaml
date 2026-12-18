@@ -1,0 +1,23 @@
+---
+fixes:
+  - |
+    Fixed exponential runtime when adding or subtracting :class:`.ParameterExpression` objects
+    that accumulate many terms. The eager simplification of a sum used to expand both sides in full
+    to look for a shared term, which made :class:`.BasisTranslator` (and therefore
+    :func:`.transpile` at every optimization level) appear to hang on parameterized circuits, for
+    example circuits of parameterized ``u`` and ``cx`` gates translated to a ``cz`` basis.
+    Fixed `#16520 <https://github.com/Qiskit/qiskit/issues/16520>`__ and
+    `#17306 <https://github.com/Qiskit/qiskit/issues/17306>`__.
+upgrade_circuits:
+  - |
+    Adding or subtracting :class:`.ParameterExpression` objects no longer expands large
+    sub-expressions to look for terms that it can combine. A shared term, such as ``x`` in
+    ``2*x + 3*x``, is still combined when both copies are the same expression tree, or when each
+    copy has at most 32 nodes and both are equal after expansion. Larger terms that are equal only
+    after expansion are now kept separate. The result can then be a longer expression that prints
+    differently from earlier releases, but it has the same value for every parameter binding.
+
+    Equality (``==``) between two :class:`.ParameterExpression` objects still expands both sides in
+    full first. It then uses the same bounded check when it simplifies their difference, so in rare
+    cases two large expressions that are mathematically equal can now compare unequal. ``==`` was
+    never a complete test of mathematical equality.
