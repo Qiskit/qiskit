@@ -1204,7 +1204,8 @@ pub unsafe extern "C" fn qk_target_op_qargs_index(
 }
 
 /// @ingroup QkTarget
-/// Retrieve the qargs for the operation by index.
+/// Retrieve the qargs for the operation by index. No-op if the index does not
+/// exist.
 ///
 /// @param target A pointer to the ``QkTarget``.
 /// @param op_idx The index at which the gate is stored.
@@ -1272,7 +1273,8 @@ pub unsafe extern "C" fn qk_target_op_qargs(
 }
 
 /// @ingroup QkTarget
-/// Retrieve the qargs for the operation stored in its respective indices.
+/// Retrieve the qargs for the operation stored in its respective indices. No-op
+/// if the index does not exist.
 ///
 /// @param target A pointer to the ``QkTarget``.
 /// @param op_idx The index in which the gate is stored.
