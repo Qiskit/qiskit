@@ -65,6 +65,21 @@ C, and we use various static-analysis tools.
   warnings, and there are a few custom lints.  You can run everything except the C lints with `tox
   -e lint`, and the C lints with `make ctidy`.
 
+### Public API and backwards compatibility
+
+> [!NOTE]
+> More detail: [What is the public interface?](docs/devguide/deprecation.md#what-is-the-public-interface).
+
+Qiskit's public API consists of the publicly documented Python interface and the C API.  The
+[deprecation policy](docs/devguide/deprecation.md) governs changes to the Python API.  Until Qiskit
+2.7, the C API follows a weaker, best-effort policy (see [Deprecations in the C
+API](docs/devguide/deprecation.md#deprecations-in-the-c-api)).
+
+Rust code is not public API.  You can change Rust functions, types, traits, and crate layout without
+a deprecation, including the PyO3 bindings in `qiskit._accelerate`.  A Rust change breaks
+compatibility only if it changes the observable behavior of the public Python or C API, for example
+through a documented Python class that the Rust code backs, or a `qk_*` function that it exports.
+
 ### Making pull requests
 
 > [!NOTE]
