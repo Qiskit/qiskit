@@ -251,7 +251,7 @@ where
             .map(|value| moved[unit][value])
             .collect();
         let produced = functions[unit]
-            .add_boxed_op(op.to_owned(), &operands)
+            .add_stored_op(op.to_owned(), &operands)
             .expect("inference is monomorphic, so a carried op types as it typed before");
         moved[unit].extend(instruction.outputs().zip(produced));
     }
@@ -294,7 +294,7 @@ where
                 .map(|value| lifted[value])
                 .collect();
             let produced = new_entry
-                .add_boxed_op(op.to_owned(), &operands)
+                .add_stored_op(op.to_owned(), &operands)
                 .expect("inference is monomorphic, so a carried op types as it typed before");
             lifted.extend(instruction.outputs().zip(produced));
         }
@@ -845,7 +845,7 @@ mod test {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(2)).unwrap();
         let y = function.add_parameter(f64_1d(2)).unwrap();
-        let both = function.add_op(SumAndDifference, &[x, y]).unwrap();
+        let both = function.add_custom_op(SumAndDifference, &[x, y]).unwrap();
         let scaled = function.add_op(Multiply, &[both[1], both[1]]).unwrap()[0];
         function.add_result(both[0]).unwrap();
         function.add_result(scaled).unwrap();
@@ -975,7 +975,7 @@ mod test {
     fn an_op_left_in_the_entry_point_must_run_in_process() {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(1)).unwrap();
-        let sampled = function.add_op(NeedsHardware, &[x]).unwrap()[0];
+        let sampled = function.add_custom_op(NeedsHardware, &[x]).unwrap()[0];
         function.add_result(sampled).unwrap();
         let original = program(vec![function]);
 
