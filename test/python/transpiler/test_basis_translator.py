@@ -36,6 +36,7 @@ from qiskit.circuit.library import (
     XGate,
     SXGate,
     CXGate,
+    ECRGate,
     RXGate,
     RZZGate,
     TGate,
@@ -1279,6 +1280,56 @@ class TestBasisTranslatorWithTarget(QiskitTestCase):
                 pass
 
         self.assertEqual(transpiled, expected_qc)
+
+    def _mixed_2q_target(self):
+        """A target whose 2q gates are non-global: ``cx`` on (0, 1) and ``ecr`` on (1, 2)."""
+        target = Target(num_qubits=3)
+        target.add_instruction(CXGate(), {(0, 1): None})
+        target.add_instruction(ECRGate(), {(1, 2): None})
+        target.add_instruction(RZGate(Parameter("theta")), {(q,): None for q in range(3)})
+        target.add_instruction(SXGate(), {(q,): None for q in range(3)})
+        target.add_instruction(XGate(), {(q,): None for q in range(3)})
+        target.add_instruction(IfElseOp, name="if_else")
+        return target
+
+    def test_reversed_non_global_2q_gate_kept(self):
+        """A 2q gate whose name is only supported on the reversed qargs should be left
+        untouched, so that GateDirection can flip it.
+
+        Regression test of https://github.com/Qiskit/qiskit/issues/17442."""
+        target = self._mixed_2q_target()
+        bt_pass = BasisTranslator(std_eqlib, target_basis=None, target=target)
+
+        qc = QuantumCircuit(3)
+        qc.ecr(2, 1)
+        qc.cx(1, 0)
+        self.assertEqual(bt_pass(qc), qc)
+
+        qc = QuantumCircuit(3, 1)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.ecr(2, 1)
+        self.assertEqual(bt_pass(qc), qc)
+
+    def test_transpile_reversed_ecr_mixed_target(self):
+        """Transpiling a reversed ``ecr`` on a target with mixed 2q gates should flip it.
+
+        Regression test of https://github.com/Qiskit/qiskit/issues/17442."""
+        target = self._mixed_2q_target()
+        qc = QuantumCircuit(3)
+        qc.ecr(2, 1)
+        for optimization_level in range(4):
+            with self.subTest(optimization_level=optimization_level):
+                out = transpile(
+                    qc,
+                    target=target,
+                    optimization_level=optimization_level,
+                    initial_layout=[0, 1, 2],
+                    seed_transpiler=42,
+                )
+                for instruction in out.data:
+                    qargs = tuple(out.find_bit(q).index for q in instruction.qubits)
+                    self.assertTrue(target.instruction_supported(instruction.operation.name, qargs))
+                self.assertEqual(Operator(qc), Operator.from_circuit(out))
 
     @unittest.skipUnless(HAS_AER, "Aer backend required for simulation")
     def test_basis_nested_control_flow_op_aer(self):
