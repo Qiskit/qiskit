@@ -396,6 +396,7 @@ pub fn optimization_stage(
             size = new_size;
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
+            run_inverse_cancellation_standard_gates(dag);
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
             if gates_missing_from_target(dag, target)? {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
@@ -423,6 +424,7 @@ pub fn optimization_stage(
             }
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
+            run_inverse_cancellation_standard_gates(dag);
             cancel_commutations(dag, commutation_checker, None, 1.0)?;
             if gates_missing_from_target(dag, target)? {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
@@ -1013,6 +1015,168 @@ mod tests {
                     gate.name(),
                     opt_level,
                     transpiled.data().len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_newly_adjacent_inverse_gates_cancelled_in_opt_loop() {
+        use crate::commutation_checker::get_standard_commutation_checker;
+        use crate::passes::{UnitarySynthesisConfig, UnitarySynthesisState};
+        use crate::standard_equivalence_library::generate_standard_equivalence_library;
+
+        let target = build_universal_star_target();
+        let pi = std::f64::consts::PI;
+        // Two native self-inverse ECR(0, 1) gates separated by U(pi, 0, 0) and U(-pi, 0, 0) on
+        // qubit 0 across an intermediate ECR(0, 2) pair so pre-loop 2q consolidation at level 2
+        // does not merge the outer ECR(0, 1) pair before 1q optimization runs inside the loop.
+        let qc = CircuitData::from_packed_operations(
+            5,
+            0,
+            [
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(0.3), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(1)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::ECR.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(1)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::ECR.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(pi), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(-pi), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::ECR.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::ECR.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(1)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(-0.3), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(1)],
+                    vec![],
+                )),
+            ],
+            Param::Float(0.),
+        )
+        .unwrap();
+
+        let mut ccx_target = build_universal_star_target();
+        let ccx_props = [(
+            [PhysicalQubit(0), PhysicalQubit(1), PhysicalQubit(2)].into(),
+            None,
+        )]
+        .into_iter()
+        .collect();
+        ccx_target
+            .add_instruction(StandardGate::CCX.into(), None, None, Some(ccx_props))
+            .unwrap();
+        let ccx_qc = CircuitData::from_packed_operations(
+            5,
+            0,
+            [
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(0.3), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::CCX.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(1), Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(pi), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(-pi), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::CCX.into(),
+                    smallvec![],
+                    vec![Qubit(0), Qubit(1), Qubit(2)],
+                    vec![],
+                )),
+                Ok((
+                    StandardGate::U.into(),
+                    smallvec![Param::Float(-0.3), Param::Float(0.0), Param::Float(0.0)],
+                    vec![Qubit(2)],
+                    vec![],
+                )),
+            ],
+            Param::Float(0.),
+        )
+        .unwrap();
+
+        for (case_name, case_qc, case_target) in
+            [("ecr_2q", &qc, &target), ("ccx_3q", &ccx_qc, &ccx_target)]
+        {
+            for opt_level in 1..=3 {
+                let mut dag = DAGCircuit::from_circuit_data(case_qc, false, None, None).unwrap();
+                let mut synthesis_state = UnitarySynthesisState::new(UnitarySynthesisConfig {
+                    run_python_decomposers: false,
+                    ..Default::default()
+                });
+                let mut commutation_checker = get_standard_commutation_checker();
+                let mut equiv_lib = generate_standard_equivalence_library();
+                let mut layout = TranspileLayout::new(
+                    None,
+                    None,
+                    dag.qubits().objects().to_owned(),
+                    dag.num_qubits() as u32,
+                    dag.qregs().to_vec(),
+                );
+                optimization_stage(
+                    &mut dag,
+                    case_target,
+                    opt_level.into(),
+                    Some(1.0),
+                    &mut synthesis_state,
+                    &mut commutation_checker,
+                    &mut equiv_lib,
+                    &mut layout,
+                )
+                .unwrap();
+                assert_eq!(
+                    dag.size(false).unwrap(),
+                    0,
+                    "Expected optimization_stage ({case_name}) to cancel newly adjacent inverse gates at opt_level={opt_level}, got {} ops",
+                    dag.size(false).unwrap()
                 );
             }
         }

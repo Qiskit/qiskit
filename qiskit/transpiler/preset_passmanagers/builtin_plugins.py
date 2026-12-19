@@ -567,6 +567,7 @@ class OptimizationPassManager(PassManagerStagePlugin):
                     Optimize1qGatesDecomposition(
                         basis=pass_manager_config.basis_gates, target=pass_manager_config.target
                     ),
+                    InverseCancellation(),
                     CommutativeCancellation(
                         target=pass_manager_config.target,
                         approximation_degree=(
@@ -593,6 +594,7 @@ class OptimizationPassManager(PassManagerStagePlugin):
                     Optimize1qGatesDecomposition(
                         basis=pass_manager_config.basis_gates, target=pass_manager_config.target
                     ),
+                    InverseCancellation(),
                     CommutativeCancellation(
                         target=pass_manager_config.target,
                         approximation_degree=(
