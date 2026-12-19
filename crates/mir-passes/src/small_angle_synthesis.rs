@@ -106,22 +106,9 @@ impl SmallAngleSynthesis {
         u_paulis[k] = u_k;
         let u_paulis = PauliString::new(u_paulis);
 
-        // todo, remove this and fold it into the match cases parsing gridsynth?
-        // next, prep the change of basis V
-        let _v = match q_k {
-            Pauli::X => Pauli::I,
-            Pauli::Y => Pauli::I,
-            Pauli::Z => Pauli::I,
-            Pauli::I => unreachable!(),
-        };
-
         // todo, fix with AngleType % implementation
         let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
         let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
-
-        let g_sequence = circuit_res
-            .iter()
-            .map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()));
 
         // shorthand constructor
         let rotation = |paulis, angle| {
@@ -132,20 +119,29 @@ impl SmallAngleSynthesis {
                 SymbolIdList::default(),
             )
         };
+
+        // padded with Id, so written with respect to the full qid
+        // V maps Z to Q_k and X to U_k
+        let g_sequence = circuit_res
+            .iter()
+            .flat_map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()))
+            .map(|&(g_pauli, g_angle)| {
+                let mut paulis = vec![Pauli::I; u_paulis.len()];
+                paulis[k] = match g_pauli {
+                    Pauli::Z => q_k,
+                    Pauli::X => u_k,
+                    _ => unreachable!("gridsynth gates only use Z and X rotations"),
+                };
+                rotation(PauliString::new(paulis), g_angle)
+            });
+
         // write back the synthesized gate sequence
         {
             ir.instructions_mut()
                 .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
 
-            // todo, how should this be handled?
-            // todo, actually perform the change of basis V
-            // padded with Id, so written with respect to the full qid
-            for &(g_pauli, g_angle) in g_sequence.flatten() {
-                let mut padded_g = vec![Pauli::I; u_paulis.len()];
-                padded_g[k] = g_pauli;
-                let padded_g = PauliString::new(padded_g);
-                ir.instructions_mut()
-                    .insert_before(idx, rotation(padded_g, g_angle));
+            for gate in g_sequence {
+                ir.instructions_mut().insert_before(idx, gate);
             }
 
             // todo, fix negating S_LIKE
