@@ -2205,10 +2205,13 @@ version = "2.7.0-dev"
 dependencies = [
  "anyhow",
  "hashbrown 0.17.1",
+ "ndarray",
+ "num-complex",
  "pyo3",
  "qiskit-circuit",
  "qiskit-mir",
  "qiskit-passmanager",
+ "qiskit-synthesis",
  "qiskit-util",
  "thiserror 2.0.21",
 ]
