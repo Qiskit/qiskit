@@ -13,4 +13,17 @@ features_synthesis:
     * :func:`.synth_mcx_1_clean_nzs24`.
     * :func:`.synth_mcx_1_dirty_nzs24`.
 
+    Both functions have :math:`O(log k)` total depth and :math:`O(k)` size with :math:`k` being the number of control qubits.
+    Upper bounds have empirically be found to be as follows.
+
+    :func:`.synth_mcx_1_clean_nzs24`:
+      - Depth: :math:`93 log(k) - 98`
+      - CX-count: :math:`11 k - 2`
+      - T-count: :math:`13 k - 4`
+
+    :func:`.synth_mcx_1_dirty_nzs24`:
+      - Depth: :math:`186 log(k) - 286`
+      - CX-count: :math:`22 k - 40`
+      - T-count: :math:`26 k - 48`
+
     The circuits are based on `arxiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
