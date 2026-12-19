@@ -16,7 +16,7 @@ import unittest
 
 from ddt import ddt, data
 from qiskit import QuantumCircuit
-from qiskit.circuit import Measure
+from qiskit.circuit import Measure, Clbit
 from qiskit.circuit.library import CXGate, HGate
 from qiskit.transpiler import PropertySet
 from qiskit.transpiler.instruction_durations import InstructionDurations
@@ -387,6 +387,19 @@ class TestSchedulingAndPaddingPass(QiskitTestCase):
         scheduled = pm.run(qc)
 
         self.assertEqual(qc, scheduled)
+
+    def test_padding_preserves_standalone_clbits(self):
+        """Test PadDelay pass preserves standalone classical bits"""
+        qc = QuantumCircuit(1, 1)
+        standalone = Clbit()
+        qc.add_bits([standalone])
+        qc.x(0)
+        durations = InstructionDurations([("x", None, 50)], dt=1e-7)
+
+        padding = PadDelay(durations=durations)
+        out = PassManager([ALAPScheduleAnalysis(durations), padding]).run(qc)
+
+        self.assertEqual(out.clbits, qc.clbits)
 
 
 if __name__ == "__main__":

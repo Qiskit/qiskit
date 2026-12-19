@@ -17,7 +17,7 @@ import numpy as np
 from numpy import pi
 from ddt import ddt
 
-from qiskit.circuit import QuantumCircuit, Delay, Measure, Reset, Parameter
+from qiskit.circuit import QuantumCircuit, Delay, Measure, Reset, Parameter, Clbit
 from qiskit.circuit.library import XGate, YGate, RXGate, UGate, CXGate, HGate
 from qiskit.quantum_info import Operator
 from qiskit.transpiler.instruction_durations import InstructionDurations
@@ -892,6 +892,19 @@ class TestPadDynamicalDecoupling(QiskitTestCase):
 
         with self.assertRaises(TranspilerError):
             _ = pm.run(circuit)
+
+    def test_padding_preserves_standalone_clbits(self):
+        """Test PadDynamicalDecoupling pass preserves standalone classical bits"""
+        qc = QuantumCircuit(1, 1)
+        standalone = Clbit()
+        qc.add_bits([standalone])
+        qc.x(0)
+        durations = InstructionDurations([("x", None, 50)], dt=1e-7)
+
+        padding = PadDynamicalDecoupling(durations, [XGate(), XGate()])
+        out = PassManager([ALAPScheduleAnalysis(durations), padding]).run(qc)
+
+        self.assertEqual(out.clbits, qc.clbits)
 
 
 if __name__ == "__main__":
