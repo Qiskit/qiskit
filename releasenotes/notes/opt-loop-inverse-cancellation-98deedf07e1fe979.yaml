@@ -4,12 +4,12 @@ fixes:
     Fixed an issue in the default ``optimization`` stage of :func:`.generate_preset_pass_manager`
     and :func:`.transpile` at optimization levels 2 and 3 where standard inverse gate pairs (such
     as :class:`.CCXGate`, :class:`.ECRGate`, or :class:`.CSwapGate`) that became adjacent inside
-    the optimization loop were not cancelled because :class:`.InverseCancellation` was omitted after
-    :class:`.CommutativeCancellation`. Fixed `#17265
+    the optimization loop were not cancelled because :class:`.InverseCancellation` was not run
+    inside the optimization loop (now added before :class:`.CommutativeCancellation`). Fixed `#17265
     <https://github.com/Qiskit/qiskit/issues/17265>`__.
   - |
     Fixed the standalone transpiler ``optimization`` stage (:c:func:`qk_transpile` and
     :c:func:`qk_transpile_stage_optimization`) at optimization levels 2 and 3 so standard-gate
-    inverse cancellation runs inside the optimization loop after commutative cancellation, matching
+    inverse cancellation runs inside the optimization loop before commutative cancellation, matching
     optimization level 1 and the Python preset pass managers. See `#17265
     <https://github.com/Qiskit/qiskit/issues/17265>`__.

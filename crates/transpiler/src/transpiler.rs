@@ -396,8 +396,8 @@ pub fn optimization_stage(
             size = new_size;
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
-            cancel_commutations(dag, commutation_checker, None, 1.0)?;
             run_inverse_cancellation_standard_gates(dag);
+            cancel_commutations(dag, commutation_checker, None, 1.0)?;
             if gates_missing_from_target(dag, target)? {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
@@ -424,8 +424,8 @@ pub fn optimization_stage(
             }
             run_remove_identity_equiv(dag, approximation_degree, Some(target))?;
             run_optimize_1q_gates_decomposition(dag, &optimize_1q_state, Some(target), None, None)?;
-            cancel_commutations(dag, commutation_checker, None, 1.0)?;
             run_inverse_cancellation_standard_gates(dag);
+            cancel_commutations(dag, commutation_checker, None, 1.0)?;
             if gates_missing_from_target(dag, target)? {
                 translation_stage(dag, target, synthesis_state, equivalence_library)?;
             }
