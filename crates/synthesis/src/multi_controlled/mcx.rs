@@ -904,7 +904,9 @@ pub fn synth_mcx_1_nzs24(
             _ => unreachable!("base case called with more than 4 controls"),
         }
     }
-    fn step_1_and_5(
+
+    /// step 1 and 5 of figure 3 in arXiv:2402.05053
+    fn c4x_on_ancilla(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
@@ -927,7 +929,8 @@ pub fn synth_mcx_1_nzs24(
         Ok(())
     }
 
-    fn step_2(
+    /// step 2 of figure 3 in arXiv:2402.05053
+    fn mcx_recursive_forward(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         limit: usize,
@@ -936,14 +939,14 @@ pub fn synth_mcx_1_nzs24(
         for q in &controls[..4] {
             circuit.x(q.0)?;
         }
-        steps_1_to_3(
+        c4x_mcx_rec_c3x(
             circuit,
             &controls[4..limit],
             controls[1],
             controls[0],
             base_case_synths,
         )?;
-        steps_1_to_3(
+        c4x_mcx_rec_c3x(
             circuit,
             &controls[limit..],
             controls[3],
@@ -953,7 +956,8 @@ pub fn synth_mcx_1_nzs24(
         Ok(())
     }
 
-    fn step_3(
+    /// step 3 of figure 3 in arXiv:2402.05053
+    fn c3x_on_target(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
@@ -986,20 +990,21 @@ pub fn synth_mcx_1_nzs24(
         Ok(())
     }
 
-    fn step_4(
+    /// step 4 of figure 3 in arXiv:2402.05053
+    fn mcx_recursive_backward(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         limit: usize,
         base_case_synths: &BaseCaseSynths,
     ) -> Result<(), CircuitDataError> {
-        steps_3_to_5(
+        c3x_mcx_rec_c4x(
             circuit,
             &controls[limit..],
             controls[3],
             controls[2],
             base_case_synths,
         )?;
-        steps_3_to_5(
+        c3x_mcx_rec_c4x(
             circuit,
             &controls[4..limit],
             controls[1],
@@ -1013,7 +1018,8 @@ pub fn synth_mcx_1_nzs24(
         Ok(())
     }
 
-    fn steps_1_to_3(
+    /// steps 1-3 of figure 3 in arXiv:2402.05053
+    fn c4x_mcx_rec_c3x(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
@@ -1025,9 +1031,9 @@ pub fn synth_mcx_1_nzs24(
         }
 
         let limit = controls.len() / 2 + 2;
-        step_1_and_5(circuit, controls, ancilla, target, base_case_synths)?;
-        step_2(circuit, controls, limit, base_case_synths)?;
-        step_3(
+        c4x_on_ancilla(circuit, controls, ancilla, target, base_case_synths)?;
+        mcx_recursive_forward(circuit, controls, limit, base_case_synths)?;
+        c3x_on_target(
             circuit,
             controls,
             ancilla,
@@ -1039,7 +1045,8 @@ pub fn synth_mcx_1_nzs24(
         Ok(())
     }
 
-    fn steps_3_to_5(
+    /// steps 3-5 of figure 3 in arXiv:2402.05053
+    fn c3x_mcx_rec_c4x(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
@@ -1051,7 +1058,7 @@ pub fn synth_mcx_1_nzs24(
         }
 
         let limit = controls.len() / 2 + 2;
-        step_3(
+        c3x_on_target(
             circuit,
             controls,
             ancilla,
@@ -1060,12 +1067,12 @@ pub fn synth_mcx_1_nzs24(
             true,
             base_case_synths,
         )?;
-        step_4(circuit, controls, limit, base_case_synths)?;
-        step_1_and_5(circuit, controls, ancilla, target, base_case_synths)?;
+        mcx_recursive_backward(circuit, controls, limit, base_case_synths)?;
+        c4x_on_ancilla(circuit, controls, ancilla, target, base_case_synths)?;
         Ok(())
     }
-    /// Applies steps 2-3 from the paper - when the ancilla is dirty, these are applied twice
-    fn inner_steps(
+    /// steps 2-3 of figure 3 in arXiv:2402.05053 - when the ancilla is dirty, these are applied twice
+    fn mcx_rec_c3x_mcx_rec(
         circuit: &mut CircuitData,
         controls: &[Qubit],
         ancilla: Qubit,
@@ -1073,8 +1080,8 @@ pub fn synth_mcx_1_nzs24(
         target: Qubit,
         base_case_synths: &BaseCaseSynths,
     ) -> Result<(), CircuitDataError> {
-        step_2(circuit, controls, limit, base_case_synths)?;
-        step_3(
+        mcx_recursive_forward(circuit, controls, limit, base_case_synths)?;
+        c3x_on_target(
             circuit,
             controls,
             ancilla,
@@ -1083,7 +1090,7 @@ pub fn synth_mcx_1_nzs24(
             false,
             base_case_synths,
         )?;
-        step_4(circuit, controls, limit, base_case_synths)?;
+        mcx_recursive_backward(circuit, controls, limit, base_case_synths)?;
         Ok(())
     }
 
@@ -1104,7 +1111,7 @@ pub fn synth_mcx_1_nzs24(
 
     let limit = controls.len() / 2 + 2;
     if !clean {
-        inner_steps(
+        mcx_rec_c3x_mcx_rec(
             &mut circuit,
             &controls,
             ancilla,
@@ -1113,8 +1120,8 @@ pub fn synth_mcx_1_nzs24(
             &base_case_synths,
         )?;
     }
-    step_1_and_5(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
-    inner_steps(
+    c4x_on_ancilla(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
+    mcx_rec_c3x_mcx_rec(
         &mut circuit,
         &controls,
         ancilla,
@@ -1122,7 +1129,7 @@ pub fn synth_mcx_1_nzs24(
         target,
         &base_case_synths,
     )?;
-    step_1_and_5(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
+    c4x_on_ancilla(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
 
     debug_assert_eq!(circuit.data().len(), capacity);
     Ok(circuit)
