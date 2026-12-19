@@ -894,7 +894,7 @@ class TestPadDynamicalDecoupling(QiskitTestCase):
             _ = pm.run(circuit)
 
     def test_padding_preserves_standalone_clbits(self):
-        """Test PadDynamicDecoupling pass preserves standalone classical bits"""
+        """Test PadDynamicalDecoupling pass preserves standalone classical bits"""
         qc = QuantumCircuit(1, 1)
         standalone = Clbit()
         qc.add_bits([standalone])
