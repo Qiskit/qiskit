@@ -12,6 +12,13 @@
 
 use indexmap::Equivalent;
 use pyo3::{IntoPyObject, prelude::*, types::PyTuple};
+#[cfg(feature = "type_stubs")]
+use pyo3::{
+    PyTypeInfo,
+    inspect::{PyStaticConstant, PyStaticExpr},
+    type_hint_union,
+    types::PyNone,
+};
 use smallvec::SmallVec;
 
 use qiskit_circuit::PhysicalQubit;
@@ -79,6 +86,9 @@ impl<'py> IntoPyObject<'py> for Qargs {
 
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: PyStaticExpr = <&Qargs as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: pyo3::Python<'py>) -> Result<Self::Output, Self::Error> {
         (&self).into_pyobject(py)
     }
@@ -91,6 +101,18 @@ impl<'py> IntoPyObject<'py> for &Qargs {
 
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: PyStaticExpr = type_hint_union!(
+        pyo3::type_hint_subscript!(
+            <PyTuple as PyTypeInfo>::TYPE_HINT,
+            <PhysicalQubit as IntoPyObject<'py>>::OUTPUT_TYPE,
+            PyStaticExpr::Constant {
+                value: PyStaticConstant::Ellipsis
+            }
+        ),
+        <PyNone as PyTypeInfo>::TYPE_HINT
+    );
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Qargs::Global => Ok(py.None().into_bound(py)),
@@ -101,6 +123,9 @@ impl<'py> IntoPyObject<'py> for &Qargs {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for Qargs {
     type Error = <TargetQargs as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = <Option<TargetQargs> as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let qargs: Option<TargetQargs> = ob.extract()?;

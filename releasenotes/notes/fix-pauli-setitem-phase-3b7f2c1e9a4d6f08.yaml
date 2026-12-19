@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed item assignment on a :class:`~qiskit.quantum_info.Pauli` (``pauli[qubits] = value``)
+    giving a wrong phase when overwriting a ``Y`` factor.
+    For example, setting qubit 1 of ``Pauli("IIYI")``
+    to ``"I"`` gave ``-iIIII`` instead of ``IIII``.
+    Fixed `#17743 <https://github.com/Qiskit/qiskit/issues/17743>`__.

@@ -38,8 +38,8 @@ use super::{
     Approximation, DecompositionDirection2q, NormalizedFidelity, QpuConstraint, QpuConstraintKind,
     UnitarySynthesisConfig, UsePulseOptimizer,
 };
-use crate::QiskitError;
 use crate::passes::optimize_clifford_t::CLIFFORD_T_GATE_NAMES;
+use crate::passes::unitary_synthesis::UnitarySynthesisError;
 use crate::target::{NormalOperation, Target, TargetOperation};
 use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
 use qiskit_circuit::instruction::Instruction;
@@ -97,15 +97,15 @@ impl hash::Hash for ContinuousPauliConstructor {
 impl ContinuousPauliConstructor {
     fn try_build(&self) -> PyResult<TwoQubitControlledUDecomposer> {
         match self.source {
-            RXXEquivalent::Standard(gate) => TwoQubitControlledUDecomposer::new_inner(
+            RXXEquivalent::Standard(gate) => Ok(TwoQubitControlledUDecomposer::new_inner(
                 RXXEquivalent::Standard(gate),
                 self.euler.as_str(),
-            ),
+            )?),
             RXXEquivalent::CustomPython(ref gate) => Python::attach(|py| {
-                TwoQubitControlledUDecomposer::new_inner(
+                Ok(TwoQubitControlledUDecomposer::new_inner(
                     RXXEquivalent::CustomPython(gate.clone_ref(py)),
                     self.euler.as_str(),
-                )
+                )?)
             }),
         }
     }
@@ -211,14 +211,14 @@ impl StaticKakConstructor {
             .source
             .try_cow_array()
             .ok_or_else(|| PyValueError::new_err("no matrix can be found for KAK gate"))?;
-        TwoQubitBasisDecomposer::new_inner(
+        Ok(TwoQubitBasisDecomposer::new_inner(
             self.source.gate.clone(),
             self.source.params.clone(),
             matrix.view(),
             self.fidelity.get(),
             self.euler,
             self.use_pulse_optimizer.to_py_pulse_optimize(),
-        )
+        )?)
     }
 }
 
@@ -297,7 +297,7 @@ pub enum Decomposer2q {
 impl Decomposer2q {
     pub fn decompose(&self, matrix: ArrayView2<Complex64>) -> PyResult<TwoQubitGateSequence> {
         match self {
-            Self::ContinuousPauli(decomposer) => decomposer.call_inner(matrix, None),
+            Self::ContinuousPauli(decomposer) => Ok(decomposer.call_inner(matrix, None)?),
             Self::DiscretePauli { decomposer, kwargs } => Python::attach(|py| {
                 let circuit = decomposer
                     .bind(py)
@@ -309,7 +309,7 @@ impl Decomposer2q {
             Self::StaticKak {
                 decomposer,
                 fidelity,
-            } => decomposer.call_inner(matrix, None, fidelity.get() < 1.0, None),
+            } => Ok(decomposer.call_inner(matrix, None, fidelity.get() < 1.0, None)?),
         }
     }
 }
@@ -481,7 +481,8 @@ impl DecomposerCache {
         qubits: [PhysicalQubit; 2],
         config: &UnitarySynthesisConfig,
         constraint: QpuConstraint,
-    ) -> PyResult<impl ExactSizeIterator<Item = (&Decomposer2q, FlipDirection)>> {
+    ) -> Result<impl ExactSizeIterator<Item = (&Decomposer2q, FlipDirection)>, UnitarySynthesisError>
+    {
         // We can't use `Entry::or_insert_with` because our creator function is fallible and we
         // might have to propagate its error.
         let entry = match self.decomposers_2q.entry(qubits) {
@@ -520,7 +521,7 @@ fn get_2q_decomposers(
     qubits: [PhysicalQubit; 2],
     config: &UnitarySynthesisConfig,
     constraint: QpuConstraint,
-) -> PyResult<Vec<(usize, FlipDirection)>> {
+) -> Result<Vec<(usize, FlipDirection)>, UnitarySynthesisError> {
     let choose_flip =
         |direction: AllowedDirection2q, constructor: &Decomposer2qConstructor| -> FlipDirection {
             match direction {
@@ -561,13 +562,7 @@ fn get_2q_decomposers(
                 DecompositionDirection2q::UniquelyBestValid
                     if direction == AllowedDirection2q::Both =>
                 {
-                    return Err(QiskitError::new_err(format!(
-                        concat!(
-                            "No preferred direction of gate on qubits {:?} ",
-                            "could be determined from coupling map or gate lengths / gate errors."
-                        ),
-                        qubits
-                    )));
+                    return Err(UnitarySynthesisError::NoPreferredDirection(qubits));
                 }
                 DecompositionDirection2q::UniquelyBestValid
                 | DecompositionDirection2q::BestValid => direction,
@@ -607,11 +602,10 @@ fn get_2q_decomposers(
                     gate: kak_gate.into(),
                     params: smallvec![],
                 };
-                let fidelity = config.approximation.synthesis_fidelity(0.0).map_err(|e| {
-                    PyValueError::new_err(format!(
-                        "requested synthesis fidelity is out of range: {e}"
-                    ))
-                })?;
+                let fidelity = config
+                    .approximation
+                    .synthesis_fidelity(0.0)
+                    .map_err(UnitarySynthesisError::SynthesisFidelityOutOfRange)?;
                 let constructor = Decomposer2qConstructor::StaticKak(StaticKakConstructor {
                     source,
                     euler,
@@ -705,11 +699,7 @@ fn get_2q_decomposers(
                 let fidelity = config
                     .approximation
                     .synthesis_fidelity(candidate.error)
-                    .map_err(|e| {
-                        PyValueError::new_err(format!(
-                            "requested synthesis fidelity is out of range: {e}"
-                        ))
-                    })?;
+                    .map_err(UnitarySynthesisError::SynthesisFidelityOutOfRange)?;
                 // TODO: the 2q decomposers internally already do everything that's needed to handle
                 // _all_ of the 1q bases simultaneously without further decompositions, but don't
                 // expose that functionality.  This wastes huge amounts of time and needs a fix.
@@ -742,6 +732,7 @@ fn get_2q_decomposers(
                     get_xx_decomposers(py, cache, &euler_bases, &candidates_2q, config)
                 })
                 .map(|maybe| maybe.into_iter().collect())
+                .map_err(UnitarySynthesisError::XXDecomposer)
             } else {
                 Ok(Default::default())
             }

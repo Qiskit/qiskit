@@ -11,25 +11,33 @@
 // that they have been altered from the originals.
 
 use itertools::Itertools;
+use thiserror::Error;
 
 use std::f64::consts::PI;
 
 use num_complex::Complex64;
 use pyo3::prelude::*;
-use pyo3::{Bound, PyResult, pyfunction, wrap_pyfunction};
+use pyo3::{PyResult, pyfunction};
 use qiskit_circuit::instruction::Parameters;
 use smallvec::smallvec;
 
-use crate::commutation_checker::{CommutationChecker, try_matrix_with_definition};
-use crate::passes::common::{MINIMUM_TOL, average_gate_fidelity_below_tol};
+use crate::commutation_checker::PyCommutationChecker;
+use crate::commutation_checker::{
+    CommutationChecker, CommutationError, try_matrix_with_definition,
+};
+use crate::passes::common::{
+    MINIMUM_TOL, SparsePauliView, average_gate_fidelity_below_tol, sparse_paulis_commute,
+};
 use crate::passes::remove_identity_equiv::is_identity_equiv;
 use qiskit_circuit::circuit_instruction::OperationFromPython;
-use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
+use qiskit_circuit::dag_circuit::PyDAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
+use qiskit_circuit::imports;
 use qiskit_circuit::operations::{
     Operation, OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation,
     StandardGate, multiply_param, radd_param,
 };
-use qiskit_circuit::{BlocksMode, Clbit, NoBlocks, Qubit, imports};
+use qiskit_circuit::{BlocksMode, Clbit, Qubit};
 
 use qiskit_circuit::VarsMode;
 use qiskit_circuit::packed_instruction::PackedInstruction;
@@ -50,14 +58,37 @@ enum NodeAction {
     Replace(PackedInstruction),
 }
 
+#[derive(Debug, Error)]
+pub enum CommutativeOptimizationError {
+    #[error(transparent)]
+    DAGCircuit(#[from] DAGError),
+    #[error(transparent)]
+    Analysis(#[from] CommutationError),
+    #[error(transparent)]
+    Python(PyErr),
+}
+
+impl From<CommutativeOptimizationError> for PyErr {
+    fn from(value: CommutativeOptimizationError) -> Self {
+        match value {
+            CommutativeOptimizationError::DAGCircuit(dagerror) => dagerror.into(),
+            CommutativeOptimizationError::Analysis(commutation_error) => commutation_error.into(),
+            CommutativeOptimizationError::Python(err) => err,
+        }
+    }
+}
+
 /// Returns true if the two parameter lists are equal.
-fn compare_params(params1: &[Param], params2: &[Param]) -> PyResult<bool> {
+fn compare_params(
+    params1: &[Param],
+    params2: &[Param],
+) -> Result<bool, CommutativeOptimizationError> {
     if params1.len() != params2.len() {
         return Ok(false);
     }
 
     for (p1, p2) in params1.iter().zip(params2.iter()) {
-        let eq = p1.eq(p2)?;
+        let eq = p1.eq(p2).map_err(CommutativeOptimizationError::Python)?;
         if !eq {
             return Ok(false);
         }
@@ -321,39 +352,25 @@ fn try_commute_pauli_based_with_sorted_qargs(
     //   the first instruction is never a PPM.
     // * All PPRs equivalent to the identity up to a global phase have already been removed.
     //   As a result, commutation of Pauli generators is both a necessary and sufficient condition.
-    let (z1, x1, z2, x2) = match (op1, op2) {
-        (OperationRef::PauliProductMeasurement(_), _) => {
+    let pp1 = match op1 {
+        OperationRef::PauliProductMeasurement(_) => {
             unreachable!(
                 "The commutative optimization pass does not merge Pauli product measurement instructions. \
                 Thus, the first instruction cannot be a PauliProductMeasurement."
             );
         }
-        (OperationRef::PauliProductRotation(pp1), OperationRef::PauliProductRotation(pp2)) => {
-            (&pp1.z, &pp1.x, &pp2.z, &pp2.x)
-        }
-        (OperationRef::PauliProductRotation(pp1), OperationRef::PauliProductMeasurement(pp2)) => {
-            (&pp1.z, &pp1.x, &pp2.z, &pp2.x)
-        }
-        _ => {
-            return None;
-        }
+        OperationRef::PauliProductRotation(pp1) => pp1,
+        _ => return None,
+    };
+    let (z2, x2) = match op2 {
+        OperationRef::PauliProductRotation(pp2) => (&pp2.z, &pp2.x),
+        OperationRef::PauliProductMeasurement(pp2) => (&pp2.z, &pp2.x),
+        _ => return None,
     };
 
-    let mut parity = false;
-    let (n1, n2) = (qargs1.len(), qargs2.len());
-    let (mut i1, mut i2) = (0, 0);
-    while i1 < n1 && i2 < n2 {
-        match qargs1[i1].cmp(&qargs2[i2]) {
-            std::cmp::Ordering::Less => i1 += 1,
-            std::cmp::Ordering::Greater => i2 += 1,
-            std::cmp::Ordering::Equal => {
-                parity ^= (x1[i1] && z2[i2]) ^ (z1[i1] && x2[i2]);
-                i1 += 1;
-                i2 += 1;
-            }
-        }
-    }
-    Some(!parity)
+    let view1 = SparsePauliView::new(&pp1.z, &pp1.x, qargs1);
+    let view2 = SparsePauliView::new(z2, x2, qargs2);
+    Some(sparse_paulis_commute(&view1, &view2))
 }
 
 /// Return `true` if two instructions commute (up to the specified tolerance).
@@ -370,8 +387,8 @@ fn commute(
     inst2: &PackedInstruction,
     approximation_degree: f64,
     matrix_max_num_qubits: u32,
-    commutation_checker: &mut CommutationChecker,
-) -> PyResult<bool> {
+    commutation_checker: &CommutationChecker,
+) -> Result<bool, CommutationError> {
     let qargs1 = dag.get_qargs(inst1.qubits);
     let qargs2 = dag.get_qargs(inst2.qubits);
     let cargs1 = dag.get_cargs(inst1.clbits);
@@ -387,7 +404,7 @@ fn commute(
         return Ok(val);
     }
 
-    Ok(commutation_checker.commute(
+    commutation_checker.commute(
         &op1,
         inst1.params.as_deref(),
         qargs1,
@@ -399,7 +416,7 @@ fn commute(
         None,
         matrix_max_num_qubits,
         approximation_degree,
-    )?)
+    )
 }
 
 /// Merge two instructions.
@@ -429,7 +446,7 @@ fn try_merge(
     inst2: &PackedInstruction,
     tol: f64,
     matrix_max_num_qubits: u32,
-) -> PyResult<(bool, Option<PackedInstruction>, f64)> {
+) -> Result<(bool, Option<PackedInstruction>, f64), CommutativeOptimizationError> {
     if inst1.op.num_qubits() != inst2.op.num_qubits() {
         return Ok((false, None, 0.));
     }
@@ -470,7 +487,9 @@ fn try_merge(
                 true,
                 Some(matrix_max_num_qubits),
                 error_cutoff_fn,
-            )? {
+            )
+            .map_err(CommutativeOptimizationError::Python)?
+            {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(merged_instruction), 0.));
@@ -498,7 +517,9 @@ fn try_merge(
                 py_op: std::sync::OnceLock::new(),
             };
 
-            if let Some(phase_update) = is_identity_equiv(&packed, false, None, error_cutoff_fn)? {
+            if let Some(phase_update) = is_identity_equiv(&packed, false, None, error_cutoff_fn)
+                .map_err(CommutativeOptimizationError::Python)?
+            {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(packed), 0.));
@@ -520,6 +541,8 @@ fn try_merge(
             if merge_result.is_none() {
                 Ok(None)
             } else {
+                use qiskit_circuit::NoBlocks;
+
                 let instr: OperationFromPython<NoBlocks> = merge_result.extract()?;
                 let merged_param = instr
                     .params
@@ -539,7 +562,8 @@ fn try_merge(
                     py_op: std::sync::OnceLock::new(),
                 }))
             }
-        })?;
+        })
+        .map_err(CommutativeOptimizationError::Python)?;
 
         if let Some(merged_instruction) = merged_instruction {
             if let Some(phase_update) = is_identity_equiv(
@@ -547,7 +571,9 @@ fn try_merge(
                 true,
                 Some(matrix_max_num_qubits),
                 error_cutoff_fn,
-            )? {
+            )
+            .map_err(CommutativeOptimizationError::Python)?
+            {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(merged_instruction), 0.));
@@ -594,16 +620,35 @@ fn disjoint_instructions(
 
 #[pyfunction]
 #[pyo3(name = "commutative_optimization")]
-#[pyo3(signature = (py_dag, commutation_checker, approximation_degree=1., matrix_max_num_qubits=0))]
-pub fn run_commutative_optimization(
+#[pyo3(signature = (py_dag, py_commutation_checker, approximation_degree=1., matrix_max_num_qubits=0))]
+pub fn py_run_commutative_optimization(
     py_dag: &PyDAGCircuit,
-    commutation_checker: &mut CommutationChecker,
+    py_commutation_checker: &PyCommutationChecker,
     approximation_degree: f64,
     matrix_max_num_qubits: u32,
 ) -> PyResult<Option<PyDAGCircuit>> {
+    let dag = py_dag.try_read()?;
+    let commutation_checker = py_commutation_checker.inner();
+
+    let new_dag = run_commutative_optimization(
+        dag,
+        commutation_checker,
+        approximation_degree,
+        matrix_max_num_qubits,
+    )?;
+
+    // Preserve metadata from original circuit
+    Ok(new_dag.map(|new_dag| PyDAGCircuit::from_dagcircuit_with_cloned_metadata(new_dag, py_dag)))
+}
+
+pub fn run_commutative_optimization(
+    dag: &DAGCircuit,
+    commutation_checker: &CommutationChecker,
+    approximation_degree: f64,
+    matrix_max_num_qubits: u32,
+) -> Result<Option<DAGCircuit>, CommutativeOptimizationError> {
     let tol = MINIMUM_TOL.max(1. - approximation_degree);
     let error_cutoff_fn = |_inst: &PackedInstruction| -> f64 { tol };
-    let dag = py_dag.try_read()?;
 
     // Create output DAG.
     // We will use it to intern qubits of canonicalized instructions.
@@ -628,7 +673,9 @@ pub fn run_commutative_optimization(
             continue;
         }
 
-        if let Some(phase_update) = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn)? {
+        if let Some(phase_update) = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn)
+            .map_err(CommutativeOptimizationError::Python)?
+        {
             node_actions[idx1] = NodeAction::Drop;
             new_global_phase = radd_param(new_global_phase, Param::Float(phase_update));
             modified = true;
@@ -732,13 +779,15 @@ pub fn run_commutative_optimization(
             }
         }
     }
-    // Preserve metadata from original circuit
-    Ok(Some(PyDAGCircuit::from_dagcircuit_with_cloned_metadata(
-        new_dag, py_dag,
-    )))
+    Ok(Some(new_dag))
 }
 
-pub fn commutative_optimization_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(run_commutative_optimization))?;
-    Ok(())
+#[pymodule(
+    submodule,
+    module = "qiskit._accelerate",
+    name = "commutative_optimization"
+)]
+pub mod commutative_optimization_mod {
+    #[pymodule_export]
+    use super::py_run_commutative_optimization;
 }

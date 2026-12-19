@@ -32,6 +32,10 @@ pub struct QuantumCircuitData<'py> {
 impl<'a, 'py> FromPyObject<'a, 'py> for QuantumCircuitData<'py> {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+        ::pyo3::type_hint_identifier!("qiskit.circuit", "QuantumCircuit");
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
         let py = ob.py();
         ob.getattr("data")?; // in case _data is lazily generated in python
@@ -123,8 +127,8 @@ pub fn py_dag_to_circuit(
     .map(PyCircuitData::from)
 }
 
-pub fn converters(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(py_circuit_to_dag, m)?)?;
-    m.add_function(wrap_pyfunction!(py_dag_to_circuit, m)?)?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod converters {
+    #[pymodule_export]
+    use super::{py_circuit_to_dag, py_dag_to_circuit};
 }

@@ -46,9 +46,13 @@ pub mod var_stretch_container;
 mod variable_mapper;
 pub mod vf2;
 
+use std::ops::Add;
+
 use bytemuck::{Pod, Zeroable};
 #[cfg(feature = "py")]
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+#[cfg(feature = "type_stubs")]
+use pyo3::inspect::{PyStaticConstant, PyStaticExpr};
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
 #[cfg(feature = "py")]
@@ -63,6 +67,23 @@ pub struct Qubit(pub u32);
 #[derive(Copy, Clone, Debug, Hash, Ord, PartialOrd, Eq, PartialEq, Zeroable, Pod)]
 #[repr(transparent)]
 pub struct Clbit(pub u32);
+
+/// Offset a qubit by a number of positions, for walking over a contiguous register.
+impl Add<u32> for Qubit {
+    type Output = Self;
+
+    fn add(self, by: u32) -> Self {
+        Self(self.0 + by)
+    }
+}
+
+impl Add<u32> for Clbit {
+    type Output = Self;
+
+    fn add(self, by: u32) -> Self {
+        Self(self.0 + by)
+    }
+}
 
 #[derive(Copy, Clone, Debug, Hash, Eq, PartialEq)]
 pub struct Var(u32);
@@ -140,6 +161,9 @@ pub struct TupleLikeArg<'py> {
 impl<'a, 'py> FromPyObject<'a, 'py> for TupleLikeArg<'py> {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = pyo3::type_hint_identifier!("collections.abc", "Iterable");
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = match ob.cast::<PySequence>() {
             Ok(seq) => seq.to_tuple()?,
@@ -173,6 +197,9 @@ impl<'a, 'py> FromPyObject<'a, 'py> for TupleLikeArg<'py> {
 ///
 /// Usually this doesn't matter much to code authors, but it can help a lot when dealing with
 /// references nested in ad-hoc structures, like `(&T1, &T2)`.
+///
+/// The type hint is set only if the crate that invokes this macro has its `type_stubs` feature
+/// enabled.
 #[cfg(feature = "py")]
 #[macro_export]
 macro_rules! impl_intopyobject_for_copy_pyclass {
@@ -181,6 +208,10 @@ macro_rules! impl_intopyobject_for_copy_pyclass {
             type Target = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Target;
             type Output = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Output;
             type Error = <$ty as ::pyo3::conversion::IntoPyObject<'py>>::Error;
+
+            #[cfg(feature = "type_stubs")]
+            const OUTPUT_TYPE: ::pyo3::inspect::PyStaticExpr =
+                <$ty as ::pyo3::conversion::IntoPyObject<'py>>::OUTPUT_TYPE;
 
             fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
                 (*self).into_pyobject(py)
@@ -205,6 +236,20 @@ pub enum VarsMode {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for VarsMode {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: PyStaticExpr = pyo3::type_hint_subscript!(
+        pyo3::type_hint_identifier!("typing", "Literal"),
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("alike")
+        },
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("captures")
+        },
+        PyStaticExpr::Constant {
+            value: PyStaticConstant::Str("drop")
+        }
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         match &*ob.cast::<PyString>()?.to_string_lossy() {
@@ -238,40 +283,27 @@ impl From<CapacityError> for PyErr {
 }
 
 #[cfg(feature = "py")]
-pub fn circuit(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<annotation::PyAnnotation>()?;
-    m.add_class::<annotation::PyNativeAnnotation>()?;
-    m.add_class::<bit::PyBit>()?;
-    m.add_class::<bit::PyClbit>()?;
-    m.add_class::<bit::PyQubit>()?;
-    m.add_class::<bit::PyAncillaQubit>()?;
-    m.add_class::<bit::PyRegister>()?;
-    m.add_class::<bit::PyClassicalRegister>()?;
-    m.add_class::<bit::PyQuantumRegister>()?;
-    m.add_class::<bit::PyAncillaRegister>()?;
-
-    m.add_class::<circuit_data::PyCircuitData>()?;
-    m.add_class::<circuit_instruction::CircuitInstruction>()?;
-    m.add_class::<dag_circuit::PyDAGCircuit>()?;
-    m.add_class::<dag_node::DAGNode>()?;
-    m.add_class::<dag_node::DAGInNode>()?;
-    m.add_class::<dag_node::DAGOutNode>()?;
-    m.add_class::<dag_node::DAGOpNode>()?;
-    m.add_class::<dag_circuit::PyBitLocations>()?;
-    m.add_class::<duration::Duration>()?;
-    m.add_class::<operations::ControlFlowType>()?;
-    m.add_class::<operations::StandardGate>()?;
-    m.add_class::<operations::StandardInstructionType>()?;
-    m.add_class::<parameter::parameter_expression::PyParameterExpression>()?;
-    m.add_class::<parameter::parameter_expression::PyParameter>()?;
-    m.add_class::<parameter::parameter_expression::PyParameterVectorElement>()?;
-    m.add_class::<parameter::parameter_expression::PyParameterVector>()?;
-    m.add_class::<parameter::parameter_expression::OpCode>()?;
-    m.add_class::<parameter::parameter_expression::OPReplay>()?;
-    let classical_mod = PyModule::new(m.py(), "classical")?;
-    classical::register_python(&classical_mod)?;
-    m.add_submodule(&classical_mod)?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod circuit {
+    #[pymodule_export]
+    use super::{
+        annotation::{PyAnnotation, PyNativeAnnotation},
+        bit::{
+            PyAncillaQubit, PyAncillaRegister, PyBit, PyClassicalRegister, PyClbit,
+            PyQuantumRegister, PyQubit, PyRegister,
+        },
+        circuit_data::PyCircuitData,
+        circuit_instruction::CircuitInstruction,
+        classical::classical_mod,
+        dag_circuit::{PyBitLocations, PyDAGCircuit},
+        dag_node::{DAGInNode, DAGNode, DAGOpNode, DAGOutNode},
+        duration::Duration,
+        operations::{ControlFlowType, StandardGate, StandardInstructionType},
+        parameter::parameter_expression::{
+            OPReplay, OpCode, PyParameter, PyParameterExpression, PyParameterVector,
+            PyParameterVectorElement,
+        },
+    };
 }
 
 #[cfg(test)]
