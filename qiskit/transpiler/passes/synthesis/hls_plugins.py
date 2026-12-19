@@ -1738,7 +1738,6 @@ class MCXSynthesisDefault(HighLevelSynthesisPlugin):
                 MCXSynthesis1CleanNZS24,
                 MCXSynthesis2DirtyKG24,
                 MCXSynthesis1DirtyKG24,
-                MCXSynthesis1CleanB95,
                 (MCXSynthesis1DirtyNZS24 if high_level_object.num_ctrl_qubits < 11
                  else MCXSynthesis1CleanB95),
                 (
