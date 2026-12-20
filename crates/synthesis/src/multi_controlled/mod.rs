@@ -59,14 +59,15 @@ fn py_synth_mcx_1_kg24(num_controls: usize, clean: bool) -> PyResult<PyCircuitDa
 fn py_synth_mcx_2_kg24(num_controls: usize, clean: bool) -> PyResult<PyCircuitData> {
     Ok(synth_mcx_2_kg24(num_controls, clean)?.into())
 }
-#[cfg(feature = "py")]
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name="synth_mcx_1_nzs24", signature = (num_controls, clean))]
 fn py_synth_mcx_1_nzs24(num_controls: usize, clean: bool) -> PyResult<PyCircuitData> {
     Ok(synth_mcx_1_nzs24(num_controls, clean)?.into())
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name="synth_mcx_n_clean_m15", signature = (num_controls))]
 fn py_synth_mcx_n_clean_m15(num_controls: usize) -> PyResult<PyCircuitData> {
