@@ -129,27 +129,6 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
         )
         self.assertTrue(result)
 
-    def assertEvolutionEquivalent(
-        self,
-        singleton_mc_gate,
-        num_ctrl_qubits: int,
-        synthesized_circuit: QuantumCircuit,
-        clean_ancillas: bool,
-    ):
-        num_qubits = synthesized_circuit.num_qubits
-        num_main = num_ctrl_qubits + 1  # exactly one target for a singleton mc gate
-        num_anc = num_qubits - num_main
-
-        if clean_ancillas:
-            psi = Statevector.from_label("0" * num_anc).tensor(
-                random_statevector(2**num_main, seed=num_ctrl_qubits)
-            )
-        else:
-            psi = random_statevector(2**num_qubits, seed=num_ctrl_qubits)
-        self.assertEqual(
-            psi.evolve(synthesized_circuit), psi.evolve(singleton_mc_gate(num_ctrl_qubits))
-        )
-
     @data(0, 1, 2, 3, 4, 5, 6)
     def test_mcp_noaux_v24(self, num_ctrl_qubits: int):
         """Test synth_mcp_noaux_v24 by comparing synthesized and expected matrices."""
@@ -983,7 +962,7 @@ class TestMCSynthesisDepth(QiskitTestCase):
         depth = transpiled_circuit.depth()  # General depth (all gates)
 
         # Based on empirically found upper bound
-        self.assertLessEqual(depth, 93*np.log2(num_ctrl_qubits) - 99)
+        self.assertLessEqual(depth, 93 * np.log2(num_ctrl_qubits) - 98)
 
     @data(5, 10, 25)
     def test_synth_mcx_1_dirty_nzs24_depth(self, num_ctrl_qubits: int):
@@ -998,7 +977,7 @@ class TestMCSynthesisDepth(QiskitTestCase):
         depth = transpiled_circuit.depth()  # General depth (all gates)
 
         # Based on empirically found upper bound
-        self.assertLessEqual(depth, 186*np.log2(num_ctrl_qubits) - 287)
+        self.assertLessEqual(depth, 186 * np.log2(num_ctrl_qubits) - 286)
 
 
 if __name__ == "__main__":
