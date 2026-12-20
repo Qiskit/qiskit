@@ -119,7 +119,7 @@ fn assert_synthesized(out: &Mir, expected: &[PauliRotation]) {
 /// Rotations that are neither Clifford nor T become equivalent Clifford+T sequences.
 #[test]
 fn small_angles_are_synthesized() {
-    let programs: [&[PauliRotation]; 11] = [
+    let programs: [&[PauliRotation]; 12] = [
         // A single Pauli.
         &[rotation(&[X], 0.1)],
         &[rotation(&[Y], 0.1)],
@@ -139,6 +139,8 @@ fn small_angles_are_synthesized() {
             rotation(&[Y], 0.7),
         ],
         &[rotation(&[X, Z], 0.1), rotation(&[I, X], -0.1)],
+        // The same angle modulo a Clifford, about different Paulis.
+        &[rotation(&[X, Z], 0.125), rotation(&[I, Y], 0.625)],
     ];
     for program in programs {
         let (out, modified) = run_pass(program);

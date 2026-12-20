@@ -12,6 +12,7 @@
 
 //! Small-angle synthesis pass for MIR.
 
+use hashbrown::{HashMap, hash_map::Entry};
 use qiskit_circuit::operations::StandardGate;
 use qiskit_mir::{
     ops::pbc::{AngleType, Pauli, PauliRotation, PauliString},
@@ -19,6 +20,9 @@ use qiskit_mir::{
 };
 use qiskit_passmanager::{PassContext, StaticPass};
 use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, gridsynth_rz};
+
+/// Maps each synthesized angle to its gates.
+type GateCache = HashMap<u64, Vec<StandardGate>>;
 
 /// A pass that synthesizes small-angle Pauli rotations into Clifford+T sequences.
 ///
@@ -32,7 +36,7 @@ use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, grid
 ///
 /// * `R(P, θ - φ)` is the Clifford component of `R(P, θ)`.
 ///
-/// * `R(U, ±0.5)` is the Clifford basis change that localizes `R(P, φ)` to qubit `k`, where `P_k` is
+/// * `R(U, ±0.5)` is the Clifford that localizes `R(P, φ)` to qubit `k`, where `P_k` is
 ///   the first non-identity Pauli in `P`. If `P` has weight 1, the basis change is omitted.
 ///
 /// * `G` is a Clifford+T sequence on qubit `k`, synthesized with [`gridsynth_rz`] for angle `φ`.
@@ -67,7 +71,12 @@ impl SmallAngleSynthesis {
     /// Returns whether `ir` was modified.
     ///
     /// **Panics** if the instruction at `idx` is not a Pauli rotation.
-    fn synthesize_small_angle(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
+    fn synthesize_small_angle(
+        &self,
+        ir: &mut Mir,
+        idx: Index,
+        cache: &mut GateCache,
+    ) -> Result<bool, RossSelingerError> {
         let inst = ir.instructions()[idx].weight();
         let MirOp::PauliRotation(rot) = inst.op() else {
             panic!("caller must ensure a Pauli rotation");
@@ -145,7 +154,16 @@ impl SmallAngleSynthesis {
         let clifford = (clifford_angle != AngleType::ZERO)
             .then(|| rotation(rot.paulis().clone(), clifford_angle));
 
-        let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
+        // cached gridsynth_rz(phi.as_rad(), self.epsilon) lookup
+        let gates = match cache.entry(phi.get().to_bits()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(
+                gridsynth_rz(phi.as_rad(), self.epsilon)?
+                    .iter()
+                    .map(|inst| inst.op.standard_gate())
+                    .collect(),
+            ),
+        };
 
         // TODO: consider cancelling neighboring rotations?
         // - merge neighboring rotations about the same Pauli by adding their angles
@@ -155,9 +173,9 @@ impl SmallAngleSynthesis {
         // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
         // U_k anticommutes with both, so this is always a valid choice of V
         // padded with Id, so written with respect to the full qid
-        let g_sequence = circuit_res
+        let g_sequence = gates
             .iter()
-            .flat_map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()))
+            .flat_map(|&gate| pauli_rotation_from_gate(gate))
             .map(|&(g_pauli, g_angle)| {
                 let mut paulis = vec![Pauli::I; width];
                 paulis[k] = match g_pauli {
@@ -186,10 +204,8 @@ impl SmallAngleSynthesis {
 
 impl StaticPass<Mir> for SmallAngleSynthesis {
     fn run(&self, mut ir: Box<Mir>, ctx: &mut PassContext) -> anyhow::Result<Box<Mir>> {
-        // TODO: where should this be, outside of run()?
-        // clears the gridsynth cache, which is invalidated when epsilon changes
-        // leave here unless we could guarantee nothing invalidates the cache between calls to run
-        gridsynth_cleanup();
+        gridsynth_cleanup(); // clears the internal gridsynth cache (fixed epsilon)
+        let mut cache = GateCache::new();
 
         let mut modified = false;
         let mut next_index = ir.instructions().head_index();
@@ -203,7 +219,7 @@ impl StaticPass<Mir> for SmallAngleSynthesis {
             let MirOp::PauliRotation(_) = inst.op() else {
                 continue;
             };
-            modified |= self.synthesize_small_angle(&mut ir, cur_index)?;
+            modified |= self.synthesize_small_angle(&mut ir, cur_index, &mut cache)?;
         }
 
         ctx.ir_modified = modified;
