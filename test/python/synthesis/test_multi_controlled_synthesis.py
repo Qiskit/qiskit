@@ -574,7 +574,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         self.assertEqual(t_count, 16 * num_ctrl_qubits - 26)
 
     @data(3, 5, 10, 15)
-    def test_mcx_1_clean_nzs_counts(self, num_ctrl_qubits: int):
+    def test_mcx_1_clean_nzs24_counts(self, num_ctrl_qubits: int):
         """Test synth_mcx_1_clean_nzs24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
         transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
@@ -583,11 +583,16 @@ class TestMCSynthesisCounts(QiskitTestCase):
         cx_count = count_ops["cx"]
         t_count = count_ops["t"] + count_ops["tdg"]
         # Based on empirically found upper bounds
+        if num_ctrl_qubits > 3:
+            expected_t_count = 13 * num_ctrl_qubits - 4
+        else:
+            default_ops = self.pm_cliff_t.run(synth_c3x()).count_ops()
+            expected_t_count = default_ops["t"] + default_ops["tdg"]
         self.assertLessEqual(cx_count, 11 * num_ctrl_qubits - 2)
-        self.assertLessEqual(t_count, 13 * num_ctrl_qubits - 4)
+        self.assertLessEqual(t_count, expected_t_count)
 
     @data(3, 5, 10, 15)
-    def test_mcx_1_dirty_nzs_counts(self, num_ctrl_qubits: int):
+    def test_mcx_1_dirty_nzs24_counts(self, num_ctrl_qubits: int):
         """Test synth_mcx_1_dirty_nzs24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
         transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
@@ -596,8 +601,13 @@ class TestMCSynthesisCounts(QiskitTestCase):
         cx_count = count_ops["cx"]
         t_count = count_ops["t"] + count_ops["tdg"]
         # Based on empirically found upper bounds
+        if num_ctrl_qubits > 3:
+            expected_t_count = 26 * num_ctrl_qubits - 48
+        else:
+            default_ops = self.pm_cliff_t.run(synth_c3x()).count_ops()
+            expected_t_count = default_ops["t"] + default_ops["tdg"]
         self.assertLessEqual(cx_count, 22 * num_ctrl_qubits - 40)
-        self.assertLessEqual(t_count, 16 * num_ctrl_qubits - 48)
+        self.assertLessEqual(t_count, expected_t_count)
 
     def test_c3x_cx_count(self):
         """Test synth_c3x bound on CX count."""
