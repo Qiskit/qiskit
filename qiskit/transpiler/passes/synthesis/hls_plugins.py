@@ -231,14 +231,14 @@ not sufficient, the corresponding synthesis method will return `None`.
       - at most :math:`12k-18` CX gates
     * - ``"1_clean_nzs24"``
       - :class:`~.MCXSynthesis1CleanNZS24`
-      - `1`
-      - `0`
-      - depth :math:`O(log k)`, gates :math:`O(k)`
+      - :math:`1`
+      - :math:`0`
+      - depth :math:`O(\log k)`, gates :math:`O(k)`
     * - ``"1_dirty_nzs24"``
       - :class:`~.MCXSynthesis1DirtyNZS24`
       - :math:`0`
       - :math:`1`
-      - depth :math:`O(log k)`, gates :math:`O(k)`
+      - depth :math:`O(\log k)`, gates :math:`O(k)`
     * - ``"1_clean_b95"``
       - :class:`~.MCXSynthesis1CleanB95`
       - :math:`1`
