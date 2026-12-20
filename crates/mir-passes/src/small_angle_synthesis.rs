@@ -21,7 +21,7 @@ use qiskit_mir::{
 use qiskit_passmanager::{PassContext, StaticPass};
 use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, gridsynth_rz};
 
-/// Maps each synthesized angle to its gates.
+/// Cache of [`gridsynth_rz`] results by angle.
 type GateCache = HashMap<u64, Vec<StandardGate>>;
 
 /// A pass that synthesizes small-angle Pauli rotations into Clifford+T sequences.
