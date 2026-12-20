@@ -837,6 +837,7 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 ///
 /// # References
 /// 1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*, [arXiv:2402.05053](https://arxiv.org/abs/2402.05053)
+#[cfg(feature = "py")]
 pub fn synth_mcx_1_nzs24(
     num_controls: usize,
     clean: bool,
@@ -959,7 +960,7 @@ pub fn synth_mcx_1_nzs24(
                 controls[2],
                 controls[3],
                 ancilla,
-                controls[4],
+                controls[4], // at least 5 controls are guaranteed, as every call to this function is preceded by a base case branch when there are <= 4 controls
                 target,
             ],
             &[],
