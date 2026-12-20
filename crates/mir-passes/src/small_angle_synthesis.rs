@@ -42,8 +42,6 @@ impl SmallAngleSynthesis {
     pub fn new(epsilon: f64) -> Self {
         Self { epsilon }
     }
-    // todo, handle V
-    // todo, skip U at weight 1
     // todo, cleaner math and bitwise Paulis?
     // todo, docs/comments/unreachables/
     fn small_angle_synthesis(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
@@ -65,14 +63,14 @@ impl SmallAngleSynthesis {
             return Ok(false);
         }
 
-        // todo, consider an optimization where U is skipped if P is already weight-1?
         // todo, integration tests with SmallAngleToAncilla
-        // detect if weight-1 by counting non-identity letters
-        let _weight = p_paulis
-            .as_slice()
-            .iter()
-            .filter(|&&p| p != Pauli::I)
-            .count();
+        let p_slice = p_paulis.as_slice();
+        let Some(k) = p_slice.iter().position(|&p| p != Pauli::I) else {
+            // if paulis is all identity, return early
+            // but will leave a small-angle global phase rotation
+            // should they be removed instead of ignored?
+            return Ok(false);
+        };
 
         // construct a change of basis so we can synthesize
         // each instruction as a rotation around a single-qubit axis:
@@ -85,24 +83,23 @@ impl SmallAngleSynthesis {
         // there always exists a convenient choice of U
         // defined to be anticommuting with the first non-identity Pauli in P (index k)
         // and identical to P everywhere else.
-        let Some(k) = p_paulis.as_slice().iter().position(|&p| p != Pauli::I) else {
-            // if paulis is all identity, return early
-            // but will leave a small-angle global phase rotation
-            // should they be removed instead of ignored?
-            return Ok(false);
-        };
+        //
         // P = exp(i \pi/4 U) Q exp(-i \pi/4 U)
         // U_k = (choice of) anticommuting Pauli with P_k
         // then Q = exp(-i \pi/4 U) P exp(i \pi/4 U) = +i P U, so
         // Q_k = +i P_k U_k (e.g. +i XZ = +i(-iY) = +Y)
         // Q_j = P_j U_j = P_j P_j = I for j != k
-        let (u_k, q_k) = match p_paulis.as_slice()[k] {
+        //
+        // if P is already weight-1, then Q = P and U is not needed.
+        let p_k = p_slice[k];
+        let p_weight = p_slice.iter().filter(|&&p| p != Pauli::I).count();
+        let (u_k, q_k) = match p_k {
             Pauli::X => (Pauli::Z, Pauli::Y),
             Pauli::Y => (Pauli::X, Pauli::Z),
             Pauli::Z => (Pauli::Y, Pauli::X),
             Pauli::I => unreachable!(),
         };
-        let mut u_paulis = p_paulis.as_slice().to_vec();
+        let mut u_paulis = p_slice.to_vec();
         u_paulis[k] = u_k;
         let u_paulis = PauliString::new(u_paulis);
 
@@ -120,15 +117,22 @@ impl SmallAngleSynthesis {
             )
         };
 
+        // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
+        // U_k anticommutes with both, so this is always a valid choice of V
         // padded with Id, so written with respect to the full qid
-        // V maps Z to Q_k and X to U_k
         let g_sequence = circuit_res
             .iter()
             .flat_map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()))
             .map(|&(g_pauli, g_angle)| {
                 let mut paulis = vec![Pauli::I; u_paulis.len()];
                 paulis[k] = match g_pauli {
-                    Pauli::Z => q_k,
+                    Pauli::Z => {
+                        if p_weight == 1 {
+                            p_k
+                        } else {
+                            q_k
+                        }
+                    }
                     Pauli::X => u_k,
                     _ => unreachable!("gridsynth gates only use Z and X rotations"),
                 };
@@ -137,19 +141,21 @@ impl SmallAngleSynthesis {
 
         // write back the synthesized gate sequence
         {
-            ir.instructions_mut()
-                .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
-
+            if p_weight > 1 {
+                ir.instructions_mut()
+                    .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
+            }
             for gate in g_sequence {
                 ir.instructions_mut().insert_before(idx, gate);
             }
-
-            // todo, fix negating S_LIKE
-            // AngleType doesnt have Mul or Neg implementations
-            ir.instructions_mut().insert_before(
-                idx,
-                rotation(u_paulis, AngleType::new(-AngleType::S_LIKE.get())),
-            );
+            if p_weight > 1 {
+                // todo, fix negating S_LIKE
+                // AngleType doesnt have Mul or Neg implementations
+                ir.instructions_mut().insert_before(
+                    idx,
+                    rotation(u_paulis, AngleType::new(-AngleType::S_LIKE.get())),
+                );
+            }
         }
 
         // todo, edge cases on angle-phi (?)
