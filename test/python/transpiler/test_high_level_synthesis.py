@@ -3107,7 +3107,7 @@ class TestMCXSynthesisPlugins(QiskitTestCase):
             )
             self.assertIsNone(decomposition)
 
-        with self.subTest(method="1_clean_nzs24", num_clean_ancillas=1, num_dirty_ancillas=0):
+        with self.subTest(method="1_clean_nzs24", num_clean_ancillas=0, num_dirty_ancillas=0):
             # should not have a decomposition
             decomposition = MCXSynthesis1CleanNZS24().run(
                 gate, num_clean_ancillas=0, num_dirty_ancillas=0
