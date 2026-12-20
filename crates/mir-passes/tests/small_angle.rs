@@ -99,7 +99,7 @@ fn run_pass(rotations: &[PauliRotation]) -> (Mir, bool) {
     (*out, context.ir_modified)
 }
 
-/// Check that `out` contains only Clifford and T rotations, and has the same unitary as `expected`
+/// Check that `out` contains only Clifford+T rotations, and has the same unitary as `expected`
 /// up to a global phase and an error of `EPSILON` for each rotation.
 fn assert_synthesized(out: &Mir, expected: &[PauliRotation]) {
     out.verify().unwrap();
@@ -116,7 +116,7 @@ fn assert_synthesized(out: &Mir, expected: &[PauliRotation]) {
     );
 }
 
-/// Rotations that are neither Clifford nor T become equivalent Clifford and T sequences.
+/// Rotations that are neither Clifford nor T become equivalent Clifford+T sequences.
 #[test]
 fn small_angles_are_synthesized() {
     let programs: [&[PauliRotation]; 11] = [
