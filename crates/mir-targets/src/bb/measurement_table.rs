@@ -49,6 +49,19 @@ impl Successor {
 }
 
 /// A bitpacked representation of the 11 data qubits.
+///
+/// This is stored as
+///
+/// ```text
+/// 0b00ZZZZZZ_ZZZZZXXX_XXXXXXXX
+///     a98765_43210a98_76543210
+///     |-----z----||-----x----|
+/// ```
+///
+/// The exact representation is observable through [`Self::index`] and similar methods.
+///
+/// This is stored completely phaseless; we don't distinguish `Y`, `-iY`, `-Y` and `iY`.  The high
+/// bits should always be zero.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct PackedData(u32);
 impl PackedData {
@@ -89,6 +102,15 @@ impl PackedData {
         Self(s ^ (r & anticommute_mask))
     }
 
+    /// Get the operator composition `self * other`; that is, multiply the two Paulis together,
+    /// with no interpretation or tracking of phase.
+    #[inline]
+    pub const fn compose(self, other: Self) -> Self {
+        // Up to phase, `X.Z == Z.X == Y`, so for bit vectors `x_l`, `z_l` (etc), we have
+        // `X^{x_l}Z^{z_l} . X^{x_r}Z^{z_r} == X^{x_l+x_r}Z^{z_l+z_r}`.
+        Self(self.0 ^ other.0)
+    }
+
     /// True iff `self` anticommutes (in total) with `other`.
     #[inline]
     pub const fn anticommutes(self, other: Self) -> bool {
@@ -103,6 +125,11 @@ impl PackedData {
     pub const fn index(self) -> usize {
         self.0 as usize
     }
+    /// Convert to the inner bit-packed value.
+    #[inline]
+    pub const fn value(self) -> u32 {
+        self.0
+    }
 
     /// Read in from an index.  Masks to only the valid bits.
     #[inline]
@@ -114,6 +141,38 @@ impl PackedData {
     #[inline]
     pub const fn from_index_unmasked(val: usize) -> Self {
         Self(val as u32)
+    }
+    /// Parse an ASCII string into a [`PackedData`].
+    #[inline]
+    pub const fn from_ascii(v: &[u8]) -> Option<Self> {
+        if v.len() != 11 {
+            return None;
+        }
+        let mut out = 0u32;
+        let mut i = 0;
+        while i < 11 {
+            out <<= 1;
+            match v[i] {
+                b'I' => (),
+                b'X' => out |= 0b1,
+                b'Y' => out |= 0b1000_0000_0001,
+                b'Z' => out |= 0b1000_0000_0000,
+                _ => return None,
+            }
+            i += 1;
+        }
+        Some(Self(out))
+    }
+
+    /// Unpack this data into literal [`Pauli`](qiskit_mir::ops::pbc::Pauli) objects.
+    #[inline]
+    pub fn to_paulis(self) -> [SinglePauli; 11] {
+        let mut index = self.0;
+        array::from_fn(|_| {
+            let p = SinglePauli::from_u8(((index & 0b1) | ((index >> 10) & 0b10)) as u8);
+            index >>= 1;
+            p
+        })
     }
 }
 impl fmt::Display for PackedData {
@@ -165,6 +224,12 @@ impl MeasurementTableBuilder<'_> {
         self.visited.insert(0);
     }
 
+    /// Make a single table for the given `pivot` Pauli value.
+    ///
+    /// This writes into the relevant nibbles of each `lens` (low bits for I, high bits for Y, etc)
+    /// and leaves the other nibbles untouched.
+    ///
+    /// Assumes that the relevant nibbles of `lens` start off zeroed.
     fn make_table(&mut self, pivot: SinglePauli, lens: &mut [u16]) -> Box<[Successor]> {
         self.reset();
         let mut table =
@@ -326,5 +391,124 @@ impl MeasurementTable {
     pub fn next(&self, cur: PackedData, pivot: SinglePauli) -> Option<PackedData> {
         let next = self.table[pivot as usize][cur.index()];
         (next != Successor::NATIVE).then_some(next.to_packed_data())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_data_anticommutes() {
+        let msg = [
+            ((b"IIIIIIIIIII", b"XYZIXYZIXYZ"), false),
+            ((b"XYZIXYZIXYZ", b"XYZIXYZIXYZ"), false),
+            ((b"IIIIIIIIIIX", b"IIIIIIIIIIZ"), true),
+            ((b"XIIIIIIIIII", b"ZIIIIIIIIII"), true),
+            ((b"IIIIIIIIIIY", b"XIIIIIIIIII"), false),
+            ((b"IIIIIYIIIII", b"IIIIIXIIIII"), true),
+            ((b"IIIIIYIIIII", b"IIIIIYIIIII"), false),
+            ((b"XIIIIIIIIIX", b"ZIIIIIIIIIZ"), false),
+            ((b"XXXXXXXXXXX", b"ZZZZZZZZZZZ"), true),
+            ((b"YYYYYYYYYYY", b"XXXXXXXXXXX"), true),
+            ((b"ZZZZZZZZZZZ", b"ZZZZZZZZZZZ"), false),
+            ((b"XXIIIIIIIZZ", b"ZYIIIIIIIXY"), false),
+            ((b"YYZYYIXXXXX", b"XYXZIYZZYZY"), false),
+            ((b"XZYIXYZXIXY", b"YZXYXYZYYIY"), true),
+            ((b"IYIXXXXZIXZ", b"IZZXIYXYZIY"), false),
+            ((b"YXXIZIZIIII", b"ZZYYYXYYIZX"), true),
+            ((b"XZIIZYZZZYI", b"XZIYYYXIIIX"), false),
+            ((b"YZYYZYIYYYY", b"YXYXZIIYYXY"), true),
+            ((b"ZZXZZYZIZIZ", b"IIIYZIXZYXY"), false),
+            ((b"ZYYYYYXXZZI", b"YIXYIIYIYXX"), true),
+        ]
+        .into_iter()
+        .filter_map(|((left, right), expected)| {
+            let left = PackedData::from_ascii(left).unwrap();
+            let right = PackedData::from_ascii(right).unwrap();
+            let actual = left.anticommutes(right);
+            (actual != expected).then(|| {
+                format!("anticommutes({left}, {right}) -> {actual}, but should be {expected}")
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(msg.is_empty(), "{msg}");
+    }
+
+    #[test]
+    fn packed_data_compose() {
+        let msg = [
+            ((b"IIIIIIIIIII", b"XYZIXYZIXYZ"), b"XYZIXYZIXYZ"),
+            ((b"XYZIXYZIXYZ", b"XYZIXYZIXYZ"), b"IIIIIIIIIII"),
+            ((b"IIIIIIIIIIX", b"IIIIIIIIIIZ"), b"IIIIIIIIIIY"),
+            ((b"XIIIIIIIIII", b"ZIIIIIIIIII"), b"YIIIIIIIIII"),
+            ((b"IIIIIIIIIIY", b"XIIIIIIIIII"), b"XIIIIIIIIIY"),
+            ((b"IIIIIYIIIII", b"IIIIIXIIIII"), b"IIIIIZIIIII"),
+            ((b"IIIIIYIIIII", b"IIIIIYIIIII"), b"IIIIIIIIIII"),
+            ((b"XIIIIIIIIIX", b"ZIIIIIIIIIZ"), b"YIIIIIIIIIY"),
+            ((b"XXXXXXXXXXX", b"ZZZZZZZZZZZ"), b"YYYYYYYYYYY"),
+            ((b"YYYYYYYYYYY", b"XXXXXXXXXXX"), b"ZZZZZZZZZZZ"),
+            ((b"ZZZZZZZZZZZ", b"ZZZZZZZZZZZ"), b"IIIIIIIIIII"),
+            ((b"XXIIIIIIIZZ", b"ZYIIIIIIIXY"), b"YZIIIIIIIYX"),
+            ((b"YYZYYIXXXXX", b"XYXZIYZZYZY"), b"ZIYXYYYYZYZ"),
+            ((b"XZYIXYZXIXY", b"YZXYXYZYYIY"), b"ZIZYIIIZYXI"),
+            ((b"IYIXXXXZIXZ", b"IZZXIYXYZIY"), b"IXZIXZIXZXX"),
+            ((b"YXXIZIZIIII", b"ZZYYYXYYIZX"), b"XYZYXXXYIZX"),
+            ((b"XZIIZYZZZYI", b"XZIYYYXIIIX"), b"IIIYXIYZZYX"),
+            ((b"YZYYZYIYYYY", b"YXYXZIIYYXY"), b"IYIZIYIIIZI"),
+            ((b"ZZXZZYZIZIZ", b"IIIYZIXZYXY"), b"ZZXXIYYZXXX"),
+            ((b"ZYYYYYXXZZI", b"YIXYIIYIYXX"), b"XYZIYYZXXYX"),
+        ]
+        .into_iter()
+        .filter_map(|((left, right), expected)| {
+            let left = PackedData::from_ascii(left).unwrap();
+            let right = PackedData::from_ascii(right).unwrap();
+            let expected = PackedData::from_ascii(expected).unwrap();
+            let actual = left.compose(right);
+            (actual != expected)
+                .then(|| format!("compose({left}, {right}) -> {actual}, but should be {expected}"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(msg.is_empty(), "{msg}");
+    }
+    #[test]
+    fn packed_data_evolve_pi_2() {
+        let msg = [
+            ((b"IIIIIIIIIII", b"XYZIXYZIXYZ"), b"IIIIIIIIIII"),
+            ((b"XYZIXYZIXYZ", b"XYZIXYZIXYZ"), b"XYZIXYZIXYZ"),
+            ((b"IIIIIIIIIIX", b"IIIIIIIIIIZ"), b"IIIIIIIIIIY"),
+            ((b"XIIIIIIIIII", b"ZIIIIIIIIII"), b"YIIIIIIIIII"),
+            ((b"IIIIIIIIIIY", b"XIIIIIIIIII"), b"IIIIIIIIIIY"),
+            ((b"IIIIIYIIIII", b"IIIIIXIIIII"), b"IIIIIZIIIII"),
+            ((b"IIIIIYIIIII", b"IIIIIYIIIII"), b"IIIIIYIIIII"),
+            ((b"XIIIIIIIIIX", b"ZIIIIIIIIIZ"), b"XIIIIIIIIIX"),
+            ((b"XXXXXXXXXXX", b"ZZZZZZZZZZZ"), b"YYYYYYYYYYY"),
+            ((b"YYYYYYYYYYY", b"XXXXXXXXXXX"), b"ZZZZZZZZZZZ"),
+            ((b"ZZZZZZZZZZZ", b"ZZZZZZZZZZZ"), b"ZZZZZZZZZZZ"),
+            ((b"XXIIIIIIIZZ", b"ZYIIIIIIIXY"), b"XXIIIIIIIZZ"),
+            ((b"YYZYYIXXXXX", b"XYXZIYZZYZY"), b"YYZYYIXXXXX"),
+            ((b"XZYIXYZXIXY", b"YZXYXYZYYIY"), b"ZIZYIIIZYXI"),
+            ((b"IYIXXXXZIXZ", b"IZZXIYXYZIY"), b"IYIXXXXZIXZ"),
+            ((b"YXXIZIZIIII", b"ZZYYYXYYIZX"), b"XYZYXXXYIZX"),
+            ((b"XZIIZYZZZYI", b"XZIYYYXIIIX"), b"XZIIZYZZZYI"),
+            ((b"YZYYZYIYYYY", b"YXYXZIIYYXY"), b"IYIZIYIIIZI"),
+            ((b"ZZXZZYZIZIZ", b"IIIYZIXZYXY"), b"ZZXZZYZIZIZ"),
+            ((b"ZYYYYYXXZZI", b"YIXYIIYIYXX"), b"XYZIYYZXXYX"),
+        ]
+        .into_iter()
+        .filter_map(|((left, right), expected)| {
+            let left = PackedData::from_ascii(left).unwrap();
+            let right = PackedData::from_ascii(right).unwrap();
+            let expected = PackedData::from_ascii(expected).unwrap();
+            let actual = left.evolve_pi_2(right);
+            (actual != expected).then(|| {
+                format!("evolve_pi_2({left}, {right}) -> {actual}, but should be {expected}")
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+        assert!(msg.is_empty(), "{msg}");
     }
 }

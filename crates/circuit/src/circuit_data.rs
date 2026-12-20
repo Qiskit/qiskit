@@ -2658,7 +2658,7 @@ impl PyCircuitData {
                         PauliBased::PauliProductRotation(ppr.clone()).into()
                     }
                     OperationRef::CustomOperation(custom_operation) => {
-                        BoxedCustomOperation::from(custom_operation.clone_dyn()).into()
+                        BoxedCustomOperation::from(dyn_clone::clone_box(custom_operation)).into()
                     }
                     OperationRef::Store(store) => store.clone().into(),
                 };
@@ -2687,7 +2687,7 @@ impl PyCircuitData {
                         PauliBased::PauliProductRotation(ppr.clone()).into()
                     }
                     OperationRef::CustomOperation(custom_operation) => {
-                        BoxedCustomOperation::from(custom_operation.clone_dyn()).into()
+                        BoxedCustomOperation::from(dyn_clone::clone_box(custom_operation)).into()
                     }
                     OperationRef::Store(store) => store.clone().into(),
                 };
