@@ -1213,7 +1213,6 @@ class SparsePauliOp(LinearOp):
             return (parameter.name, -1, parameter.uuid)
 
         return ParameterView(sorted(ret, key=key))
-        # return ParameterView(ret)
 
     def assign_parameters(
         self,
