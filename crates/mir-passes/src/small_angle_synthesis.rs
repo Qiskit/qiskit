@@ -67,7 +67,7 @@ impl SmallAngleSynthesis {
     /// Returns whether `ir` was modified.
     ///
     /// **Panics** if the instruction at `idx` is not a Pauli rotation.
-    fn small_angle_synthesis(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
+    fn synthesize_small_angle(&self, ir: &mut Mir, idx: Index) -> Result<bool, RossSelingerError> {
         let inst = ir.instructions()[idx].weight();
         let MirOp::PauliRotation(rot) = inst.op() else {
             panic!("caller must ensure a Pauli rotation");
@@ -90,6 +90,16 @@ impl SmallAngleSynthesis {
             return Ok(false);
         };
 
+        // shorthand constructor
+        let rotation = |paulis, angle| {
+            MirInstruction::new(
+                MirOp::PauliRotation(PauliRotation::new(paulis, angle)),
+                qids.clone(),
+                SymbolIdList::default(),
+                SymbolIdList::default(),
+            )
+        };
+
         // construct a change of basis so we can synthesize
         // each instruction as a rotation around a single-qubit axis:
         // R(P, φ)
@@ -105,6 +115,7 @@ impl SmallAngleSynthesis {
         //
         // if P is already weight-1, then Q = P and U is not needed.
         let p_k = p_paulis[k];
+        let width = p_paulis.len();
         let p_weight = p_paulis.iter().filter(|&&p| p != Pauli::I).count();
         let (u_k, q_k) = match p_k {
             Pauli::X => (Pauli::Z, Pauli::Y),
@@ -112,24 +123,29 @@ impl SmallAngleSynthesis {
             Pauli::Z => (Pauli::Y, Pauli::X),
             Pauli::I => unreachable!("k is the index of a non-identity Pauli"),
         };
-        let mut u_paulis = p_paulis.to_vec();
-        u_paulis[k] = u_k;
-        let u_paulis = PauliString::new(u_paulis);
 
-        // TODO: implement `rem_euclid` for `AngleType`(?)
-        // split off the Clifford part of the angle, so only phi in [0, 0.5) is synthesized
-        let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
-        let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
-
-        // shorthand constructor
-        let rotation = |paulis, angle| {
-            MirInstruction::new(
-                MirOp::PauliRotation(PauliRotation::new(paulis, angle)),
-                qids.clone(),
-                SymbolIdList::default(),
-                SymbolIdList::default(),
+        let (axis, u_front, u_back) = if p_weight == 1 {
+            (p_k, None, None)
+        } else {
+            let mut u_paulis = p_paulis.to_vec();
+            u_paulis[k] = u_k;
+            let u_paulis = PauliString::new(u_paulis);
+            // TODO: use `Neg` for `AngleType` from #17760
+            (
+                q_k,
+                Some(rotation(u_paulis.clone(), AngleType::S_LIKE)),
+                Some(rotation(u_paulis, AngleType::new(-AngleType::S_LIKE.get()))),
             )
         };
+
+        // TODO: implement `rem_euclid` and `Sub` for `AngleType`
+        // split off the Clifford part of the angle, so only phi in [0, 0.5) is synthesized
+        let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
+        let clifford_angle = AngleType::new(angle.get() - phi.get());
+        let clifford = (clifford_angle != AngleType::ZERO)
+            .then(|| rotation(rot.paulis().clone(), clifford_angle));
+
+        let circuit_res = gridsynth_rz(phi.as_rad(), self.epsilon)?;
 
         // TODO: consider cancelling neighboring rotations?
         // - merge neighboring rotations about the same Pauli by adding their angles
@@ -143,51 +159,26 @@ impl SmallAngleSynthesis {
             .iter()
             .flat_map(|inst| pauli_rotation_from_gate(inst.op.standard_gate()))
             .map(|&(g_pauli, g_angle)| {
-                let mut paulis = vec![Pauli::I; u_paulis.len()];
+                let mut paulis = vec![Pauli::I; width];
                 paulis[k] = match g_pauli {
-                    Pauli::Z => {
-                        if p_weight == 1 {
-                            p_k
-                        } else {
-                            q_k
-                        }
-                    }
+                    Pauli::Z => axis,
                     Pauli::X => u_k,
                     _ => unreachable!("gridsynth gates only use Z and X rotations"),
                 };
                 rotation(PauliString::new(paulis), g_angle)
             });
 
-        // write back the synthesized gate sequence
-        {
-            if p_weight > 1 {
-                ir.instructions_mut()
-                    .insert_before(idx, rotation(u_paulis.clone(), AngleType::S_LIKE));
-            }
-            for gate in g_sequence {
-                ir.instructions_mut().insert_before(idx, gate);
-            }
-            if p_weight > 1 {
-                // TODO: use `Neg` for `AngleType` from #17760
-                ir.instructions_mut().insert_before(
-                    idx,
-                    rotation(u_paulis, AngleType::new(-AngleType::S_LIKE.get())),
-                );
-            }
+        // TODO: should [`LineGraph`] have a method to replace a node with a sequence?
+        // write back the new instructions
+        let sequence = u_front
+            .into_iter()
+            .chain(g_sequence)
+            .chain(u_back)
+            .chain(clifford);
+        for inst in sequence {
+            ir.instructions_mut().insert_before(idx, inst);
         }
-
-        // TODO: implement `Sub` for `AngleType`
-        // finally, update the original instruction's angle to the Clifford part
-        // or remove it if zero
-        let clifford_remainder = AngleType::new(angle.get() - phi.get());
-        if clifford_remainder == AngleType::ZERO {
-            ir.instructions_mut().remove(idx);
-        } else {
-            let MirOp::PauliRotation(rot) = ir.instructions_mut()[idx].weight_mut().op_mut() else {
-                unreachable!("we checked the op type at the start");
-            };
-            *rot = PauliRotation::new(rot.paulis().clone(), clifford_remainder);
-        }
+        ir.instructions_mut().remove(idx);
 
         Ok(true)
     }
@@ -212,7 +203,7 @@ impl StaticPass<Mir> for SmallAngleSynthesis {
             let MirOp::PauliRotation(_) = inst.op() else {
                 continue;
             };
-            modified |= self.small_angle_synthesis(&mut ir, cur_index)?;
+            modified |= self.synthesize_small_angle(&mut ir, cur_index)?;
         }
 
         ctx.ir_modified = modified;
@@ -220,7 +211,7 @@ impl StaticPass<Mir> for SmallAngleSynthesis {
     }
 }
 
-// TODO: replace this with existing shared code, such as `STANDARD_GATE_SUBSTITUTIONS`
+// TODO: replace this with existing shared code, such as [`STANDARD_GATE_SUBSTITUTIONS`]
 /// Pauli rotations equal to `gate` up to a global phase.
 fn pauli_rotation_from_gate(gate: StandardGate) -> &'static [(Pauli, AngleType)] {
     match gate {
