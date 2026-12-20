@@ -13,9 +13,9 @@
 #[cfg(feature = "py")]
 pub use mcx::{
     c3x, c4x, synth_mcp_noaux_sp22, synth_mcp_noaux_v24, synth_mcrx_noaux, synth_mcry_noaux,
-    synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_1_nzs24, synth_mcx_2_kg24, synth_mcx_explicit,
-    synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15, synth_mcx_n_dirty_m15, synth_mcx_noaux_hp24,
-    synth_mcx_noaux_sp22,
+    synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_1_nzs24, synth_mcx_2_kg24,
+    synth_mcx_explicit, synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15, synth_mcx_n_dirty_m15,
+    synth_mcx_noaux_hp24, synth_mcx_noaux_sp22,
 };
 pub use mcx::{synth_mcp_noaux_default, synth_mcrz_noaux};
 #[cfg(feature = "py")]

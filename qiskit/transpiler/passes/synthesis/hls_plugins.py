@@ -1738,8 +1738,11 @@ class MCXSynthesisDefault(HighLevelSynthesisPlugin):
                 MCXSynthesis1CleanNZS24,
                 MCXSynthesis2DirtyKG24,
                 MCXSynthesis1DirtyKG24,
-                (MCXSynthesis1DirtyNZS24 if high_level_object.num_ctrl_qubits < 11
-                 else MCXSynthesis1CleanB95),
+                (
+                    MCXSynthesis1DirtyNZS24
+                    if high_level_object.num_ctrl_qubits < 11
+                    else MCXSynthesis1CleanB95
+                ),
                 (
                     MCXSynthesisNoAuxSP22
                     if high_level_object.num_ctrl_qubits <= 32
@@ -1763,8 +1766,11 @@ class MCXSynthesisDefault(HighLevelSynthesisPlugin):
                 MCXSynthesis1CleanNZS24,
                 MCXSynthesis2DirtyKG24,
                 MCXSynthesis1DirtyKG24,
-                (MCXSynthesis1DirtyNZS24 if 6 < high_level_object.num_ctrl_qubits < 11
-                else MCXSynthesis1CleanB95),
+                (
+                    MCXSynthesis1DirtyNZS24
+                    if 6 < high_level_object.num_ctrl_qubits < 11
+                    else MCXSynthesis1CleanB95
+                ),
                 (
                     MCXSynthesisNoAuxSP22
                     if high_level_object.num_ctrl_qubits <= 32
