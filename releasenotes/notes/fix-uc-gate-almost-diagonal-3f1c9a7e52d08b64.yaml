@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Fixed the synthesis of :class:`.UCGate`, which could return a wrong circuit, or raise an error
+    that a matrix is not unitary, if the gates were related by an almost diagonal matrix, or were
+    only unitary up to about :math:`10^{-10}`. This also affected :class:`.StatePreparation`,
+    :class:`.Initialize` and :class:`.Isometry`, for example for states with some amplitudes of
+    about :math:`10^{-8}`.
+
+    Fixed `#17867 <https://github.com/Qiskit/qiskit/issues/17867>`__.
