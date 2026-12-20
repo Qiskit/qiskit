@@ -207,34 +207,34 @@ mod sealed {
     }
 }
 
-// An enum for statically defined ops and an additional custom op variant
+// An enum for statically defined ops and a custom op variant.
 #[derive(Debug, Clone)]
 pub enum StoredOp {
-    ShotLoop(ops::ShotLoop),
-    Constant(ops::Constant),
-    Cast(ops::Cast),
-    BroadcastTo(ops::BroadcastTo),
-    Add(ops::Add),
-    Subtract(ops::Subtract),
-    Multiply(ops::Multiply),
-    Divide(ops::Divide),
-    Remainder(ops::Remainder),
-    Power(ops::Power),
-    BindParameters(ops::BindParameters),
-    BitwiseAnd(ops::BitwiseAnd),
-    BitwiseNot(ops::BitwiseNot),
-    BitwiseOr(ops::BitwiseOr),
-    BitwiseXor(ops::BitwiseXor),
-    Parity(ops::Parity),
-    DotGeneral(ops::DotGeneral),
-    EulerAnglesZYZ(ops::EulerAnglesZYZ),
-    Entropy(ops::Entropy),
-    Split(ops::Split),
-    Uniform(ops::Uniform),
-    UniformInt(ops::UniformInt),
-    Mean(ops::Mean),
-    Std(ops::Std),
-    Variance(ops::Variance),
+    ShotLoop(Box<ops::ShotLoop>),
+    Constant(Box<ops::Constant>),
+    Cast(Box<ops::Cast>),
+    BroadcastTo(Box<ops::BroadcastTo>),
+    Add(Box<ops::Add>),
+    Subtract(Box<ops::Subtract>),
+    Multiply(Box<ops::Multiply>),
+    Divide(Box<ops::Divide>),
+    Remainder(Box<ops::Remainder>),
+    Power(Box<ops::Power>),
+    BindParameters(Box<ops::BindParameters>),
+    BitwiseAnd(Box<ops::BitwiseAnd>),
+    BitwiseNot(Box<ops::BitwiseNot>),
+    BitwiseOr(Box<ops::BitwiseOr>),
+    BitwiseXor(Box<ops::BitwiseXor>),
+    Parity(Box<ops::Parity>),
+    DotGeneral(Box<ops::DotGeneral>),
+    EulerAnglesZYZ(Box<ops::EulerAnglesZYZ>),
+    Entropy(Box<ops::Entropy>),
+    Split(Box<ops::Split>),
+    Uniform(Box<ops::Uniform>),
+    UniformInt(Box<ops::UniformInt>),
+    Mean(Box<ops::Mean>),
+    Std(Box<ops::Std>),
+    Variance(Box<ops::Variance>),
     Custom(BoxedProgramOp),
 }
 
@@ -243,7 +243,7 @@ macro_rules! impl_stored_op_from {
         $(
             impl From<ops::$op> for StoredOp {
                 fn from(op: ops::$op) -> Self {
-                    Self::$op(op)
+                    Self::$op(Box::new(op))
                 }
             }
         )+
@@ -281,32 +281,32 @@ impl_stored_op_from!(
 impl StoredOp {
     pub fn as_erased_op(&self) -> &dyn ErasedProgramOp {
         match self {
-            Self::ShotLoop(op) => op,
-            Self::Constant(op) => op,
-            Self::Cast(op) => op,
-            Self::BroadcastTo(op) => op,
-            Self::Add(op) => op,
-            Self::Subtract(op) => op,
-            Self::Multiply(op) => op,
-            Self::Divide(op) => op,
-            Self::Remainder(op) => op,
-            Self::Power(op) => op,
-            Self::BindParameters(op) => op,
-            Self::BitwiseAnd(op) => op,
-            Self::BitwiseNot(op) => op,
-            Self::BitwiseOr(op) => op,
-            Self::BitwiseXor(op) => op,
-            Self::Parity(op) => op,
-            Self::DotGeneral(op) => op,
-            Self::EulerAnglesZYZ(op) => op,
-            Self::Entropy(op) => op,
-            Self::Split(op) => op,
-            Self::Uniform(op) => op,
-            Self::UniformInt(op) => op,
-            Self::Mean(op) => op,
-            Self::Std(op) => op,
-            Self::Variance(op) => op,
-            Self::Custom(op) => &**op,
+            Self::ShotLoop(op) => op.as_ref(),
+            Self::Constant(op) => op.as_ref(),
+            Self::Cast(op) => op.as_ref(),
+            Self::BroadcastTo(op) => op.as_ref(),
+            Self::Add(op) => op.as_ref(),
+            Self::Subtract(op) => op.as_ref(),
+            Self::Multiply(op) => op.as_ref(),
+            Self::Divide(op) => op.as_ref(),
+            Self::Remainder(op) => op.as_ref(),
+            Self::Power(op) => op.as_ref(),
+            Self::BindParameters(op) => op.as_ref(),
+            Self::BitwiseAnd(op) => op.as_ref(),
+            Self::BitwiseNot(op) => op.as_ref(),
+            Self::BitwiseOr(op) => op.as_ref(),
+            Self::BitwiseXor(op) => op.as_ref(),
+            Self::Parity(op) => op.as_ref(),
+            Self::DotGeneral(op) => op.as_ref(),
+            Self::EulerAnglesZYZ(op) => op.as_ref(),
+            Self::Entropy(op) => op.as_ref(),
+            Self::Split(op) => op.as_ref(),
+            Self::Uniform(op) => op.as_ref(),
+            Self::UniformInt(op) => op.as_ref(),
+            Self::Mean(op) => op.as_ref(),
+            Self::Std(op) => op.as_ref(),
+            Self::Variance(op) => op.as_ref(),
+            Self::Custom(op) => op.as_ref(),
         }
     }
 
