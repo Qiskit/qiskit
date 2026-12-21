@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed a bug in :class:`.ResetAfterMeasureSimplification` that omitted the
+    condition bit from the classical arguments of the generated :class:`.IfElseOp`.
+    Tools that inspect :attr:`.CircuitInstruction.clbits` can now identify the
+    dependency on the measurement.

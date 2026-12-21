@@ -13,9 +13,7 @@
 """Test the ResetAfterMeasureSimplification pass"""
 
 from qiskit import QuantumCircuit, ClassicalRegister, QuantumRegister
-from qiskit.circuit import Clbit
 from qiskit.transpiler.passes.optimization import ResetAfterMeasureSimplification
-from qiskit.circuit import IfElseOp
 from test import QiskitTestCase
 
 
@@ -31,10 +29,8 @@ class TestResetAfterMeasureSimplificationt(QiskitTestCase):
 
         ans_qc = QuantumCircuit(1, 1)
         ans_qc.measure(0, 0)
-        x_body = QuantumCircuit(1)
-        x_body.x(0)
-        new_x = IfElseOp((ans_qc.clbits[0], 1), x_body)
-        ans_qc.append(new_x, [ans_qc.qubits[0]])
+        with ans_qc.if_test((0, True)):
+            ans_qc.x(0)
 
         self.assertEqual(new_qc, ans_qc)
 
@@ -60,10 +56,8 @@ class TestResetAfterMeasureSimplificationt(QiskitTestCase):
 
         ans_qc = QuantumCircuit(qr, cr1, cr2)
         ans_qc.measure(0, 1)
-        x_body = QuantumCircuit(1)
-        x_body.x(0)
-        new_x = IfElseOp((cr2[0], 1), x_body)
-        ans_qc.append(new_x, [ans_qc.qubits[0]])
+        with ans_qc.if_test((cr2[0], True)):
+            ans_qc.x(0)
 
         self.assertEqual(new_qc, ans_qc)
 
@@ -88,10 +82,8 @@ class TestResetAfterMeasureSimplificationt(QiskitTestCase):
 
         ans_qc = QuantumCircuit(1, 2)
         ans_qc.measure(0, 0)
-        x_body = QuantumCircuit(1)
-        x_body.x(0)
-        new_x = IfElseOp((ans_qc.clbits[0], 1), x_body)
-        ans_qc.append(new_x, [ans_qc.qubits[0]])
+        with ans_qc.if_test((0, True)):
+            ans_qc.x(0)
         ans_qc.reset(0)
         self.assertEqual(new_qc, ans_qc)
 
@@ -107,10 +99,8 @@ class TestResetAfterMeasureSimplificationt(QiskitTestCase):
 
         ans_qc = QuantumCircuit(2, 2)
         ans_qc.measure(0, 0)
-        x_body = QuantumCircuit(1)
-        x_body.x(0)
-        new_x = IfElseOp((Clbit(ClassicalRegister(2, "c"), 0), 1), x_body)
-        ans_qc.append(new_x, [ans_qc.qubits[0]])
+        with ans_qc.if_test((0, True)):
+            ans_qc.x(0)
         ans_qc.reset(1)
         ans_qc.measure(1, 1)
 
@@ -159,10 +149,8 @@ class TestResetAfterMeasureSimplificationt(QiskitTestCase):
 
         base_expected = QuantumCircuit(1, 1)
         base_expected.measure(0, 0)
-        x_body = QuantumCircuit(1)
-        x_body.x(0)
-        new_x = IfElseOp((base_expected.clbits[0], True), x_body)
-        base_expected.append(new_x, [base_expected.qubits[0]])
+        with base_expected.if_test((0, True)):
+            base_expected.x(0)
 
         test = QuantumCircuit(1, 1)
         test.if_else(
