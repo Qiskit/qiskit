@@ -7994,7 +7994,7 @@ impl DAGCircuit {
             })
     }
 
-    fn try_eq(&self, other: &Self) -> Result<bool, EqError> {
+    pub fn try_eq(&self, other: &Self) -> Result<bool, EqError> {
         if self.num_qubits() != other.num_qubits() || self.num_clbits() != other.num_clbits() {
             return Ok(false);
         }
@@ -8016,7 +8016,7 @@ impl DAGCircuit {
 }
 
 #[derive(Error, Debug)]
-enum EqError {
+pub enum EqError {
     #[cfg(feature = "py")]
     #[error(transparent)]
     FromPython(#[from] PyErr),
