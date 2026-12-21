@@ -21,7 +21,7 @@ use qiskit_mir::{
 use qiskit_passmanager::{PassContext, StaticPass};
 use qiskit_synthesis::ross_selinger::{RossSelingerError, gridsynth_cleanup, gridsynth_rz};
 
-/// Cache of parsed rotations from [`gridsynth_rz`], by angle.
+/// Cache of parsed rotations from [`gridsynth_rz`], keyed by bits of `|φ|`.
 type RotationCache = HashMap<u64, Vec<(Pauli, AngleType)>>;
 
 /// A pass that synthesizes small-angle Pauli rotations into Clifford+T sequences.
@@ -143,6 +143,19 @@ impl SmallAngleSynthesis {
             )
         };
 
+        // TODO: implement arithmetic for `AngleType`
+        // split off the nearest Clifford angle (a multiple of 0.5), so phi is in [-0.25, 0.25]
+        let clifford_angle = AngleType::new(
+            (angle.get() / AngleType::S_LIKE.get()).round() * AngleType::S_LIKE.get(),
+        );
+        // TODO: emit the Cliffords using the representation from #17330
+        let clifford = (clifford_angle != AngleType::ZERO)
+            .then(|| rotation(rot.paulis().clone(), clifford_angle));
+
+        // synthesize |phi|, so that +phi and -phi share a cache entry
+        let phi = AngleType::new(angle.get() - clifford_angle.get());
+        let abs_phi = AngleType::new(phi.get().abs());
+
         // construct a change of basis so we can synthesize
         // each instruction as a rotation around a single-qubit axis:
         // R(P, φ)
@@ -165,7 +178,7 @@ impl SmallAngleSynthesis {
             Pauli::I => unreachable!("k is the index of a non-identity Pauli"),
         };
         // if P is already weight-1, then Q = P and U is not needed
-        let axis = if p_weight == 1 { p_k } else { q_k };
+        let q_k = if p_weight == 1 { p_k } else { q_k };
         let u_rotation = |angle| {
             (p_weight > 1).then(|| {
                 let mut u_paulis = p_paulis.to_vec();
@@ -176,19 +189,6 @@ impl SmallAngleSynthesis {
         // TODO: use `Neg` for `AngleType` from #17760
         let u_front = u_rotation(AngleType::S_LIKE);
         let u_back = u_rotation(AngleType::new(-AngleType::S_LIKE.get()));
-
-        // TODO: implement arithmetic for `AngleType`
-        // split off the nearest Clifford angle (a multiple of 0.5), so phi is in [-0.25, 0.25]
-        let clifford_angle = AngleType::new(
-            (angle.get() / AngleType::S_LIKE.get()).round() * AngleType::S_LIKE.get(),
-        );
-        // TODO: emit the Cliffords using the representation from #17330
-        let clifford = (clifford_angle != AngleType::ZERO)
-            .then(|| rotation(rot.paulis().clone(), clifford_angle));
-
-        // synthesize |phi|, so that +phi and -phi share a cache entry
-        let phi = AngleType::new(angle.get() - clifford_angle.get());
-        let abs_phi = AngleType::new(phi.get().abs());
 
         // TODO: implement `Eq` and `Hash` for `AngleType`, to use it as the key directly(?)
         let cached_sequence = match cache.entry(abs_phi.get().to_bits()) {
@@ -201,7 +201,7 @@ impl SmallAngleSynthesis {
             // TODO: use `AngleType` arithmetic
             // the cached sequence is for |phi|, so if phi is negative, negate the Z rotations
             .map(|&(pauli, angle)| match pauli {
-                Pauli::Z if phi != abs_phi => (pauli, AngleType::new(-angle.get())),
+                Pauli::Z if phi.get() < 0.0 => (pauli, AngleType::new(-angle.get())),
                 _ => (pauli, angle),
             })
             // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
@@ -209,7 +209,7 @@ impl SmallAngleSynthesis {
             // padded with Id, so written with respect to the full qid
             .map(|(pauli, angle)| {
                 let mut g_paulis = vec![Pauli::I; width];
-                g_paulis[k] = if pauli == Pauli::Z { axis } else { u_k };
+                g_paulis[k] = if pauli == Pauli::Z { q_k } else { u_k };
                 rotation(PauliString::new(g_paulis), angle)
             });
 
@@ -231,7 +231,9 @@ impl SmallAngleSynthesis {
 
 impl StaticPass<Mir> for SmallAngleSynthesis {
     fn run(&self, mut ir: Box<Mir>, ctx: &mut PassContext) -> anyhow::Result<Box<Mir>> {
-        gridsynth_cleanup(); // clears the internal gridsynth cache (fixed epsilon)
+        // gridsynth's caches depend on epsilon
+        gridsynth_cleanup();
+
         let mut cache = RotationCache::new();
 
         let mut modified = false;
