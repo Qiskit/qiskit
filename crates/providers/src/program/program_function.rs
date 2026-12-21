@@ -21,6 +21,10 @@ use crate::tensor::{Tensor, TensorType};
 /// A position within one instruction's ordered operands or results.
 type Slot = u16;
 
+/// The maximum number of axes of a parameter or a result of an instruction. This is the
+/// same limit as NumPy to make interop more convenient.
+pub const MAX_NDIM: usize = 64;
+
 /// An instruction's position in the function that holds it.
 ///
 /// Ids are dense, never reused, and only meaningful within the function that issued them.
@@ -30,7 +34,7 @@ type Slot = u16;
 pub struct InstructionId(u32);
 
 impl InstructionId {
-    /// The underlying index, for use as a dense array subscript.
+    /// Return the underlying index, for use as a dense array subscript.
     pub fn index(self) -> usize {
         self.0 as usize
     }
@@ -50,12 +54,12 @@ pub struct Value {
 }
 
 impl Value {
-    /// The instruction that produces this value.
+    /// Return the instruction that produces this value.
     pub fn instruction(self) -> InstructionId {
         self.instruction
     }
 
-    /// Which of that instruction's results this value is.
+    /// Return which of that instruction's results this value is.
     pub fn slot(self) -> usize {
         self.slot as usize
     }
@@ -84,11 +88,7 @@ pub enum InstructionRole {
     Result,
 }
 
-/// What an instruction is, and what it holds.
-///
-/// An instruction has a [`ProgramOp`] only in the [`Op`](Self::Op) case and a callee only in the
-/// [`Call`](Self::Call) case, so this answers what [`InstructionRole`] answers and hands over the
-/// payload as well.
+/// View of an instruction.
 #[derive(Clone, Copy)]
 pub enum InstructionView<'a> {
     /// A function input, supplied by the caller.
@@ -102,7 +102,7 @@ pub enum InstructionView<'a> {
 }
 
 impl<'a> InstructionView<'a> {
-    /// What part the instruction plays, without its payload.
+    /// Return what part the instruction plays, without its payload.
     pub fn role(self) -> InstructionRole {
         match self {
             Self::Parameter => InstructionRole::Parameter,
@@ -137,8 +137,8 @@ impl<'a> InstructionView<'a> {
         }
     }
 
-    /// How many operands the instruction takes, or `None` when only the callee settles that. A call
-    /// takes one operand per parameter of the function it names.
+    /// Return how many operands the instruction takes, or `None` when only the callee settles that.
+    /// A call takes one operand per parameter of the function it names.
     fn arity(self) -> Option<usize> {
         match self {
             Self::Parameter => Some(0),
@@ -152,8 +152,8 @@ impl<'a> InstructionView<'a> {
         match self {
             Self::Parameter | Self::Result => true,
             Self::Op(op) => op.has_builtin_eval(),
-            // A call is evaluated by the program holding its callee, so a function that contains
-            // one cannot be evaluated on its own.
+            // A call is evaluated by the program holding its callee, so a function containing one
+            // cannot be evaluated on its own.
             Self::Call(_) => false,
         }
     }
@@ -169,6 +169,7 @@ pub struct Signature {
 }
 
 /// The evaluation content of an instruction.
+#[derive(Debug, Clone)]
 enum InstructionBody {
     Parameter,
     Op(BoxedProgramOp),
@@ -177,7 +178,7 @@ enum InstructionBody {
 }
 
 impl InstructionBody {
-    /// What this instruction is, and what it holds.
+    /// Return what this instruction is, and what it holds.
     fn view(&self) -> InstructionView<'_> {
         match self {
             Self::Parameter => InstructionView::Parameter,
@@ -189,20 +190,16 @@ impl InstructionBody {
 }
 
 /// One instruction of a function: what it is, what it reads, and what it produces.
+#[derive(Debug, Clone)]
 struct ProgramInstruction {
     body: InstructionBody,
-    /// The values this instruction consumes, in operand order. There are always
-    /// [`InstructionView::arity`] of them, so a half-wired instruction cannot be represented, and
-    /// this is the only record of how the function is connected.
+    /// The values this instruction consumes, in operand order.
     operands: Vec<Value>,
     /// The types inference produced for this instruction's results, one per result.
     output_types: Vec<TensorType>,
 }
 
 /// A read-only view of one instruction of a [`ProgramFunction`].
-///
-/// This holds the function as well as the instruction, because an instruction's operand types live
-/// on the instructions that produce them and so cannot be read from the instruction alone.
 #[derive(Clone, Copy)]
 pub struct InstructionRef<'a> {
     function: &'a ProgramFunction,
@@ -214,49 +211,60 @@ impl<'a> InstructionRef<'a> {
         &self.function.instructions[self.id.index()]
     }
 
-    /// This instruction's position in its function, which is its identity.
+    /// Return this instruction's position in its function, which is its identity.
     pub fn id(&self) -> InstructionId {
         self.id
     }
 
-    /// What part this instruction plays: an operation, or one end of the function's boundary.
+    /// Return what part this instruction plays: an operation, or one end of the function's
+    /// boundary.
     pub fn role(&self) -> InstructionRole {
         self.view().role()
     }
 
-    /// This instruction's type name within its namespace, `add` for instance.
+    /// Return this instruction's type name within its namespace, `add` for instance.
     pub fn name(&self) -> &'a str {
         self.view().name()
     }
 
-    /// The namespace this instruction's type belongs to, [`QISKIT`](crate::ops::QISKIT) for an op
-    /// Qiskit defines.
+    /// Return the namespace this instruction's type belongs to, [`QISKIT`](crate::ops::QISKIT) for
+    /// an op Qiskit defines.
     pub fn namespace(&self) -> &'a str {
         self.view().namespace()
     }
 
-    /// The name that categorizes this instruction and that a backend dispatches on, `qiskit.add`
-    /// for instance.
+    /// Return the name that categorizes this instruction and that a backend dispatches on,
+    /// `qiskit.add` for instance.
     pub fn full_name(&self) -> String {
         self.view().full_name()
     }
 
-    /// Whether Qiskit can evaluate this instruction in-process.
+    /// Return whether this instruction has a built-in implementation.
     pub fn has_builtin_eval(&self) -> bool {
         self.view().has_builtin_eval()
     }
 
-    /// What this instruction is, and what it holds.
+    /// Return what this instruction is, and what it holds.
     pub fn view(&self) -> InstructionView<'a> {
         self.instruction().body.view()
     }
 
-    /// The values this instruction consumes, in operand order.
+    /// Return the op this instruction applies, when it is an op of type `O`.
+    ///
+    /// This is `None` for a parameter, a call or a result, and for an op of any other type.
+    pub fn downcast<O: ProgramOp + 'static>(&self) -> Option<&'a O> {
+        match self.view() {
+            InstructionView::Op(op) => op.downcast_ref(),
+            _ => None,
+        }
+    }
+
+    /// Return the values this instruction consumes, in operand order.
     pub fn operands(&self) -> &'a [Value] {
         &self.instruction().operands
     }
 
-    /// The type of each operand, read from the instruction that produces it.
+    /// Return the type of each operand, read from the instruction that produces it.
     pub fn operand_types(&self) -> impl Iterator<Item = &'a TensorType> {
         let function = self.function;
         self.instruction()
@@ -265,14 +273,14 @@ impl<'a> InstructionRef<'a> {
             .map(move |&value| function.type_of(value).expect("an operand always exists"))
     }
 
-    /// The values this instruction produces, in result order.
+    /// Return the values this instruction produces, in result order.
     pub fn outputs(&self) -> impl Iterator<Item = Value> + 'a {
         let instruction = self.id;
         (0..self.instruction().output_types.len() as Slot)
             .map(move |slot| Value { instruction, slot })
     }
 
-    /// The type of each value this instruction produces, in result order.
+    /// Return the type of each value this instruction produces, in result order.
     pub fn output_types(&self) -> &'a [TensorType] {
         &self.instruction().output_types
     }
@@ -305,6 +313,9 @@ pub enum FunctionError {
         #[source]
         source: BoxedOpError,
     },
+
+    #[error("a tensor type has {ndim} axes, more than the maximum of {MAX_NDIM}")]
+    TooManyAxes { ndim: usize },
 
     /// An operand of a call does not satisfy the parameter type declared for the callee.
     #[error("operand {operand} of the call to {callee}: expected {expected}, got {actual}")]
@@ -348,8 +359,7 @@ pub enum FunctionEvalError {
         source: BoxedOpError,
     },
 
-    /// A function reached through a call instruction failed. The chain of these leads from the
-    /// entry point to the function that could not be evaluated.
+    /// A function reached through a call instruction failed.
     #[error("evaluating the call at instruction {instruction} to {callee}")]
     CallFailed {
         instruction: InstructionId,
@@ -358,9 +368,7 @@ pub enum FunctionEvalError {
         source: Box<FunctionEvalError>,
     },
 
-    /// An instruction's `eval` returned a different number of tensors than its type inference
-    /// promised when it was added. This is a bug in the instruction; it cannot be caught
-    /// statically, because instructions are stored type-erased.
+    /// An instruction's `eval` returned a different number of tensors than its type inference expected.
     #[error("instruction {instruction} returned {actual} result(s), expected {expected}")]
     ResultArityMismatch {
         instruction: InstructionId,
@@ -377,18 +385,14 @@ pub enum FunctionEvalError {
 ///  * call: a call to another function defined in a [`QuantumProgram`](super::QuantumProgram)
 ///  * op: some atomic operation represented as a [`ProgramOp`]
 ///
-/// Each instruction has some number of operands, and an instruction can only be added when values
-/// exist in the graph to assign to the operands; the first instruction added must have arity `0`,
-/// such as a parameter or [`Constant`](crate::ops::Constant) instruction. Values are specified
-/// using [`Value`] which is a struct containing the index of an existing instruction along with an
-/// index of one of its output slots.
+/// An operand is a [`Value`], which names an existing instruction and one of its output slots. An
+/// instruction can be added only once every value it uses exists.
 ///
-/// Type compatibility of values and the operands of the instructions that act on them is checked
-/// when adding the instruction. This implies that a `ProgramFunction` cannot be malformed by
-/// construction. A call instruction is the exception: its contract is checked against the function
-/// it names when a [`QuantumProgram`](super::QuantumProgram) is assembled. Also by construction,
-/// this data model is SSA compliant and the stored instruction order is topological with respect to
-/// evaluation.
+/// Operand types are checked against the instruction as it is added, so a `ProgramFunction` cannot
+/// be malformed by construction. A call instruction is the exception: its contract is checked against
+/// the function it names when a [`QuantumProgram`](super::QuantumProgram) is assembled. Because of SSA
+/// discipline, instruction order is a valid execution order.
+#[derive(Debug, Clone)]
 pub struct ProgramFunction {
     /// Every instruction, indexed by [`InstructionId`].
     instructions: Vec<ProgramInstruction>,
@@ -415,13 +419,14 @@ impl ProgramFunction {
     }
 
     /// Declare a parameter of the given type, returning its value.
-    pub fn add_parameter(&mut self, ty: TensorType) -> Value {
+    pub fn add_parameter(&mut self, ty: TensorType) -> Result<Value, FunctionError> {
+        check_ndim([&ty])?;
         let id = self.push(InstructionBody::Parameter, Vec::new(), vec![ty]);
         self.parameters.push(id);
-        Value {
+        Ok(Value {
             instruction: id,
             slot: 0,
-        }
+        })
     }
 
     /// Apply `op` to `operands`, returning the values it produces in result order.
@@ -461,6 +466,7 @@ impl ProgramFunction {
                     full_name: op.full_name(),
                     source,
                 })?;
+        check_ndim(&output_types)?;
 
         let id = self.push(InstructionBody::Op(op), operands.to_vec(), output_types);
         Ok(self
@@ -472,10 +478,8 @@ impl ProgramFunction {
 
     /// Invoke `callee` on `operands`, returning the values it produces in result order.
     ///
-    /// You must know the eventual function ID within a [`QuantumProgram`](super::QuantumProgram)
-    /// and its signature to call this method. Therefore, this method is most useful to callers who
-    /// are in the process of building a program. One function may be called from any number of
-    /// sites.
+    /// The caller supplies the id `callee` will have within its
+    /// [`QuantumProgram`](super::QuantumProgram).
     pub fn add_call(
         &mut self,
         callee: FunctionId,
@@ -503,6 +507,8 @@ impl ProgramFunction {
                 });
             }
         }
+
+        check_ndim(&signature.outputs)?;
 
         let id = self.push(
             InstructionBody::Call(callee),
@@ -548,7 +554,7 @@ impl ProgramFunction {
         id
     }
 
-    /// The type of `value`, or `None` if it does not belong to this function.
+    /// Return the type of `value`, or `None` if it does not belong to this function.
     pub fn type_of(&self, value: Value) -> Option<&TensorType> {
         self.instructions
             .get(value.instruction.index())?
@@ -556,17 +562,17 @@ impl ProgramFunction {
             .get(value.slot())
     }
 
-    /// The parameter instructions, in declaration order.
+    /// Return the parameter instructions, in declaration order.
     pub fn parameters(&self) -> &[InstructionId] {
         &self.parameters
     }
 
-    /// The result instructions, in declaration order.
+    /// Return the result instructions, in declaration order.
     pub fn results(&self) -> &[InstructionId] {
         &self.results
     }
 
-    /// The value of each parameter, in declaration order.
+    /// Return the value of each parameter, in declaration order.
     pub fn parameter_values(&self) -> impl Iterator<Item = Value> + '_ {
         self.parameters.iter().map(|&instruction| Value {
             instruction,
@@ -574,14 +580,14 @@ impl ProgramFunction {
         })
     }
 
-    /// The value each result returns, in declaration order.
+    /// Return the value each result returns, in declaration order.
     pub fn result_values(&self) -> impl Iterator<Item = Value> + '_ {
         self.results
             .iter()
             .map(|&instruction| self.instructions[instruction.index()].operands[0])
     }
 
-    /// This function's type contract: the types of its parameters and of its results.
+    /// Return this function's type contract: the types of its parameters and of its results.
     pub fn signature(&self) -> Signature {
         Signature {
             inputs: self.value_types(self.parameter_values()),
@@ -589,12 +595,12 @@ impl ProgramFunction {
         }
     }
 
-    /// A view of the instruction with the given id, or `None`.
+    /// Return a view of the instruction with the given id, or `None`.
     pub fn instruction(&self, id: InstructionId) -> Option<InstructionRef<'_>> {
         (id.index() < self.instructions.len()).then_some(InstructionRef { function: self, id })
     }
 
-    /// The number of instructions in this function, boundary instructions included.
+    /// Return the number of instructions in this function, boundary instructions included.
     pub fn instruction_count(&self) -> usize {
         self.instructions.len()
     }
@@ -609,17 +615,14 @@ impl ProgramFunction {
         })
     }
 
-    /// Whether Qiskit can evaluate every instruction of this function in-process.
+    /// Return whether every instruction of this function has a built-in implementation.
     pub fn has_builtin_eval(&self) -> bool {
         self.first_without_builtin_eval().is_none()
     }
 
     /// Evaluate this function against `args`, one per parameter in declaration order.
     ///
-    /// This eval method provides no mechanism to pass in external evaluation closures,
-    /// so will ultimately raise a runtime error if an instruction without a built-in evaluation
-    /// is encountered. This includes, for example, all function calls and the shot-loop
-    /// instruction.
+    /// Fails when any instruction has no built-in evaluation implementation.
     pub fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, FunctionEvalError> {
         // The function is monomorphic, so its declared parameter types are the only ones its
         // instructions were built for. Checking them here names the argument the caller supplied.
@@ -647,11 +650,8 @@ impl ProgramFunction {
         self.walk(args, functions)
     }
 
-    /// Walk the instructions in storage order, which is topological, over a single dense
-    /// environment, releasing each intermediate once its last consumer has run.
-    ///
-    /// A call's arguments are not checked against the callee's parameter types: assembling the
-    /// program established that those types admit the operand types wired to the call.
+    /// Walk the instructions in storage order over a single dense environment, releasing each intermediate
+    /// once its last consumer has run.
     fn walk(
         &self,
         args: &[Tensor],
@@ -757,7 +757,7 @@ impl ProgramFunction {
             .collect())
     }
 
-    /// The first instruction Qiskit has no in-process implementation of.
+    /// Return the first instruction Qiskit has no in-process implementation of.
     ///
     /// [`Self::eval`] consults this before computing anything, so a function that needs a backend
     /// fails at the top rather than part-way through a walk that has produced intermediates.
@@ -766,7 +766,7 @@ impl ProgramFunction {
             .find(|instruction| !instruction.has_builtin_eval())
     }
 
-    /// The types of `values`, which must all belong to this function.
+    /// Return the types of `values`, which must all belong to this function.
     fn value_types(&self, values: impl Iterator<Item = Value>) -> Vec<TensorType> {
         values
             .map(|value| {
@@ -798,12 +798,7 @@ impl ProgramFunction {
         Ok(())
     }
 
-    /// Where each instruction's block of values starts in a dense environment, with the total
-    /// appended.
-    ///
-    /// This is the flat value numbering [`Self::eval`] uses, derived when it is needed rather than
-    /// stored: an instruction's values are already grouped by their producer, so the offsets are
-    /// one prefix sum away.
+    /// Return where each instruction's block of values starts in a dense environment.
     fn value_offsets(&self) -> Vec<u32> {
         let mut offsets = Vec::with_capacity(self.instructions.len() + 1);
         let mut total = 0;
@@ -815,12 +810,7 @@ impl ProgramFunction {
         offsets
     }
 
-    /// For each value, the instruction position after which nothing needs it.
-    ///
-    /// Lets [`Self::eval`] release a tensor as soon as its final consumer has run, so that peak
-    /// memory is the working set rather than every intermediate the walk ever produced. A value
-    /// nothing goes on to consume dies where it is produced, which is what keeps an unused result
-    /// from being held for the whole walk.
+    /// Return, for each value, the instruction position after which it is not used again.
     fn last_use(&self, offsets: &[u32]) -> Vec<Option<usize>> {
         let total = *offsets.last().expect("offsets always end with the total");
         let mut last = vec![None; total as usize];
@@ -837,6 +827,16 @@ impl ProgramFunction {
     }
 }
 
+/// Return an error if any of `types` has more than [`MAX_NDIM`] axes.
+fn check_ndim<'a>(types: impl IntoIterator<Item = &'a TensorType>) -> Result<(), FunctionError> {
+    match types.into_iter().find(|ty| ty.shape.len() > MAX_NDIM) {
+        Some(ty) => Err(FunctionError::TooManyAxes {
+            ndim: ty.shape.len(),
+        }),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod test {
     use std::sync::Arc;
@@ -847,7 +847,7 @@ mod test {
     use crate::tensor::{DType, Dim, TensorError};
     use ndarray::arr2;
 
-    /// The type of a 1-D `F64` tensor of `len` elements.
+    /// Return the type of a 1-D `F64` tensor of `len` elements.
     fn f64_1d(len: usize) -> TensorType {
         TensorType {
             dtype: DType::F64,
@@ -862,8 +862,8 @@ mod test {
     #[test]
     fn a_function_adds_two_parameters_and_evaluates() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(3));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(3)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap();
         assert_eq!(sum.len(), 1);
         function.add_result(sum[0]).unwrap();
@@ -881,8 +881,8 @@ mod test {
     #[test]
     fn a_signature_is_available_without_evaluating() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
-        let y = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[sum]).unwrap()[0];
         function.add_result(mean).unwrap();
@@ -905,8 +905,8 @@ mod test {
         // The two parameters have distinct types, so the order in which they reach the instruction
         // is observable in the result.
         let mut function = ProgramFunction::new();
-        let short = function.add_parameter(f64_1d(1));
-        let long = function.add_parameter(f64_1d(2));
+        let short = function.add_parameter(f64_1d(1)).unwrap();
+        let long = function.add_parameter(f64_1d(2)).unwrap();
         assert_eq!(
             function.parameter_values().collect::<Vec<_>>(),
             vec![short, long]
@@ -938,7 +938,7 @@ mod test {
     #[test]
     fn a_value_may_be_consumed_more_than_once() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let doubled = function.add_op(Add, &[x, x]).unwrap()[0];
         let quadrupled = function.add_op(Add, &[doubled, doubled]).unwrap()[0];
         function.add_result(quadrupled).unwrap();
@@ -952,7 +952,7 @@ mod test {
     #[test]
     fn an_instruction_whose_results_nothing_uses_does_not_disturb_the_rest() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         function.add_op(Mean::new(0), &[x]).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(sum).unwrap();
@@ -965,10 +965,8 @@ mod test {
 
     #[test]
     fn reducing_a_zero_length_axis_yields_a_non_finite_value() {
-        // A zero-length axis divides by zero. Failing the whole program over it would be worse than
-        // handing back a value the caller can see is not a number.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(0));
+        let x = function.add_parameter(f64_1d(0)).unwrap();
         let mean = function.add_op(Mean::new(0), &[x]).unwrap()[0];
         function.add_result(mean).unwrap();
 
@@ -983,7 +981,6 @@ mod test {
 
     #[test]
     fn a_function_can_be_sent_between_threads() {
-        // A job drives evaluation and is where all concurrency lives, so it must be able to hold one.
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<ProgramFunction>();
     }
@@ -995,7 +992,7 @@ mod test {
             .add_op(Constant::new(Tensor::from([2.0_f64, 2.0])), &[])
             .unwrap();
         assert_eq!(two.len(), 1);
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, two[0]]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1018,13 +1015,11 @@ mod test {
     #[test]
     fn a_function_reports_the_instructions_it_holds() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         function.add_op(Add, &[x, x]).unwrap();
         let second = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(second).unwrap();
 
-        // An instruction has no name of its own, so the shape of a built function is pinned by
-        // counting instructions per type rather than by looking one up.
         assert_eq!(
             function
                 .iter_instructions()
@@ -1049,7 +1044,7 @@ mod test {
     #[test]
     fn a_functions_boundary_is_made_of_instructions() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1091,7 +1086,7 @@ mod test {
     #[test]
     fn a_value_names_the_instruction_and_slot_that_produced_it() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let sum = function.add_op(Add, &[x, x]).unwrap()[0];
 
         assert_eq!(x.instruction(), function.parameters()[0]);
@@ -1112,11 +1107,33 @@ mod test {
         );
     }
 
+    #[test]
+    fn an_ops_payload_is_read_back_by_downcasting() {
+        let mut function = ProgramFunction::new();
+        let x = function.add_parameter(f64_1d(2)).unwrap();
+        let mean = function.add_op(Mean::new(0), &[x]).unwrap()[0];
+        let cast = function.add_op(Cast::new(DType::I64), &[mean]).unwrap()[0];
+        function.add_result(cast).unwrap();
+
+        // A function stores its ops type-erased, so we need to know the type to downcast
+        let mean = function.instruction(mean.instruction()).unwrap();
+        assert_eq!(mean.downcast::<Mean>().map(Mean::axis), Some(0));
+
+        let cast = function.instruction(cast.instruction()).unwrap();
+        assert_eq!(cast.downcast::<Cast>().map(Cast::target), Some(DType::I64));
+
+        // Other op modes, or giving the wrong type, returns None
+        assert!(mean.downcast::<Cast>().is_none());
+        let parameter = function.instruction(function.parameters()[0]).unwrap();
+        assert!(parameter.downcast::<Mean>().is_none());
+        let result = function.instruction(function.results()[0]).unwrap();
+        assert!(result.downcast::<Cast>().is_none());
+    }
+
     // ---------------------------------------------------------------------------
     // Calls
     // ---------------------------------------------------------------------------
 
-    /// The signature `(F64[len]) -> (F64[len])`, which [`double_function`] in the program tests has.
     fn double_signature(len: usize) -> Signature {
         Signature {
             inputs: vec![f64_1d(len)],
@@ -1128,7 +1145,7 @@ mod test {
     fn a_call_names_a_function_by_id_and_one_body_serves_several_sites() {
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
         let once = function
             .add_call(callee, &double_signature(2), &[x])
             .unwrap();
@@ -1163,7 +1180,7 @@ mod test {
         );
     }
 
-    /// The function `instruction` calls, for an instruction that calls one.
+    /// Return the function `instruction` calls, for an instruction that calls one.
     fn named_callee(instruction: InstructionRef<'_>) -> Option<FunctionId> {
         match instruction.view() {
             InstructionView::Call(callee) => Some(callee),
@@ -1175,7 +1192,7 @@ mod test {
     fn a_call_operand_is_checked_against_the_parameter_declared_for_it() {
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(2));
+        let x = function.add_parameter(f64_1d(2)).unwrap();
 
         let Err(err) = function.add_call(callee, &double_signature(3), &[x]) else {
             panic!("an F64[2] operand cannot fill an F64[3] parameter")
@@ -1210,8 +1227,8 @@ mod test {
         // A value from another function is unknown here, so long as this one has no instruction at
         // its index.
         let mut other = ProgramFunction::new();
-        other.add_parameter(f64_1d(2));
-        let stranger = other.add_parameter(f64_1d(2));
+        other.add_parameter(f64_1d(2)).unwrap();
+        let stranger = other.add_parameter(f64_1d(2)).unwrap();
         let Err(err) = function.add_call(callee, &double_signature(2), &[stranger]) else {
             panic!("an operand from another function is rejected")
         };
@@ -1223,16 +1240,14 @@ mod test {
 
     #[test]
     fn a_call_operand_may_be_narrower_than_the_parameter_declared_for_it() {
-        // A declared type constrains what may arrive rather than equalling it, so a true size within
-        // a bound is admitted.
         let bounded = TensorType {
             dtype: DType::F64,
             shape: vec![Dim::Bounded { max: 4 }],
         };
         let callee = FunctionId::from_index(0);
         let mut function = ProgramFunction::new();
-        let fixed = function.add_parameter(f64_1d(3));
-        let loose = function.add_parameter(bounded.clone());
+        let fixed = function.add_parameter(f64_1d(3)).unwrap();
+        let loose = function.add_parameter(bounded.clone()).unwrap();
 
         let signature = Signature {
             inputs: vec![bounded],
@@ -1264,7 +1279,7 @@ mod test {
     #[test]
     fn a_function_holding_a_call_cannot_be_evaluated_on_its_own() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let called = function
             .add_call(FunctionId::from_index(0), &double_signature(1), &[x])
             .unwrap()[0];
@@ -1287,7 +1302,7 @@ mod test {
     #[test]
     fn the_wrong_operand_count_is_rejected() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = function.add_op(Add, &[x]) else {
             panic!("a one-operand add is rejected")
@@ -1305,13 +1320,11 @@ mod test {
     #[test]
     fn an_unknown_operand_is_rejected_naming_its_position() {
         let mut known = ProgramFunction::new();
-        let x = known.add_parameter(f64_1d(1));
+        let x = known.add_parameter(f64_1d(1)).unwrap();
 
-        // A value is only meaningful within the function that issued it, so one from elsewhere is
-        // simply unknown here.
         let mut other = ProgramFunction::new();
-        other.add_parameter(f64_1d(1));
-        let stranger = other.add_parameter(f64_1d(1));
+        other.add_parameter(f64_1d(1)).unwrap();
+        let stranger = other.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = known.add_op(Add, &[x, stranger]) else {
             panic!("an operand from another function is rejected")
@@ -1326,7 +1339,7 @@ mod test {
     fn an_unknown_result_is_rejected() {
         let mut known = ProgramFunction::new();
         let mut other = ProgramFunction::new();
-        let stranger = other.add_parameter(f64_1d(1));
+        let stranger = other.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = known.add_result(stranger) else {
             panic!("a result from another function is rejected")
@@ -1337,8 +1350,8 @@ mod test {
     #[test]
     fn a_rejected_operand_type_is_reported_when_the_instruction_is_added() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(4));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(4)).unwrap();
 
         let Err(err) = function.add_op(Add, &[x, y]) else {
             panic!("shapes that do not broadcast are rejected")
@@ -1362,10 +1375,12 @@ mod test {
         // An instruction accepts only the dtypes its implementation covers, so a function that
         // type-checks cannot then fail on a dtype as it runs.
         let mut function = ProgramFunction::new();
-        let bit = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(2)],
-        });
+        let bit = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(2)],
+            })
+            .unwrap();
 
         let Err(err) = function.add_op(Add, &[bit, bit]) else {
             panic!("`add` has no Bit implementation, so a Bit operand is rejected")
@@ -1386,7 +1401,7 @@ mod test {
     #[test]
     fn a_reduction_out_of_bounds_axis_is_reported_when_the_instruction_is_added() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
 
         let Err(err) = function.add_op(Mean::new(1), &[x]) else {
             panic!("an out-of-bounds axis is rejected")
@@ -1407,11 +1422,13 @@ mod test {
     #[test]
     fn arithmetic_promotes_its_operand_dtypes() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(TensorType {
-            dtype: DType::F32,
-            shape: vec![Dim::Fixed(3)],
-        });
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function
+            .add_parameter(TensorType {
+                dtype: DType::F32,
+                shape: vec![Dim::Fixed(3)],
+            })
+            .unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1434,8 +1451,8 @@ mod test {
     #[test]
     fn arithmetic_broadcasts_its_operand_shapes() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(3));
-        let y = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(3)).unwrap();
+        let y = function.add_parameter(f64_1d(1)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
 
@@ -1450,13 +1467,13 @@ mod test {
 
     #[test]
     fn averaging_a_bit_tensor_yields_a_float() {
-        // The flagship post-processing step: shots come back as bits and a mean of them is a
-        // probability. A global promotion rule could not express this, so it is the reduce family's.
         let mut function = ProgramFunction::new();
-        let shots = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(4)],
-        });
+        let shots = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(4)],
+            })
+            .unwrap();
         let mean = function.add_op(Mean::new(0), &[shots]).unwrap()[0];
         function.add_result(mean).unwrap();
 
@@ -1480,10 +1497,12 @@ mod test {
     fn mean_cast_and_broadcast_combined() {
         // Smoke test with mean, cast, and broadcast combined.
         let mut function = ProgramFunction::new();
-        let shots = function.add_parameter(TensorType {
-            dtype: DType::Bit,
-            shape: vec![Dim::Fixed(4), Dim::Fixed(2)],
-        });
+        let shots = function
+            .add_parameter(TensorType {
+                dtype: DType::Bit,
+                shape: vec![Dim::Fixed(4), Dim::Fixed(2)],
+            })
+            .unwrap();
         let mean = function.add_op(Mean::new(0), &[shots]).unwrap()[0];
         let whole = function.add_op(Cast::new(DType::I64), &[mean]).unwrap()[0];
         let per_shot = function
@@ -1519,15 +1538,13 @@ mod test {
 
     #[test]
     fn two_bounded_axes_cannot_be_combined() {
-        // Nothing proves their true sizes agree, and the sizes post-selection produces are
-        // exponentially unlikely to. Refusing here beats a shape error after the data was paid for.
         let bounded = TensorType {
             dtype: DType::F64,
             shape: vec![Dim::Bounded { max: 8 }],
         };
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(bounded.clone());
-        let y = function.add_parameter(bounded);
+        let x = function.add_parameter(bounded.clone()).unwrap();
+        let y = function.add_parameter(bounded).unwrap();
 
         let Err(err) = function.add_op(Add, &[x, y]) else {
             panic!("two bounded axes cannot be paired up")
@@ -1544,13 +1561,14 @@ mod test {
 
     #[test]
     fn a_bounded_axis_broadcasts_against_a_fixed_one() {
-        // Post-selected data against a per-register constant is what bounded dynamism is for.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![Dim::Bounded { max: 8 }, Dim::Fixed(2)],
-        });
-        let y = function.add_parameter(f64_1d(2));
+        let x = function
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![Dim::Bounded { max: 8 }, Dim::Fixed(2)],
+            })
+            .unwrap();
+        let y = function.add_parameter(f64_1d(2)).unwrap();
         let scaled = function.add_op(Add, &[x, y]).unwrap()[0];
 
         assert_eq!(
@@ -1569,8 +1587,8 @@ mod test {
     #[test]
     fn the_wrong_argument_count_is_rejected() {
         let mut function = ProgramFunction::new();
-        function.add_parameter(f64_1d(1));
-        function.add_parameter(f64_1d(1));
+        function.add_parameter(f64_1d(1)).unwrap();
+        function.add_parameter(f64_1d(1)).unwrap();
 
         let Err(err) = function.eval(&[Tensor::from([1.0_f64])]) else {
             panic!("one argument for two parameters is rejected")
@@ -1587,7 +1605,7 @@ mod test {
     #[test]
     fn an_argument_of_the_wrong_type_is_rejected_naming_both_types() {
         let mut function = ProgramFunction::new();
-        function.add_parameter(f64_1d(3));
+        function.add_parameter(f64_1d(3)).unwrap();
 
         let Err(err) = function.eval(&[Tensor::from([1.0_f64, 2.0])]) else {
             panic!("an argument of the wrong shape is rejected")
@@ -1607,18 +1625,18 @@ mod test {
 
     #[test]
     fn a_bounded_parameter_admits_any_argument_within_its_bound() {
-        // A declared type constrains an argument rather than equalling it, so a bounded axis is
-        // usable: an argument shorter than the bound is what a bounded axis is for.
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(TensorType {
-            dtype: DType::F64,
-            shape: vec![Dim::Bounded { max: 4 }],
-        });
+        let x = function
+            .add_parameter(TensorType {
+                dtype: DType::F64,
+                shape: vec![Dim::Bounded { max: 4 }],
+            })
+            .unwrap();
         let doubled = function.add_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(doubled).unwrap();
 
-        // `Elsewhere` has no built-in implementation, so evaluation stops at the locality check, which
-        // is past the argument check under test here.
+        // `Elsewhere` has no built-in implementation, so evaluation stops at the locality check. That
+        // comes after the argument check under test here.
         for len in 0..=4 {
             let arg = Tensor::from(vec![1.0_f64; len].as_slice());
             assert!(
@@ -1647,9 +1665,8 @@ mod test {
     // Locality
     // ---------------------------------------------------------------------------
 
-    /// An op defined outside the crate, in its own namespace, with no in-process
-    /// implementation — which is how a backend contributes work Qiskit cannot perform itself.
-    #[derive(Clone)]
+    /// An op defined outside the crate, in its own namespace, with no in-process implementation.
+    #[derive(Clone, Debug)]
     struct Elsewhere;
 
     /// The error [`Elsewhere`] returns when asked to evaluate itself.
@@ -1698,7 +1715,7 @@ mod test {
     #[test]
     fn a_function_of_built_in_instructions_is_locally_evaluable() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         assert!(
             function.has_builtin_eval(),
             "an empty function has nothing that cannot run"
@@ -1711,7 +1728,7 @@ mod test {
     fn one_instruction_without_a_built_in_implementation_makes_the_function_not_locally_evaluable()
     {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
 
@@ -1735,9 +1752,8 @@ mod test {
         assert_eq!(full_name, "vendor.elsewhere");
     }
 
-    /// An instruction that counts how often it has been evaluated, which is how a test observes
-    /// whether a walk ran at all.
-    #[derive(Clone)]
+    /// An op counting how often it has been evaluated.
+    #[derive(Clone, Debug)]
     struct Tally(Arc<AtomicUsize>);
 
     impl ProgramOp for Tally {
@@ -1774,11 +1790,9 @@ mod test {
 
     #[test]
     fn a_function_that_needs_a_backend_evaluates_nothing_at_all() {
-        // Locality is settled before the walk starts, so a function that has to be handed on has not
-        // produced any intermediates by the time it says so.
         let evaluations = Arc::new(AtomicUsize::new(0));
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let counted = function
             .add_op(Tally(Arc::clone(&evaluations)), &[x])
             .unwrap()[0];
@@ -1799,7 +1813,7 @@ mod test {
     #[test]
     fn an_instruction_defined_outside_the_crate_is_type_checked_like_any_other() {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(4));
+        let x = function.add_parameter(f64_1d(4)).unwrap();
         let out = function.add_op(Elsewhere, &[x]).unwrap()[0];
 
         assert_eq!(function.type_of(out), Some(&f64_1d(4)));
@@ -1815,5 +1829,53 @@ mod test {
                 actual: 2,
             } if full_name == "vendor.elsewhere"
         ));
+    }
+
+    /// Return the type of an `F64` tensor with `ndim` axes of size 1.
+    fn f64_ones(ndim: usize) -> TensorType {
+        TensorType {
+            dtype: DType::F64,
+            shape: vec![Dim::Fixed(1); ndim],
+        }
+    }
+
+    #[test]
+    fn a_parameter_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        assert!(function.add_parameter(f64_ones(MAX_NDIM)).is_ok());
+        assert!(matches!(
+            function.add_parameter(f64_ones(MAX_NDIM + 1)),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 1);
+    }
+
+    #[test]
+    fn an_op_result_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        let x = function.add_parameter(f64_ones(1)).unwrap();
+        let to = |ndim| BroadcastTo::new(vec![Dim::Fixed(1); ndim]);
+        assert!(function.add_op(to(MAX_NDIM), &[x]).is_ok());
+        assert!(matches!(
+            function.add_op(to(MAX_NDIM + 1), &[x]),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 2);
+    }
+
+    #[test]
+    fn a_call_result_has_at_most_max_ndim_axes() {
+        let mut function = ProgramFunction::new();
+        let signature = |ndim| Signature {
+            inputs: vec![],
+            outputs: vec![f64_ones(1), f64_ones(ndim)],
+        };
+        let callee = FunctionId::from_index(0);
+        assert!(function.add_call(callee, &signature(MAX_NDIM), &[]).is_ok());
+        assert!(matches!(
+            function.add_call(callee, &signature(MAX_NDIM + 1), &[]),
+            Err(FunctionError::TooManyAxes { ndim }) if ndim == MAX_NDIM + 1
+        ));
+        assert_eq!(function.instruction_count(), 1);
     }
 }

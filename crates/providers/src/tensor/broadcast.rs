@@ -17,21 +17,17 @@ use ndarray::{ArcArrayD, IxDyn, Zip};
 use super::TensorError;
 
 /// Pair up the axes of two shapes, right-aligned, padding the shorter one with `pad`.
-///
-/// This is the axis correspondence NumPy-style broadcasting uses, shared by [`broadcast_shape`] and
-/// [`broadcast_dims`](super::broadcast_dims) so that the two agree on which axes meet.
-pub(super) fn align_axes<'a, T: Copy>(
-    a: &'a [T],
-    b: &'a [T],
+pub(super) fn align_axes<T: Copy>(
+    a: &[T],
+    b: &[T],
     pad: T,
-) -> impl Iterator<Item = (T, T)> + 'a {
+) -> impl ExactSizeIterator<Item = (T, T)> {
     let ndim = a.len().max(b.len());
+    let (a_offset, b_offset) = (ndim - a.len(), ndim - b.len());
     (0..ndim).map(move |i| {
-        let axis = |shape: &[T]| {
-            let offset = ndim - shape.len();
-            if i >= offset { shape[i - offset] } else { pad }
-        };
-        (axis(a), axis(b))
+        let a_axis = i.checked_sub(a_offset).map_or(pad, |j| a[j]);
+        let b_axis = i.checked_sub(b_offset).map_or(pad, |j| b[j]);
+        (a_axis, b_axis)
     })
 }
 
@@ -51,11 +47,10 @@ pub fn broadcast_shape(a: &[usize], b: &[usize]) -> Result<Vec<usize>, TensorErr
         .collect()
 }
 
-/// Element-wise binary operation on two arrays with NumPy-style broadcasting.
+/// Apply an element-wise binary operation to two arrays with NumPy-style broadcasting.
 ///
-/// Unlike ndarray's built-in arithmetic operators which handle broadcasting automatically,
-/// this helper is needed for operations without a Rust operator (e.g. `pow`). Returns
-/// [`TensorError::ShapeMismatch`] if the operand shapes are not broadcast-compatible.
+/// ndarray's arithmetic operators broadcast on their own, so this is for an operation with no Rust
+/// operator, such as `pow`.
 pub(super) fn broadcast_elementwise<T, F>(
     a: &ArcArrayD<T>,
     b: &ArcArrayD<T>,

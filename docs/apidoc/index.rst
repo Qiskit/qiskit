@@ -26,6 +26,7 @@ Quantum information:
    :maxdepth: 1
 
    quantum_info
+   quantum_info_random
 
 Transpilation:
 
@@ -34,6 +35,7 @@ Transpilation:
 
    converters
    dagcircuit
+   mir
    passmanager
    synthesis
    qiskit.synthesis.unitary.aqc
@@ -49,6 +51,7 @@ Primitives and providers:
    :maxdepth: 1
 
    primitives
+   program
    providers
    providers_basic_provider
    providers_fake_provider

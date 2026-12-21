@@ -13,6 +13,7 @@
 """Test the HoareOptimizer pass"""
 
 import unittest
+
 from numpy import pi
 
 from qiskit.utils import optionals
@@ -55,7 +56,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=0)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=0)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -160,7 +162,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=0)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=0)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -226,7 +229,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=0)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=0)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -288,7 +292,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=6)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=6)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -308,7 +313,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=4)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=4)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -352,7 +358,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=4)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=4)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -544,7 +551,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=5)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=5)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -573,7 +581,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=5)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=5)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -605,7 +614,8 @@ class TestHoareOptimizer(QiskitTestCase):
         stv = Statevector.from_label("0" * circuit.num_qubits)
         self.assertEqual(stv & circuit, stv & expected)
 
-        pass_ = HoareOptimizer(size=5)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer(size=5)
         result = pass_.run(circuit_to_dag(circuit))
 
         self.assertEqual(result, circuit_to_dag(expected))
@@ -615,16 +625,19 @@ class TestHoareOptimizer(QiskitTestCase):
         forms the identity, when ignoring control qubits.
         """
         seq = [DAGOpNode(op=XGate().control()), DAGOpNode(op=XGate().control(2, annotated=False))]
-        self.assertTrue(HoareOptimizer()._is_identity(seq))
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            self.assertTrue(HoareOptimizer()._is_identity(seq))
 
         seq = [
             DAGOpNode(op=RZGate(-pi / 2).control(annotated=False)),
             DAGOpNode(op=RZGate(pi / 2).control(2, annotated=False)),
         ]
-        self.assertTrue(HoareOptimizer()._is_identity(seq))
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            self.assertTrue(HoareOptimizer()._is_identity(seq))
 
         seq = [DAGOpNode(op=CSwapGate()), DAGOpNode(op=SwapGate())]
-        self.assertTrue(HoareOptimizer()._is_identity(seq))
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            self.assertTrue(HoareOptimizer()._is_identity(seq))
 
     def test_multiple_pass(self):
         """Verify that multiple pass can be run
@@ -654,7 +667,8 @@ class TestHoareOptimizer(QiskitTestCase):
         expected.h(0)
         expected.z(0)
 
-        pass_ = HoareOptimizer()
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            pass_ = HoareOptimizer()
 
         pass_.run(circuit_to_dag(circuit1))
         result2 = pass_.run(circuit_to_dag(circuit2))
@@ -679,7 +693,8 @@ class TestHoareOptimizer(QiskitTestCase):
         circuit.x(0)
         circuit.cx(2, 0)
 
-        simplified = HoareOptimizer()(circuit)
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            simplified = HoareOptimizer()(circuit)
 
         # The CX(1, 0) gate is removed as the control qubit q_1 is initially 0.
         # The CX(2, 0) gate is first replaced by X(0) gate as the control qubit q_2 is at 1,

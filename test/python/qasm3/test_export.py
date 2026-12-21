@@ -38,7 +38,7 @@ from qiskit.circuit import (
 )
 from qiskit.circuit.classical import expr, types
 from qiskit.circuit.controlflow import CASE_DEFAULT
-from qiskit.circuit.library import PauliEvolutionGate
+from qiskit.circuit.library import PauliEvolutionGate, PermutationGate
 from qiskit.qasm3 import (
     Exporter,
     dumps,
@@ -249,6 +249,27 @@ class TestCircuitQASM3(QiskitTestCase):
             ]
         )
         self.assertEqual(Exporter().dumps(qc), expected_qasm)
+
+    def test_gate_with_qasm_decomposition_uses_decomposed_params(self):
+        """Test custom QASM decompositions with non-scalar original params."""
+        circuit = QuantumCircuit(2)
+        circuit.append(PermutationGate([1, 0]), [0, 1])
+
+        expected_qasm = "\n".join(
+            [
+                "OPENQASM 3.0;",
+                'include "stdgates.inc";',
+                "gate permutation__1_0_ _gate_q_0, _gate_q_1 {",
+                "  swap _gate_q_0, _gate_q_1;",
+                "}",
+                "qubit[2] q;",
+                "permutation__1_0_ q[0], q[1];",
+                "",
+            ]
+        )
+
+        self.assertEqual(Exporter().dumps(circuit), expected_qasm)
+        self.assertEqual(Exporter(disable_constants=True).dumps(circuit), expected_qasm)
 
     def test_same_composite_circuits(self):
         """Test when a composite circuit is added to the circuit multiple times."""
@@ -554,6 +575,26 @@ PauliEvolution_1(_t_2_) q[0], q[1];
             ]
         )
         self.assertEqual(Exporter().dumps(qc), expected_qasm)
+
+    def test_pi_check(self):
+        """Test pi replacement preserves numeric boundaries and operator precedence."""
+        qc = QuantumCircuit(1)
+        th = Parameter("th")
+        qc.rz(th * pi + 23.141592653589793, 0)
+        qc.rz(th ** (pi / 2), 0)
+        qc.rz((pi / 2) ** th, 0)
+        qc.rz(th / (pi / 2), 0)
+        qc.rz(th ** (3 * pi / 4), 0)
+        qc.rz((1 / (2 * pi)) ** th, 0)
+
+        out_qasm = dumps(qc)
+
+        self.assertIn("rz(23.141592653589793 + pi*th) q[0];", out_qasm)
+        self.assertIn("rz(th**(pi/2)) q[0];", out_qasm)
+        self.assertIn("rz((pi/2)**th) q[0];", out_qasm)
+        self.assertIn("rz((2/(1*pi))*th) q[0];", out_qasm)
+        self.assertIn("rz(th**(3*pi/4)) q[0];", out_qasm)
+        self.assertIn("rz((1/(2*pi))**th) q[0];", out_qasm)
 
     def test_standard_parameterized_gate_called_multiple_times(self):
         """Test that a parameterized gate is called correctly if the first instance of it is
@@ -1016,6 +1057,27 @@ c[1] = measure q[1];
                 "  continue;",
                 "}",
                 f"x {qr_name}[0];",
+                "",
+            ]
+        )
+        self.assertEqual(dumps(qc), expected_qasm)
+
+    def test_for_loop_range_negative_step(self):
+        """Test that a ``range`` with a negative step exports with the correct inclusive end."""
+        parameter = Parameter("i")
+        qc = QuantumCircuit(1)
+        with qc.for_loop(range(5, -1, -2), parameter):
+            qc.rz(parameter, 0)
+
+        qr_name = qc.qregs[0].name
+        expected_qasm = "\n".join(
+            [
+                "OPENQASM 3.0;",
+                'include "stdgates.inc";',
+                f"qubit[1] {qr_name};",
+                f"for int {parameter.name} in [5:-2:0] {{",
+                f"  rz({parameter.name}) {qr_name}[0];",
+                "}",
                 "",
             ]
         )
@@ -2989,6 +3051,7 @@ class TestQASM3ExporterFailurePaths(QiskitTestCase):
             )
 
 
+@ddt
 class TestQASM3ExporterRust(QiskitTestCase):
     """Tests of the Rust QASM3 exporter."""
 
@@ -3004,6 +3067,26 @@ class TestQASM3ExporterRust(QiskitTestCase):
     def tearDownClass(cls):
         cls._cm.__exit__(None, None, None)
         super().tearDownClass()
+
+    @data(
+        ("2q", "_2q"),
+        ("$12", "__12"),
+        ("$١", "___"),
+        ("a‿b", "_a_b"),
+        ("a\u0301", "_a_"),
+        ("é", "__"),
+        ("pi", "pi_0"),
+        ("π", "π_0"),
+        ("tau", "tau_0"),
+        ("τ", "τ_0"),
+        ("euler", "euler_0"),
+    )
+    def test_register_names_are_escaped(self, case):
+        """The Rust exporter applies the same register naming rules as the Python exporter."""
+        name, expected = case
+        circuit = QuantumCircuit(QuantumRegister(1, name))
+        self.assertIn(f"qubit[1] {expected};", dumps(circuit))
+        self.assertIn(f"qubit[1] {expected};", dumps_experimental(circuit))
 
     def test_registers_as_aliases(self):
         """Test that different types of alias creation and concatenation work."""

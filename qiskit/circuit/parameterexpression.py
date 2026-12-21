@@ -63,6 +63,13 @@ def sympify(expression):
         This is for interoperability only.  Qiskit will not accept or work with raw Sympy or
         Symengine expressions in its parameters, because they do not contain the tracking
         information used in circuit-parameter binding and assignment.
+
+    .. warning::
+
+        This method will pass strings from the expression to sympy which is
+        inherently unsafe as sympy heavily relies on Python's :func:`.eval`
+        function for the processing of strings. This method is not safe to
+        use with untrusted input.
     """
     import sympy
 
@@ -109,12 +116,11 @@ def sympify(expression):
             if inst.op in {OpCode.RSUB, OpCode.RDIV, OpCode.RPOW}:
                 # For reverse operations, the Rust code already swapped operands in the replay,
                 # so we need to apply the operation with rhs op lhs to get the correct result.
-                # For RPOW: rhs ** lhs (Rust already swapped, so we use __pow__ directly)
+                # For RPOW: rhs ** lhs (Rust already swapped, so we use ** directly)
                 # For RDIV: rhs / lhs (construct division directly: 2 / a)
                 # For RSUB: rhs - lhs (construct subtraction directly: 2 - a)
                 if inst.op == OpCode.RPOW:
-                    # Rust already swapped operands, so we use __pow__ directly: rhs ** lhs
-                    stack.append(getattr(rhs, "__pow__")(lhs))
+                    stack.append(rhs**lhs)
                 elif inst.op == OpCode.RDIV:
                     # Construct division directly: rhs / lhs (e.g., 2 / a)
                     # Use sympy's division operator to handle the case where

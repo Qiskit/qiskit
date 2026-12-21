@@ -11,11 +11,24 @@
 # that they have been altered from the originals.
 
 """
-=======================================
-Passmanager (:mod:`qiskit.passmanager`)
-=======================================
+=========================================
+Pass Managers (:mod:`qiskit.passmanager`)
+=========================================
 
 .. currentmodule:: qiskit.passmanager
+
+.. note::
+    As of Qiskit v2.6, there are two separate non-interacting pass-manager systems defined in
+    Qiskit, and Qiskit is beginning to transition away from the pure-Python system.  The original,
+    earlier pass-manager infrastructure is discussed in :ref:`passmanager-legacy`.  The new,
+    Rust-native system, which supports multiple IRs and natively handles interoperation with C and
+    Rust code is discussed in :ref:`passmanager-lowering`.
+
+.. _passmanager-legacy:
+
+-----------------------------------
+Original Python-native pass manager
+-----------------------------------
 
 Overview
 ========
@@ -114,8 +127,8 @@ a moment to learn how to build a custom Qiskit compiler.
 This pass manager inputs and outputs an integer number, while
 performing the optimization tasks on a string data.
 Hence, input, IR, output type are integer, string, integer, respectively.
-The :meth:`.~BasePassManager._passmanager_frontend` method defines the conversion from the
-input data to IR, and :meth:`.~BasePassManager._passmanager_backend` defines
+The :meth:`~.BasePassManager._passmanager_frontend` method defines the conversion from the
+input data to IR, and :meth:`~.BasePassManager._passmanager_backend` defines
 the conversion from the IR to output data.
 The pass manager backend is also given an :code:`in_program` parameter that contains the original
 ``input_program`` to the front end, for referencing any original metadata of the input program for
@@ -263,9 +276,86 @@ Exceptions
 ----------
 
 .. autoexception:: PassManagerError
+
+.. _passmanager-lowering:
+
+------------------------------
+Multi-IR lowering pass manager
+------------------------------
+
+The "new" Qiskit pass manager is :class:`LoweringPassManager`.  This is newly designed, with the
+intention to permit native interoperation between compiled code and Python, and to permit a
+pipeline to lower through a series of intermediate representations (IRs).
+
+A :class:`~.LoweringPassManager` executes a sequence of *tasks*.  A task is either a
+single :class:`~.Pass`, which is an atomic execution that declares the :class:`~.IR`\\s that it
+accepts and returns, or a (possibly nested) structure that holds tasks and specifies their
+flow of execution. Both kinds of task derive from the :class:`~.LoweringTask` base class. The set of
+execution flow structures supported by the pass manager is expected to grow over time.
+
+While task structures like :class:`~.TaskSequence` are being constructed and mutated there are no
+checks to ensure that they specify valid :class:`~.IR` transitions between passes; task container
+types generally allow being ill-typed. However, whenever a task is added to a pass manager, or
+whenever the task structure of a pass manager is mutated in any way, the pass manager checks at
+every boundary that one task's output IR is the next one's input, raising an error if the
+possibility of a bad :class:`~.IR` handover is detected.
+
+.. code-block:: python
+
+    from qiskit.passmanager import LoweringPassManager, TaskSequence, TaskStages
+
+    # These named stages will be run in order
+    stages = TaskStages(lower=TaskSequence([MyLoweringPass()]), optimize=TaskSequence())
+
+    stages["optimize"].append(MyOptimizationPass())
+    stages["lower"].append(AnotherLoweringPass())
+
+    # The next line checks the validity of the given sequence of tasks
+    pass_manager = LoweringPassManager([stages])
+    out = pass_manager.run(circuit)
+
+
+.. autoclass:: LoweringPassManager
+
+:class:`~.TaskSequence` is a :class:`~collections.abc.MutableSequence` of tasks, which run in
+order.  :class:`~.TaskStages` also runs its tasks in order, but each task has a name, like the
+stages of a :class:`.StagedPassManager`.  It is a :class:`~collections.abc.Mapping` from name to
+task, with extra methods for adding and removing stages.
+
+.. autoclass:: LoweringTask
+.. autoclass:: TaskSequence
+    :members:
+    :special-members: __add__, __delitem__, __eq__, __getitem__, __iadd__, __len__, __setitem__
+    :undoc-members:
+.. autoclass:: TaskStages
+    :members:
+    :special-members: __add__, __contains__, __delitem__, __eq__, __getitem__, __iadd__, __iter__,
+        __len__, __setitem__
+    :undoc-members:
+.. autodata:: StagesLike
+
+Developers will need to implement passes, and potentially introduce new IRs.  Both of these base
+objects define their subclass interfaces.
+
+.. autoclass:: IR
+    :members:
+    :private-members:
+.. autoclass:: Pass
+    :members:
+    :private-members:
+
+Implementers of :class:`Pass` get a "handle" object, which can be used to interact with the pipeline
+execution context.
+
+.. autoclass:: PassContextHandle
+
+There are two exceptions associated with the lowering pass-manager infrastructure:
+
+.. autoexception:: PassError
+.. autoexception:: LoweringPassManagerError
 """
 
-from .passmanager import BasePassManager
+from .base_passmanager import BasePassManager
 from .multistage_passmanager import MultiStagePassManager
 from .flow_controllers import (
     FlowControllerLinear,
@@ -275,6 +365,8 @@ from .flow_controllers import (
 from .base_tasks import GenericPass, BaseController, Task
 from .compilation_status import PropertySet, WorkflowStatus, PassManagerState
 from .exceptions import PassManagerError
+from .lowering_passmanager import *
+from . import lowering_passmanager
 
 __all__ = [
     "BaseController",
@@ -290,3 +382,4 @@ __all__ = [
     "Task",
     "WorkflowStatus",
 ]
+__all__ += lowering_passmanager.__all__

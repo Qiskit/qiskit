@@ -13,8 +13,6 @@
 use qiskit_transpiler::neighbors::Neighbors;
 use qiskit_transpiler::target::{Target, TargetCouplingError};
 
-use crate::pointers::{const_ptr_as_ref, mut_ptr_as_ref};
-
 /// An adjacency-list representation of a coupling graph.
 ///
 /// This is initialized by `qk_neighbors_from_target`.
@@ -69,7 +67,7 @@ pub struct CNeighbors {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_neighbors_is_all_to_all(neighbors: *const CNeighbors) -> bool {
     // SAFETY: per documentation, `neighbors` points to a valid initialized `CNeighbors`.
-    let neighbors = unsafe { const_ptr_as_ref(neighbors) };
+    let neighbors = unsafe { &*neighbors };
     neighbors.neighbors.is_null() && neighbors.partition.is_null()
 }
 
@@ -119,7 +117,7 @@ pub unsafe extern "C" fn qk_neighbors_from_target(
     // creating a reference would be Rust-side UB.
 
     // SAFETY: per documentation, `target` points to a valid `Target`.
-    let target = unsafe { const_ptr_as_ref(target) };
+    let target = unsafe { &*target };
     let coupling = match target.coupling_graph() {
         Ok(coupling) | Err(TargetCouplingError::MultiQ(coupling)) => coupling,
         Err(TargetCouplingError::AllToAll) => {
@@ -169,7 +167,7 @@ pub unsafe extern "C" fn qk_neighbors_from_target(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_neighbors_clear(neighbors: *mut CNeighbors) {
     // SAFETY: per documentation, `neighbors` points to a valid initialised `CNeighbors`.
-    let neighbors = unsafe { mut_ptr_as_ref(neighbors) };
+    let neighbors = unsafe { &mut *neighbors };
     // Not strictly necessary, but doesn't really hurt to make things more obvious.
     let num_qubits = std::mem::replace(&mut neighbors.num_qubits, u32::MAX) as usize;
     let partition_ptr = std::mem::replace(&mut neighbors.partition, std::ptr::null());
@@ -213,18 +211,10 @@ mod test {
     #[test]
     fn simple_line() {
         let num_qubits = 5;
-        let mut target = Target::new(
-            None,
-            Some(num_qubits),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        let mut target = Target::builder()
+            .num_qubits(num_qubits)
+            .build()
+            .expect("The specifications should be valid.");
         let mut line: IndexMap<_, _> = Default::default();
         for qubit in 0..num_qubits - 1 {
             line.insert(Qargs::from([qubit, qubit + 1].map(PhysicalQubit)), None);
@@ -257,18 +247,10 @@ mod test {
     #[test]
     fn simple_all_to_all() {
         let num_qubits = 5;
-        let mut target = Target::new(
-            None,
-            Some(num_qubits),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        let mut target = Target::builder()
+            .num_qubits(num_qubits)
+            .build()
+            .expect("The specifications should be valid.");
         let mut line: IndexMap<_, _> = Default::default();
         line.insert(Qargs::Global, None);
         target
