@@ -18,9 +18,10 @@ from ddt import ddt, data, unpack
 
 from qiskit import transpile
 from qiskit.circuit import QuantumCircuit
-from qiskit.circuit.library import IntegerComparator
+from qiskit.circuit.library import IntegerComparator, IntegerComparatorGate
 from qiskit.synthesis.arithmetic import synth_integer_comparator_2s, synth_integer_comparator_greedy
 from qiskit.quantum_info import Statevector
+from qiskit.transpiler.passes.synthesis import hls_plugins
 from test import QiskitTestCase
 
 
@@ -76,6 +77,24 @@ class TestIntegerComparator(QiskitTestCase):
                     comp = constructor(num_state_qubits, value, geq=geq)
 
                 self.assertComparisonIsCorrect(comp, num_state_qubits, value, geq)
+
+    @data((1, 1, False), (2, 1, True), (3, 5, False))
+    @unpack
+    def test_synthesis_plugins(self, num_state_qubits, value, geq):
+        """Check the comparator synthesis methods with the required clean ancillas."""
+        gate = IntegerComparatorGate(num_state_qubits, value, geq)
+        noaux = hls_plugins.IntComparatorSynthesisNoAux()
+        twos = hls_plugins.IntComparatorSynthesis2s()
+        self.assertEqual(noaux.run(gate), gate.definition)
+        self.assertEqual(
+            twos.run(gate, num_clean_ancillas=num_state_qubits - 1),
+            synth_integer_comparator_2s(num_state_qubits, value, geq),
+        )
+
+    def test_insufficient_ancillas(self):
+        """Check that two's complement synthesis declines when one clean ancilla is missing."""
+        gate = IntegerComparatorGate(3, 5)
+        self.assertIsNone(hls_plugins.IntComparatorSynthesis2s().run(gate, num_clean_ancillas=1))
 
     def test_mutability(self):
         """Test changing the arguments of the comparator."""

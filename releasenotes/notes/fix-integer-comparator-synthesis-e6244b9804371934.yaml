@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed an ``AttributeError`` in the ``noaux`` and ``twos`` synthesis plugins for
+    :class:`.IntegerComparatorGate`. See `#17846 <https://github.com/Qiskit/qiskit/issues/17846>`__.
