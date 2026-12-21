@@ -29,12 +29,13 @@ type RotationCache = HashMap<u64, Vec<(Pauli, AngleType)>>;
 /// A [`PauliRotation`] is "small" if its angle is not a multiple of [`AngleType::T_LIKE`].
 ///
 /// ```text
-/// R(P, θ)  ≈  R(P, θ - φ) · R(U, -0.5) · G · R(U, 0.5),      φ = θ mod 0.5
+/// R(P, θ)  ≈  R(P, θ - φ) · R(U, -0.5) · G · R(U, 0.5),      |φ| ≤ 0.25
 /// ```
 ///
 /// where:
 ///
-/// * `R(P, θ - φ)` is the Clifford component of `R(P, θ)`.
+/// * `R(P, θ - φ)` is the Clifford component of `R(P, θ)`, where `θ - φ` is the multiple of 0.5
+///   nearest to `θ`.
 ///
 /// * `R(U, ±0.5)` is the Clifford that localizes `R(P, φ)` to qubit `k`, where `P_k` is
 ///   the first non-identity Pauli in `P`. If `P` has weight 1, this Clifford is omitted.
@@ -66,14 +67,11 @@ impl SmallAngleSynthesis {
         Self { epsilon }
     }
 
-    /// Approximate `R(Z, angle)` as a sequence of Clifford and T rotations about Z and X.
-    fn synthesize_rz(
-        &self,
-        angle: AngleType,
-    ) -> Result<Vec<(Pauli, AngleType)>, RossSelingerError> {
-        let circuit = gridsynth_rz(angle.as_rad(), self.epsilon)?;
+    /// Approximate `R(Z, phi)` as a sequence of Clifford and T rotations about Z and X.
+    fn synthesize_rz(&self, phi: AngleType) -> Result<Vec<(Pauli, AngleType)>, RossSelingerError> {
+        let circuit = gridsynth_rz(phi.as_rad(), self.epsilon)?;
 
-        // H swaps Z and X, so relabel the gates after each H instead of emitting it
+        // H swaps Z and X, so just relabel axes instead of emitting an H
         let (mut z, mut x) = (Pauli::Z, Pauli::X);
         let mut rotations = Vec::new();
         for inst in circuit.iter() {
@@ -95,7 +93,7 @@ impl SmallAngleSynthesis {
         let merged = rotations
             .chunk_by(|(p, _), (q, _)| p == q)
             .map(|same_pauli| {
-                let angle = same_pauli.iter().map(|(_, angle)| angle.get()).sum();
+                let angle = same_pauli.iter().map(|(_, a)| a.get()).sum();
                 (same_pauli[0].0, AngleType::new(angle))
             });
         Ok(merged.collect())
@@ -124,7 +122,7 @@ impl SmallAngleSynthesis {
         let angle = rot.angle();
 
         // TODO: implement `Rem` for `AngleType`
-        // Clifford and T rotations do not need synthesis.
+        // Clifford and T rotations do not need synthesis
         if angle.get() % AngleType::T_LIKE.get() == 0.0 {
             return Ok(false);
         }
@@ -157,8 +155,6 @@ impl SmallAngleSynthesis {
         // then Q = R(U, 0.5) · P · R(U, -0.5) = +i P U, so
         // Q_k = +i P_k U_k (e.g. +i XZ = +i(-iY) = +Y)
         // Q_j = P_j U_j = P_j P_j = I for j != k
-        //
-        // if P is already weight-1, then Q = P and U is not needed.
         let p_k = p_paulis[k];
         let width = p_paulis.len();
         let p_weight = p_paulis.iter().filter(|&&p| p != Pauli::I).count();
@@ -168,6 +164,7 @@ impl SmallAngleSynthesis {
             Pauli::Z => (Pauli::Y, Pauli::X),
             Pauli::I => unreachable!("k is the index of a non-identity Pauli"),
         };
+        // if P is already weight-1, then Q = P and U is not needed
         let axis = if p_weight == 1 { p_k } else { q_k };
         let u_rotation = |angle| {
             (p_weight > 1).then(|| {
@@ -180,28 +177,41 @@ impl SmallAngleSynthesis {
         let u_front = u_rotation(AngleType::S_LIKE);
         let u_back = u_rotation(AngleType::new(-AngleType::S_LIKE.get()));
 
-        // TODO: use phi in [-0.25, 0.25] instead, so that +phi and -phi share a cache entry?
-        // R(Z, -phi) = X R(Z, phi) X, so only the Z rotations in the sequence change sign
-        // TODO: implement `rem_euclid` and `Sub` for `AngleType`
-        // split off the Clifford part of the angle, so only phi in [0, 0.5) is synthesized
-        let phi = AngleType::new(angle.get().rem_euclid(AngleType::S_LIKE.get()));
-        let clifford_angle = AngleType::new(angle.get() - phi.get());
+        // TODO: implement arithmetic for `AngleType`
+        // split off the nearest Clifford angle (a multiple of 0.5), so phi is in [-0.25, 0.25]
+        let clifford_angle = AngleType::new(
+            (angle.get() / AngleType::S_LIKE.get()).round() * AngleType::S_LIKE.get(),
+        );
+        // TODO: emit the Cliffords using the representation from #17330
         let clifford = (clifford_angle != AngleType::ZERO)
             .then(|| rotation(rot.paulis().clone(), clifford_angle));
 
-        let z_rotation_sequence = match cache.entry(phi.get().to_bits()) {
+        // synthesize |phi|, so that +phi and -phi share a cache entry
+        let phi = AngleType::new(angle.get() - clifford_angle.get());
+        let abs_phi = AngleType::new(phi.get().abs());
+
+        // TODO: implement `Eq` and `Hash` for `AngleType`, to use it as the key directly(?)
+        let cached_sequence = match cache.entry(abs_phi.get().to_bits()) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(self.synthesize_rz(phi)?),
+            Entry::Vacant(entry) => entry.insert(self.synthesize_rz(abs_phi)?),
         };
 
-        // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
-        // U_k anticommutes with both, so this is always a valid choice of V
-        // padded with Id, so written with respect to the full qid
-        let g_sequence = z_rotation_sequence.iter().map(|&(pauli, angle)| {
-            let mut g_paulis = vec![Pauli::I; width];
-            g_paulis[k] = if pauli == Pauli::Z { axis } else { u_k };
-            rotation(PauliString::new(g_paulis), angle)
-        });
+        let g_sequence = cached_sequence
+            .iter()
+            // TODO: use `AngleType` arithmetic
+            // the cached sequence is for |phi|, so if phi is negative, negate the Z rotations
+            .map(|&(pauli, angle)| match pauli {
+                Pauli::Z => (pauli, AngleType::new(angle.get() * phi.get().signum())),
+                _ => (pauli, angle),
+            })
+            // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
+            // U_k anticommutes with both, so this is always a valid choice of V
+            // padded with Id, so written with respect to the full qid
+            .map(|(pauli, angle)| {
+                let mut g_paulis = vec![Pauli::I; width];
+                g_paulis[k] = if pauli == Pauli::Z { axis } else { u_k };
+                rotation(PauliString::new(g_paulis), angle)
+            });
 
         // TODO: should [`LineGraph`] have a method to replace a node with a sequence?
         // write back the new instructions
