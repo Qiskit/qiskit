@@ -2636,7 +2636,8 @@ impl PyCircuitData {
     ///     PyCircuitData: The shallow copy.
     #[pyo3(signature = (copy_instructions=true, deepcopy=false))]
     pub fn copy(&self, py: Python<'_>, copy_instructions: bool, deepcopy: bool) -> PyResult<Self> {
-        let mut res = self.copy_empty_like(VarsMode::Alike, BlocksMode::Keep)?;
+        let mut res = self.copy_empty_like(VarsMode::Alike, BlocksMode::Drop)?;
+        res.blocks = self.blocks.clone();
         res.qargs_interner = self.qargs_interner.clone();
         res.cargs_interner = self.cargs_interner.clone();
         res.reserve(self.data().len());

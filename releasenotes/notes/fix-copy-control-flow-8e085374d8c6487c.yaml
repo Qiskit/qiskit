@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed a panic that occurred when you removed or replaced a control-flow instruction
+    in a copy of a :class:`.QuantumCircuit` through :attr:`.QuantumCircuit.data`.
+    See `#17736 <https://github.com/Qiskit/qiskit/issues/17736>`__.

@@ -168,6 +168,18 @@ class TestQuantumCircuitData(QiskitTestCase):
         with self.subTest("global_phase is equal"):
             self.assertEqual(data.global_phase, data_copy.global_phase)
 
+    @ddt.data({}, {"deepcopy": True}, {"copy_instructions": False})
+    def test_delete_control_flow_from_copy(self, options):
+        """Check that deletion affects only the copied circuit data."""
+        circuit = QuantumCircuit(1, 1)
+        with circuit.if_test((circuit.clbits[0], 1)):
+            circuit.x(0)
+        instruction = circuit.data[0]
+        copied = circuit._data.copy(**options)
+        del copied[0]
+        self.assertEqual(len(copied), 0)
+        self.assertEqual(list(circuit.data), [instruction])
+
     def test_pickle_roundtrip(self):
         """Test pickle roundtrip coverage"""
         qr = QuantumRegister(1)
