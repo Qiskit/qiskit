@@ -1304,7 +1304,13 @@ impl<'a> QASM3Builder {
                 Param::ParameterExpression(Arc::new(expr))
             })
             .collect();
-        if let Some(instruction) = instr.try_definition() {
+        let definition = instr.try_definition().map_err(|err| {
+            QASM3ExporterError::Error(format!(
+                "failed to build the definition of '{}': {err}",
+                operation.name()
+            ))
+        })?;
+        if let Some(instruction) = definition {
             let params_def = params
                 .iter()
                 .enumerate()
