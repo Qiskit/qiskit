@@ -201,7 +201,7 @@ impl SmallAngleSynthesis {
             // TODO: use `AngleType` arithmetic
             // the cached sequence is for |phi|, so if phi is negative, negate the Z rotations
             .map(|&(pauli, angle)| match pauli {
-                Pauli::Z => (pauli, AngleType::new(angle.get() * phi.get().signum())),
+                Pauli::Z if phi != abs_phi => (pauli, AngleType::new(-angle.get())),
                 _ => (pauli, angle),
             })
             // V maps Z to Q_k (or P_k if P is weight-1) and X to U_k
