@@ -1367,6 +1367,47 @@ class TestDagNodeSelection(DAGTest):
 
         self.assertEqual(node_names, ["cx", "h", "cx"])
 
+    def test_count_ops_after_node_removal(self):
+        """Check operation counts after removing nodes relative to a CX gate."""
+        qc = QuantumCircuit(3)
+        qc.x(0)
+        qc.h(0)
+        qc.cx(0, 1)
+        qc.h(1)
+        qc.z(1)
+        qc.y(2)
+
+        for remove, expected in [
+            (DAGCircuit.remove_ancestors_of, {"cx": 1, "h": 1, "z": 1, "y": 1}),
+            (DAGCircuit.remove_descendants_of, {"x": 1, "h": 1, "cx": 1, "y": 1}),
+            (DAGCircuit.remove_nonancestors_of, {"x": 1, "h": 1}),
+            (DAGCircuit.remove_nondescendants_of, {"h": 1, "z": 1}),
+        ]:
+            with self.subTest(method=remove.__name__):
+                dag = circuit_to_dag(qc)
+                remove(dag, dag.named_nodes("cx")[0])
+                self.assertEqual(dag.count_ops(), expected)
+                self.raise_if_dagcircuit_invalid(dag)
+
+    def test_remove_control_flow_from_wire_endpoints(self):
+        """Check counts and wires after removing a control-flow operation."""
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.x(0)
+
+        for remove, use_input in [
+            (DAGCircuit.remove_ancestors_of, False),
+            (DAGCircuit.remove_descendants_of, True),
+            (DAGCircuit.remove_nonancestors_of, True),
+            (DAGCircuit.remove_nondescendants_of, False),
+        ]:
+            with self.subTest(method=remove.__name__):
+                dag = circuit_to_dag(qc)
+                endpoints = dag.input_map if use_input else dag.output_map
+                remove(dag, endpoints[qc.qubits[0]])
+                self.assertEqual(dag.count_ops(), {})
+                self.raise_if_dagcircuit_invalid(dag)
+
     def test_remove_op_node(self):
         """Test remove_op_node method."""
         self.dag.apply_operation_back(HGate(), [self.qubit0])

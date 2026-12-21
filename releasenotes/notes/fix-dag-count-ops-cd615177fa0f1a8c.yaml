@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.DAGCircuit.count_ops` so it no longer counts operations removed by
+    :meth:`.DAGCircuit.remove_ancestors_of`, :meth:`.DAGCircuit.remove_descendants_of`,
+    :meth:`.DAGCircuit.remove_nonancestors_of`, or :meth:`.DAGCircuit.remove_nondescendants_of`.
+    See `#17847 <https://github.com/Qiskit/qiskit/issues/17847>`__.

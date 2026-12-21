@@ -3327,7 +3327,7 @@ impl PyDAGCircuit {
             })
             .collect();
         for a in ancestors {
-            self.inner.dag.remove_node(a);
+            self.inner.remove_op_node(a);
         }
     }
 
@@ -3343,7 +3343,7 @@ impl PyDAGCircuit {
             })
             .collect();
         for d in descendants {
-            self.inner.dag.remove_node(d);
+            self.inner.remove_op_node(d);
         }
     }
 
@@ -3360,12 +3360,11 @@ impl PyDAGCircuit {
             .collect();
         let non_ancestors: Vec<_> = self
             .inner
-            .dag
-            .node_indices()
+            .op_node_indices(true)
             .filter(|node_id| !ancestors.contains(node_id))
             .collect();
         for na in non_ancestors {
-            self.inner.dag.remove_node(na);
+            self.inner.remove_op_node(na);
         }
     }
 
@@ -3382,12 +3381,11 @@ impl PyDAGCircuit {
             .collect();
         let non_descendants: Vec<_> = self
             .inner
-            .dag
-            .node_indices()
+            .op_node_indices(true)
             .filter(|node_id| !descendants.contains(node_id))
             .collect();
         for nd in non_descendants {
-            self.inner.dag.remove_node(nd);
+            self.inner.remove_op_node(nd);
         }
     }
 
