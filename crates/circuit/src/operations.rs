@@ -204,11 +204,11 @@ impl Param {
     /// Compares two parameters based on their value types and what they evaluate to.
     pub fn eval_eq(&self, other: &Param) -> ParamResult<bool> {
         match [self, other] {
-            [Self::Float(float), param] | [param, Self::Float(float)] => {
+            [Self::Float(float), param] => {
                 float_eq_param(*float, param)
             }
-            [Self::Int(int), param] | [param, Self::Int(int)] => int_eq_param(*int, param),
-            [Self::ParameterExpression(expr), param] | [param, Self::ParameterExpression(expr)] => {
+            [Self::Int(int), param] => int_eq_param(*int, param),
+            [Self::ParameterExpression(expr), param] => {
                 expr_eq_param(expr.as_ref(), param)
             }
             #[cfg(feature = "py")]
@@ -259,7 +259,7 @@ impl Param {
         }
     }
 
-    pub fn is_close_strict(&self, other: &Param, max_relative: f64) -> PyResult<bool> {
+    pub fn is_close_strict(&self, other: &Param, max_relative: f64) -> ParamResult<bool> {
         match [self, other] {
             [Self::Float(a), Self::Float(b)] => Ok(relative_eq!(a, b, max_relative = max_relative)),
             [
