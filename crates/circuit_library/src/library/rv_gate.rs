@@ -103,7 +103,7 @@ impl CustomOperation for RVGate {
     fn inverse(
         &self,
         params: &[qiskit_circuit::operations::Param],
-    ) -> Result<Option<PartialInstruction>, std::boxed::Box<DynError>> {
+    ) -> Result<Option<PartialInstruction>, Box<DynError>> {
         let [vx, vy, vz] = params else {
             return Ok(None);
         };
@@ -158,10 +158,7 @@ impl CustomOperation for RVGate {
         ]))
     }
 
-    fn definition(
-        &self,
-        params: &[Param],
-    ) -> Result<Option<CircuitData>, std::boxed::Box<DynError>> {
+    fn definition(&self, params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
         let Ok(Some(matrix)) = self.matrix(params) else {
             return Ok(None);
         };
