@@ -227,7 +227,7 @@ test-random = [
 # the docs is more restrictive than Python versions that Qiskit supports.
 doc = [
     "Sphinx==9.1.0",
-    "docutils==0.22.4",
+    "docutils==0.23.1",
     "openqasm-pygments",
     "reno>=4.1.0",  # duplicated with `lint`
     "sphinxcontrib-katex==0.9.9",
