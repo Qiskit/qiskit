@@ -568,10 +568,6 @@ def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     References:
         1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
         `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
-
-    See also:
-        :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`
-            The same construction with a clean ancilla.
     """
     if num_ctrl_qubits < 0:
         raise QiskitError(
@@ -602,10 +598,6 @@ def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     References:
         1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
         `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
-
-    See also:
-        :func:`~qiskit.synthesis.synth_mcx_1_dirty_nzs24`
-            The same construction with a dirty ancilla.
     """
 
     if num_ctrl_qubits < 0:
