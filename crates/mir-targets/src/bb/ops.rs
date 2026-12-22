@@ -168,18 +168,10 @@ impl MirCustomOp for Automorphism {
 
     fn verify(
         &self,
-        instruction: &MirInstruction,
+        _instruction: &MirInstruction,
         _resources: &ResourceTable,
         _symbols: &SymbolTable,
     ) -> Result<(), InstructionVerificationError> {
-        if !instruction.args().is_empty() || !instruction.returns().is_empty() {
-            return Err(InstructionVerificationError::OperandCountMismatch {
-                expected_args: 0,
-                expected_returns: 0,
-                found_args: instruction.args().len() as u32,
-                found_returns: instruction.returns().len() as u32,
-            });
-        }
         if self.x >= SHIFT_ORDER || self.y >= SHIFT_ORDER {
             return Err(InstructionVerificationError::InvalidOpParameter {
                 reason: format!(
@@ -195,6 +187,7 @@ impl MirCustomOp for Automorphism {
         write!(f, "{}(x={}, y={})", self.full_name(), self.x, self.y)
     }
 }
+
 impl GenericMirOp for Automorphism {
     fn signature(&self) -> OpSignature {
         OpSignature {

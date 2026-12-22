@@ -150,6 +150,7 @@ pub(crate) mod test_custom_operations {
             Ok(())
         }
     }
+
     impl GenericMirOp for CustomPauliRotation {
         fn signature(&self) -> OpSignature {
             self.0.signature()
@@ -174,21 +175,14 @@ pub(crate) mod test_custom_operations {
 
         fn verify(
             &self,
-            instruction: &MirInstruction,
+            _instruction: &MirInstruction,
             _resources: &ResourceTable,
             _symbols: &SymbolTable,
         ) -> Result<(), InstructionVerificationError> {
-            if !instruction.args().is_empty() || instruction.returns().len() != 1 {
-                return Err(InstructionVerificationError::OperandCountMismatch {
-                    expected_args: 0,
-                    expected_returns: 1,
-                    found_args: instruction.args().len() as u32,
-                    found_returns: instruction.returns().len() as u32,
-                });
-            }
             Ok(())
         }
     }
+
     impl GenericMirOp for CustomPauliMeasure {
         fn signature(&self) -> OpSignature {
             self.0.signature()
@@ -209,21 +203,14 @@ pub(crate) mod test_custom_operations {
 
         fn verify(
             &self,
-            instruction: &MirInstruction,
+            _instruction: &MirInstruction,
             _resources: &ResourceTable,
             _symbols: &SymbolTable,
         ) -> Result<(), InstructionVerificationError> {
-            if instruction.args().len() != 1 || instruction.returns().len() != 1 {
-                return Err(InstructionVerificationError::OperandCountMismatch {
-                    expected_args: 1,
-                    expected_returns: 1,
-                    found_args: instruction.args().len() as u32,
-                    found_returns: instruction.returns().len() as u32,
-                });
-            }
             Ok(())
         }
     }
+
     impl GenericMirOp for CustomBoolNot {
         fn signature(&self) -> OpSignature {
             MirOp::BoolNot.signature()
