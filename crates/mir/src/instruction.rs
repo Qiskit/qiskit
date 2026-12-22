@@ -82,8 +82,8 @@ impl MirInstruction {
     ///   - The `args` and `returns` must exist in the [`SymbolTable`], and match the
     ///     number and types in the operation's signature
     ///
-    /// In addition to general verification for every instruction, op-specific
-    /// verification is also run.
+    /// For a custom operation, this also calls
+    /// [`MirCustomOp::verify`](crate::ops::MirCustomOp::verify).
     pub fn verify(
         &self,
         resource_table: &ResourceTable,
@@ -132,6 +132,7 @@ impl MirInstruction {
         }
 
         // Verify all symbols exist in the SymbolTable and match the expected types
+        // The preceding count check ensures that `zip` does not skip any symbols.
         let args = self.args().inner().iter().zip(signature.args);
         let returns = self.returns().inner().iter().zip(signature.returns);
         for (&sym_id, &expected) in args.chain(returns) {
@@ -148,7 +149,6 @@ impl MirInstruction {
             }
         }
 
-        // Verify custom operations
         if let MirOp::CustomOperation(op) = &self.op {
             op.verify(self, resource_table, symbol_table)?;
         }

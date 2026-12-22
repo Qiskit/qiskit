@@ -37,8 +37,9 @@ pub struct OpSignature {
 ///
 /// [`MirInstruction`]: crate::instruction::MirInstruction
 pub trait GenericMirOp {
-    /// The operands this operation requires, checked by
-    /// [`MirInstruction::verify`](crate::instruction::MirInstruction::verify).
+    /// Get the operands that this operation requires.
+    ///
+    /// [`MirInstruction::verify`](crate::instruction::MirInstruction::verify) checks them.
     fn signature(&self) -> OpSignature;
 }
 
