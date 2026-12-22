@@ -827,7 +827,8 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 /// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single clean or dirty ancilla.
 /// The depth roughly doubles when the ancilla is dirty.
 ///
-/// For `k <= 4` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
+/// For `k = 3,4` the function calls `synth_mcx_n_dirty_m15`.
+/// For `k = 1,2` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
 ///
 /// The construction is described in theorem 1 and corollary 3 in [1].
 ///
