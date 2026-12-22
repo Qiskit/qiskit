@@ -11,7 +11,7 @@ features_synthesis:
     Added functions for synthesizing an :class:`.MCXGate`:
 
     * :func:`.synth_mcx_1_clean_nzs24`.
-    * :func:`.synth_mcx_1_dirty_nzs24`.
+    * :func:`.synth_mcx_1_dirty_nzs24` - a synthesis using one dirty ancilla.
 
     Both functions have :math:`O(\log k)` total depth and :math:`O(k)` size with :math:`k` being the number of control qubits.
     Upper bounds were found empirically to be as follows.
