@@ -1136,7 +1136,10 @@ pub fn synth_mcx_1_nzs24(
     let k = num_controls as u32;
 
     if k <= 4 {
-        return synth_mcx_explicit(num_controls);
+        return match k {
+            3|4 => synth_mcx_n_dirty_m15(num_controls),
+            _ => synth_mcx_explicit(num_controls),
+        }
     }
 
     let target = Qubit(k);
