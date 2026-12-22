@@ -186,6 +186,8 @@ mod circuit {
             export_fn!(qk_circuit_if_else_reg),
             export_fn!(qk_circuit_if_else_reg_biguint),
             export_fn!(qk_circuit_if_else_expr),
+            export_fn!(qk_control_flow_switch_case_labels),
+            export_fn!(qk_control_flow_switch_case_big_labels_clear),
         ]
     });
 }
