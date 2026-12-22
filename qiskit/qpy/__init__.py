@@ -189,18 +189,15 @@ If you're planning to load a QPY file between different Qiskit versions knowing
 which versions were available in a given release are useful. As the QPY is
 backwards compatible but not forwards compatible you need to ensure a given
 QPY format version was released in the release you're calling :func:`.load`
-with. The following tables list the QPY versions that were supported in every
+with. The following table lists the QPY versions that were supported in every
 Qiskit (and qiskit-terra prior to Qiskit 1.0.0) release going back to the introduction
 of QPY in qiskit-terra 0.18.0. For Qiskit 2.x, each row covers all the patch releases of a
 minor release, because the QPY format versions do not change between them.
 
-Qiskit 2.x
-~~~~~~~~~~
-
-.. list-table:: QPY format version history for Qiskit 2.x
+.. list-table:: QPY Format Version History
    :header-rows: 1
 
-   * - Qiskit version
+   * - Qiskit (qiskit-terra for < 1.0.0) version
      - :func:`.dump` format(s) output versions
      - :func:`.load` maximum supported version (older format versions can always be read)
    * - 2.6
@@ -224,16 +221,6 @@ Qiskit 2.x
    * - 2.0
      - 13, 14
      - 14
-
-Qiskit 1.x
-~~~~~~~~~~
-
-.. list-table:: QPY format version history for Qiskit 1.x
-   :header-rows: 1
-
-   * - Qiskit version
-     - :func:`.dump` format(s) output versions
-     - :func:`.load` maximum supported version (older format versions can always be read)
    * - 1.4.3
      - 10, 11, 12, 13
      - 13
@@ -285,16 +272,6 @@ Qiskit 1.x
    * - 1.0.0
      - 10, 11
      - 11
-
-qiskit-terra 0.x
-~~~~~~~~~~~~~~~~
-
-.. list-table:: QPY format version history for qiskit-terra 0.x
-   :header-rows: 1
-
-   * - qiskit-terra version
-     - :func:`.dump` format(s) output versions
-     - :func:`.load` maximum supported version (older format versions can always be read)
    * - 0.46.1
      - 10
      - 10
