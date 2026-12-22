@@ -1138,7 +1138,7 @@ pub fn synth_mcx_1_nzs24(
 
     if k <= 4 {
         return match k {
-            3|4 => synth_mcx_n_dirty_m15(num_controls),
+            3|4 => if clean {synth_mcx_n_clean_m15(num_controls)} else {synth_mcx_n_dirty_m15(num_controls)},
             _ => synth_mcx_explicit(num_controls),
         }
     }
