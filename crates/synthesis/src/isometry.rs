@@ -27,7 +27,7 @@ use thiserror::Error;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
 use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
-use qiskit_circuit::operations::Param;
+use qiskit_circuit::operations::{Param, multiply_param};
 use qiskit_util::complex::C_ZERO;
 
 use crate::diagonal::diagonal_gate_circuit;
@@ -478,6 +478,26 @@ impl From<IsometryError> for PyErr {
     }
 }
 
+/// Returns the inverse of a circuit built by [`diagonal_gate_circuit`], which contains only `RZ`
+/// and `CX` gates.
+fn inverse_diagonal_gate_circuit(circuit: &CircuitData) -> Result<CircuitData, CircuitDataError> {
+    let mut inverse = CircuitData::with_capacity(
+        circuit.num_qubits() as u32,
+        0,
+        circuit.data().len(),
+        multiply_param(circuit.global_phase(), -1.0),
+    )?;
+    for inst in circuit.data().iter().rev() {
+        let (gate, params) = inst
+            .op
+            .try_standard_gate()
+            .and_then(|gate| gate.inverse(inst.params_view()))
+            .expect("the diagonal gate circuit contains only RZ and CX gates");
+        inverse.push_standard_gate(gate, &params, circuit.get_qargs(inst.qubits))?;
+    }
+    Ok(inverse)
+}
+
 /// Total number of qubits (the `n` qubits of the isometry plus the ancillas), or `None` if it does
 /// not fit in a `u32`.
 fn num_qubits_checked(
@@ -551,9 +571,11 @@ pub(crate) fn synth_isometry_inner(
     }
 
     if diag.len() > 1 && !diag_is_identity_up_to_global_phase(&diag, epsilon) {
-        // phase(conj(z)) = -phase(z) = -z.arg().
-        let phases: Vec<f64> = diag.iter().map(|z| -z.arg()).collect();
-        let diag_circuit = diagonal_gate_circuit(&phases)?;
+        // The gate to append is the diagonal gate with entries `conj(diag)`. It is built as the
+        // inverse of the circuit for `diag`, so that `Isometry` (which inverts this circuit)
+        // contains the circuit for `diag` in the same gate order as `DiagonalGate`.
+        let phases: Vec<f64> = diag.iter().map(|z| z.arg()).collect();
+        let diag_circuit = inverse_diagonal_gate_circuit(&diagonal_gate_circuit(&phases)?)?;
         let qubit_map: Vec<Qubit> = (0..m as u32).map(Qubit).collect();
         append_with_qubit_map(&mut circuit, diag_circuit, &qubit_map)?;
     }
@@ -931,6 +953,27 @@ mod test {
                 0,
                 "identity isometry for n={n} should need no gates"
             );
+        }
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn test_inverse_diagonal_gate_circuit() {
+        // The inverse of a diagonal gate circuit implements the conjugate transpose, including
+        // the global phase.
+        for phases in [
+            vec![0.3, -1.2],
+            vec![0.1, 0.7, -2.5, 1.9, 3.0, -0.4, 2.2, -1.1],
+        ] {
+            let circuit = diagonal_gate_circuit(&phases).unwrap();
+            let inverse = inverse_diagonal_gate_circuit(&circuit).unwrap();
+            let unitary = sim_unitary_circuit(&circuit).unwrap();
+            let unitary_inverse = sim_unitary_circuit(&inverse).unwrap();
+            assert!(abs_diff_eq!(
+                unitary_inverse,
+                unitary.t().mapv(|x| x.conj()),
+                epsilon = 1e-10
+            ));
         }
     }
 
