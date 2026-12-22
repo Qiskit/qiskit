@@ -719,10 +719,10 @@ mod tests {
 #[cfg(test)]
 mod custom_ops_tests {
     use super::*;
-    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
-    use crate::ops::test_custom_operations::{
+    use crate::ops::custom::test_custom_operations::{
         CustomBoolNot, CustomPauliMeasure, CustomPauliRotation,
     };
+    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
     use crate::qid::{BitLayout, QidInfo, QidList, QidSpace, ResourceTable};
     use crate::symbol_table::{Symbol, SymbolIdList, SymbolTable, SymbolType};
 
