@@ -846,7 +846,7 @@ pub fn synth_mcx_1_nzs24(
     /// helper struct to build base case gates once and reuse them throughout the recursion
     /// relative phase gates are used where phases cancel (this deviates from the original paper)
     struct BaseCaseSynths {
-        c4x_2d: CircuitData, // Exact C4X with 2 dirty helpers, qubits `[c0, c1, c2, c3, target, h1, h2]`
+        rc4x_2d: CircuitData, // C4X up to a relative phase with 2 dirty helpers, qubits `[c0, c1, c2, c3, target, h1, h2]`
         c3x_1d: CircuitData, // Exact C3X with 1 dirty helper, qubits `[c0, c1, c2, target, h]`
         c4x_1d: CircuitData, // Exact C4X with 1 dirty helper, qubits `[c0, c1, c2, c3, target, h]`
         rc3x: CircuitData,
@@ -858,7 +858,7 @@ pub fn synth_mcx_1_nzs24(
     impl BaseCaseSynths {
         fn new() -> Result<Self, CircuitDataError> {
             Ok(Self {
-                c4x_2d: synth_mcx_n_dirty_i15(4, true, false)?,
+                rc4x_2d: synth_mcx_n_dirty_i15(4, true, false)?,
                 c3x_1d: synth_mcx_n_dirty_m15(3)?,
                 c4x_1d: synth_mcx_n_dirty_m15(4)?,
                 rc3x: rc3x(),
@@ -876,7 +876,7 @@ pub fn synth_mcx_1_nzs24(
                 4 => self.c4x_1d.data().len(),
                 _ => {
                     let limit = n / 2 + 2;
-                    self.c4x_2d.data().len()
+                    self.rc4x_2d.data().len()
                         + 4
                         + self.rc3x.data().len()
                         + self.steps_len(limit - 4)
@@ -896,7 +896,7 @@ pub fn synth_mcx_1_nzs24(
         let inner = 8
             + base_case_synths.c3x_1d.data().len()
             + 2 * (base_case_synths.steps_len(limit - 4) + base_case_synths.steps_len(k - limit));
-        (if clean { 1 } else { 2 }) * inner + 2 * base_case_synths.c4x_2d.data().len()
+        (if clean { 1 } else { 2 }) * inner + 2 * base_case_synths.rc4x_2d.data().len()
     }
 
     /// The base case of the recursion - covering `k <= 4`
@@ -946,6 +946,9 @@ pub fn synth_mcx_1_nzs24(
     }
 
     /// step 1 and 5 of figure 3 in arXiv:2402.05053
+    ///
+    /// `c4x_2d` is only exact up to a relative phase. Callers must apply this function in pairs,
+    /// so that the second call cancels the phases of the first.
     fn c4x_on_ancilla(
         circuit: &mut CircuitData,
         controls: &[Qubit],
@@ -954,7 +957,7 @@ pub fn synth_mcx_1_nzs24(
         base_case_synths: &BaseCaseSynths,
     ) -> Result<(), CircuitDataError> {
         circuit.compose(
-            &base_case_synths.c4x_2d,
+            &base_case_synths.rc4x_2d,
             &[
                 controls[0],
                 controls[1],
