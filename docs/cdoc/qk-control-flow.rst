@@ -36,6 +36,10 @@ Data Types
 
 .. doxygenstruct:: QkSwitchCaseBigLabels
     :members:
+
+.. doxygenstruct:: QkSwitchCaseEntry
+    :members:
+
 .. doxygenenum:: QkLoopParamKind
 
 .. doxygenenum:: QkSymbolType

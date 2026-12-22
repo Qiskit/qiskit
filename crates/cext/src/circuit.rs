@@ -19,7 +19,7 @@ use crate::circuit_library::pbc::{CPauliProductMeasurement, CPauliProductRotatio
 use crate::classical_expr::{CBigUint, CDurationInfo};
 use crate::control_flow::{
     CControlFlowInstruction, CLoopElements, CLoopParamKind, CLoopParamValue, CLoopRange,
-    CSymbolType,
+    CSwitchCaseBigLabels, CSwitchCaseLabels, CSymbolType,
 };
 use crate::dag::COperationKind;
 use crate::exit_codes::ExitCode;
@@ -43,10 +43,10 @@ use qiskit_circuit::dag_circuit::DAGCircuit;
 use qiskit_circuit::instruction::Parameters;
 use qiskit_circuit::interner::Interner;
 use qiskit_circuit::operations::{
-    ArrayType, BoxDuration, BoxedCustomOperation, Condition, ControlFlow, ControlFlowInstruction,
-    DelayUnit, ForCollection, LoopParam, Operation, OperationRef, Param, PauliBased,
-    PauliProductMeasurement, PauliProductRotation, PyRange, StandardGate, StandardInstruction,
-    UnitaryGate,
+    ArrayType, BoxDuration, BoxedCustomOperation, CaseSpecifier, Condition, ControlFlow,
+    ControlFlowInstruction, DelayUnit, ForCollection, LoopParam, Operation, OperationRef, Param,
+    PauliBased, PauliProductMeasurement, PauliProductRotation, PyRange, StandardGate,
+    StandardInstruction, SwitchTarget, UnitaryGate,
 };
 use qiskit_circuit::packed_instruction::{PackedInstruction, PackedOperation};
 use qiskit_circuit::parameter_table::ParameterTableError;
@@ -3892,6 +3892,462 @@ pub unsafe extern "C" fn qk_circuit_for_loop_elements(
     unsafe { append_for_loop(circuit, body, qubits, clbits, collection, kind, loop_param) }
 }
 
+/// A single case of a switch statement, as passed to ``qk_circuit_switch_bit``,
+/// ``qk_circuit_switch_reg`` and ``qk_circuit_switch_expr`` constructors.
+///
+/// Set at least one label or ``is_default`` and a ``body`` before using it.
+///
+/// The entry only borrows the label arrays, so they must remain valid for the duration of the
+/// call. The ownership of ``body`` is moved to the constructor.
+#[repr(C)]
+pub struct CSwitchCaseEntry {
+    /// The labels that fit in a ``uint64_t``. The ``labels`` pointer can be null if
+    /// ``num_labels`` is zero.
+    labels: CSwitchCaseLabels,
+    /// The labels that do not fit in a ``uint64_t``. The ``labels`` pointer can be null if
+    /// ``num_labels`` is zero. A label that fits in a ``uint64_t`` is also accepted here.
+    big_labels: CSwitchCaseBigLabels,
+    /// Whether this case is also the default case.
+    is_default: bool,
+    /// The circuit to execute when this case is matched.
+    body: *mut CircuitData,
+}
+
+/// @ingroup QkCircuit
+/// Append a switch statement on a classical bit to a circuit.
+///
+/// This function takes ownership of the ``body`` of every entry in ``case_entries``, even on
+/// failure. The label arrays of the entries are borrowed and are not freed.
+///
+/// All bodies must have the same number of qubits and clbits. These are the numbers of elements
+/// read from ``qubits`` and ``clbits``. The bodies must be distinct from each other.
+///
+/// The labels and the order of the cases are not validated. The caller is responsible for
+/// ensuring that no label appears twice, that every label can be represented by the target,
+/// and that the default case, if any, is last.
+///
+/// @param circuit A pointer to the circuit to append the switch to.
+/// @param case_entries A pointer to an array of ``num_cases`` ``QkSwitchCaseEntry`` elements,
+///     one for each case, in order. Must not be null.
+/// @param num_cases The number of cases. Must be at least one.
+/// @param qubits A pointer to an array of qubit indices of ``circuit``, one per qubit of the
+///     bodies. This can be a null pointer if the bodies have no qubits.
+/// @param clbits A pointer to an array of clbit indices of ``circuit``, one per clbit of the
+///     bodies. This can be a null pointer if the bodies have no clbits.
+/// @param target_bit The index of the clbit of ``circuit`` to switch on.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_CInputError`` if ``num_cases`` is zero
+/// * ``QkExitCode_NullPointerError`` or ``QkExitCode_AlignmentError`` if ``case_entries`` is
+///   invalid
+/// * ``QkExitCode_IndexError`` if ``target_bit`` is not a clbit of ``circuit``
+/// * ``QkExitCode_MismatchedQubits`` if the bodies do not all have the same number of qubits and
+///   clbits
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 1);
+///
+/// // case 0: X on qubit 0
+/// QkCircuit *body0 = qk_circuit_new(1, 0);
+/// qk_circuit_gate(body0, QkGate_X, (uint32_t[]){0}, NULL);
+/// // case 1: H on qubit 0
+/// QkCircuit *body1 = qk_circuit_new(1, 0);
+/// qk_circuit_gate(body1, QkGate_H, (uint32_t[]){0}, NULL);
+///
+/// uint64_t zero[] = {0};
+/// uint64_t one[] = {1};
+/// QkSwitchCaseEntry cases[2] = {0};
+/// cases[0].labels.labels = zero;
+/// cases[0].labels.num_labels = 1;
+/// cases[0].body = body0;
+/// cases[1].labels.labels = one;
+/// cases[1].labels.num_labels = 1;
+/// cases[1].body = body1;
+///
+/// qk_circuit_switch_bit(qc, cases, 2, (uint32_t[]){0}, NULL, 0);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+///
+/// ``case_entries`` must point to ``num_cases`` initialized entries. Every ``body`` must be a
+/// valid, non-null pointer to a ``QkCircuit`` that is owned by the caller and distinct from every
+/// other body. For each entry, ``labels.labels`` and ``big_labels.labels`` must be null or valid
+/// for ``num_labels`` reads, and every ``QkBigUint`` must be valid. Behavior is undefined
+/// otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, where ``body``
+/// is any of the bodies, containing valid qubit/clbit indices into ``circuit``. Behavior is
+/// undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_switch_bit(
+    circuit: *mut CircuitData,
+    case_entries: *const CSwitchCaseEntry,
+    num_cases: usize,
+    qubits: *const u32,
+    clbits: *const u32,
+    target_bit: u32,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    let Some(target_bit) = circuit.clbits().get(Clbit::from(target_bit)) else {
+        // SAFETY: Per documentation, case_entries is valid for num_cases entries, and every body is
+        // a valid, distinct allocation owned by the caller.
+        return unsafe { drop_case_bodies(case_entries, num_cases) }
+            .err()
+            .unwrap_or(ExitCode::IndexError);
+    };
+
+    let switch_target = SwitchTarget::Bit(target_bit.clone());
+
+    // SAFETY: Per documentation, the pointers satisfy the requirements of append_switch_case.
+    unsafe {
+        append_switch_case(
+            circuit,
+            switch_target,
+            case_entries,
+            num_cases,
+            qubits,
+            clbits,
+        )
+    }
+}
+
+/// @ingroup QkCircuit
+/// Append a switch statement on a classical register to a circuit.
+///
+/// This function takes ownership of the ``body`` of every entry in ``case_entries``, even on
+/// failure. The label arrays of the entries are borrowed and are not freed. ``target_reg``
+/// is copied, so the caller keeps ownership of it.
+///
+/// All bodies must have the same number of qubits and clbits. These are the numbers of elements
+/// read from ``qubits`` and ``clbits``. The bodies must be distinct from each other.
+///
+/// The labels and the order of the cases are not validated. The caller is responsible for
+/// ensuring that no label appears twice, that every label can be represented by the target,
+/// and that the default case, if any, is last.
+///
+/// @param circuit A pointer to the circuit to append the switch to.
+/// @param case_entries A pointer to an array of ``num_cases`` ``QkSwitchCaseEntry`` elements,
+///     one for each case, in order. Must not be null if ``num_cases`` is greater than zero.
+/// @param num_cases The number of cases. Must be at least one.
+/// @param qubits A pointer to an array of qubit indices of ``circuit``, one per qubit of the
+///     bodies. This can be a null pointer if the bodies have no qubits.
+/// @param clbits A pointer to an array of clbit indices of ``circuit``, one per clbit of the
+///     bodies. This can be a null pointer if the bodies have no clbits.
+/// @param target_reg A pointer to the classical register to switch on. It must be a register
+///     of ``circuit``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_CInputError`` if ``num_cases`` is zero
+/// * ``QkExitCode_NullPointerError`` or ``QkExitCode_AlignmentError`` if ``case_entries`` is
+///   invalid
+/// * ``QkExitCode_RegisterNotFound`` if ``target_reg`` is not a register of ``circuit``
+/// * ``QkExitCode_MismatchedQubits`` if the bodies do not all have the same number of qubits and
+///   clbits
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(1, 0);
+/// QkClassicalRegister *cr = qk_classical_register_new(2, "cr");
+/// qk_circuit_add_classical_register(qc, cr);
+///
+/// // case(1): X on qubit 0
+/// QkCircuit *body = qk_circuit_new(1, 2);
+/// qk_circuit_gate(body, QkGate_X, (uint32_t[]){0}, NULL);
+///
+/// QkSwitchCaseEntry cases[1] = {0};
+/// cases[0].labels.labels = (uint64_t[]){1};
+/// cases[0].labels.num_labels = 1;
+/// cases[0].body = body;
+///
+/// qk_circuit_switch_reg(qc, cases, 1, (uint32_t[]){0}, (uint32_t[]){0, 1}, cr);
+///
+/// qk_classical_register_free(cr);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` or ``target_reg`` is not a valid, non-null pointer to a
+/// ``QkCircuit`` or ``QkClassicalRegister``, respectively.
+///
+/// ``case_entries`` must point to ``num_cases`` initialized entries. Every ``body`` must be a
+/// valid, non-null pointer to a ``QkCircuit`` that is owned by the caller and distinct from every
+/// other body. For each entry, ``labels.labels`` and ``big_labels.labels`` must be null or valid
+/// for ``num_labels`` reads, and every ``QkBigUint`` must be valid. Behavior is undefined
+/// otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, where ``body``
+/// is any of the bodies, containing valid qubit/clbit indices into ``circuit``. Behavior is
+/// undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_switch_reg(
+    circuit: *mut CircuitData,
+    case_entries: *const CSwitchCaseEntry,
+    num_cases: usize,
+    qubits: *const u32,
+    clbits: *const u32,
+    target_reg: *const ClassicalRegister,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, target_reg is non-null and aligned.
+    let target_reg = unsafe { &*target_reg };
+
+    if !circuit.cregs().contains(target_reg) {
+        // SAFETY: Per documentation, case_entries is valid for num_cases entries, and every body is
+        // a valid, distinct allocation owned by the caller.
+        return unsafe { drop_case_bodies(case_entries, num_cases) }
+            .err()
+            .unwrap_or(ExitCode::RegisterNotFound);
+    }
+
+    let switch_target = SwitchTarget::Register(target_reg.clone());
+
+    // SAFETY: Per documentation, the pointers satisfy the requirements of append_switch_case.
+    unsafe {
+        append_switch_case(
+            circuit,
+            switch_target,
+            case_entries,
+            num_cases,
+            qubits,
+            clbits,
+        )
+    }
+}
+
+/// @ingroup QkCircuit
+/// Append a switch statement on a classical expression to a circuit.
+///
+/// The switch matches the value of ``expr``, read as an unsigned integer, against the labels of
+/// each case, and runs the body of the matching case. The expression must have the ``Bool`` or a
+/// ``Uint`` type. Labels wider than 64 bits are passed through
+/// ``QkSwitchCaseEntry.big_labels``.
+///
+/// This function takes ownership of ``expr`` and of the ``body`` of every entry in
+/// ``case_entries``, even on failure.  The label arrays of the entries are borrowed and
+/// are not freed.
+///
+/// All bodies must have the same number of qubits and clbits. These are the numbers of elements
+/// read from ``qubits`` and ``clbits``. The bodies must be distinct from each other.
+///
+/// The labels and the order of the cases are not validated. The caller is responsible for
+/// ensuring that no label appears twice, that every label can be represented by the type of
+/// ``expr``, and that the default case, if any, is last.
+///
+/// @param circuit A pointer to the circuit to append the switch to.
+/// @param case_entries A pointer to an array of ``num_cases`` ``QkSwitchCaseEntry`` elements,
+///     one for each case, in order. Must not be null if ``num_cases`` is greater than zero.
+/// @param num_cases The number of cases. Must be at least one.
+/// @param qubits A pointer to an array of qubit indices of ``circuit``, one per qubit of the
+///     bodies. This can be a null pointer if the bodies have no qubits.
+/// @param clbits A pointer to an array of clbit indices of ``circuit``, one per clbit of the
+///     bodies. This can be a null pointer if the bodies have no clbits.
+/// @param expr A pointer to the ``QkExprNode`` to switch on. Any variables in it must belong to
+///     ``circuit``.
+///
+/// @return An exit code.
+/// * ``QkExitCode_Success`` upon successful append
+/// * ``QkExitCode_CInputError`` if ``num_cases`` is zero
+/// * ``QkExitCode_NullPointerError`` or ``QkExitCode_AlignmentError`` if ``case_entries`` is
+///   invalid
+/// * ``QkExitCode_IncompatibleTypes`` if ``expr`` does not have the ``Bool`` or a ``Uint`` type
+/// * ``QkExitCode_MismatchedQubits`` if the bodies do not all have the same number of qubits and
+///   clbits
+/// * ``QkExitCode_ParameterNameConflict`` if ``circuit`` and a body have conflicting parameter
+///   names
+///
+/// # Example
+/// ```c
+/// QkExprNode *expr = ...; // Assume an owned expression of Uint or Bool type
+///
+/// QkCircuit *qc = qk_circuit_new(1, 2);
+///
+/// // DEFAULT: Y on qubit 0
+/// QkCircuit *body = qk_circuit_new(1, 2);
+/// qk_circuit_gate(body, QkGate_Y, (uint32_t[]){0}, NULL);
+///
+/// QkSwitchCaseEntry cases[1] = {0};
+/// cases[0].is_default = true;
+/// cases[0].body = body;
+///
+/// qk_circuit_switch_expr(qc, cases, 1, (uint32_t[]){0}, (uint32_t[]){0, 1}, expr);
+///
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``, or
+/// if ``expr`` is not a valid, non-null pointer to a ``QkExprNode`` owned by the caller.
+///
+/// ``case_entries`` must point to ``num_cases`` initialized entries. Every ``body`` must be a
+/// valid, non-null pointer to a ``QkCircuit`` that is owned by the caller and distinct from every
+/// other body. For each entry, ``labels.labels`` and ``big_labels.labels`` must be null or valid
+/// for ``num_labels`` reads, and every ``QkBigUint`` must be valid. Behavior is undefined
+/// otherwise.
+///
+/// ``qubits`` and ``clbits`` must be arrays of ``uint32_t`` of length
+/// ``qk_circuit_num_qubits(body)`` and ``qk_circuit_num_clbits(body)`` respectively, where ``body``
+/// is any of the bodies, containing valid qubit/clbit indices into ``circuit``. Behavior is
+/// undefined otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_circuit_switch_expr(
+    circuit: *mut CircuitData,
+    case_entries: *const CSwitchCaseEntry,
+    num_cases: usize,
+    qubits: *const u32,
+    clbits: *const u32,
+    expr: *mut Expr,
+) -> ExitCode {
+    // SAFETY: Per documentation, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+
+    // SAFETY: Per documentation, expr is non-null, aligned, and owned by the caller.
+    let expr = unsafe { *Box::from_raw(expr) };
+
+    if !matches!(expr.ty(), Type::Bool | Type::Uint(_)) {
+        // SAFETY: Per documentation, case_entries is valid for num_cases entries, and every body is
+        // a valid, distinct allocation owned by the caller.
+        return unsafe { drop_case_bodies(case_entries, num_cases) }
+            .err()
+            .unwrap_or(ExitCode::IncompatibleTypes);
+    }
+
+    let switch_target = SwitchTarget::Expr(expr);
+
+    // SAFETY: Per documentation, the pointers satisfy the requirements of append_switch_case.
+    unsafe {
+        append_switch_case(
+            circuit,
+            switch_target,
+            case_entries,
+            num_cases,
+            qubits,
+            clbits,
+        )
+    }
+}
+
+/// Drop the body of every case entry, for use on an error path before the bodies are taken.
+///
+/// Returns an error, without dropping anything, if ``entries`` is invalid.
+///
+/// # Safety
+///
+/// ``entries`` must point to ``num_entries`` initialized entries, unless ``num_entries`` is zero.
+/// Every ``body`` must be a valid, non-null pointer to a ``CircuitData`` that is owned by the caller
+/// and distinct from every other body, and it must not be used afterwards.
+unsafe fn drop_case_bodies(
+    entries: *const CSwitchCaseEntry,
+    num_entries: usize,
+) -> Result<(), ExitCode> {
+    // SAFETY: Per the safety contract, entries is valid for num_entries reads.
+    let case_entries = unsafe { try_slice_from_ptr(entries, num_entries)? };
+
+    for entry in case_entries {
+        // SAFETY: Per the safety contract, each body is a valid allocation that is uniquely owned,
+        // so this takes ownership of it exactly once.
+        drop(unsafe { Box::from_raw(entry.body) });
+    }
+
+    Ok(())
+}
+
+/// Append a switch instruction with the given target and cases to ``circuit``.
+///
+/// This takes ownership of every case body, even on failure, unless ``case_entries`` is invalid.
+///
+/// # Safety
+///
+/// ``circuit`` must be a valid, non-null pointer to a ``CircuitData``. ``case_entries`` must satisfy
+/// the requirements of ``drop_case_bodies``, and in addition, the label arrays of each entry must
+/// be null or valid for their ``num_labels`` reads and every ``CBigUint`` in them must be valid.
+/// ``qubits`` and ``clbits`` must satisfy the requirements of ``append_control_flow``.
+unsafe fn append_switch_case(
+    circuit: *mut CircuitData,
+    target: SwitchTarget,
+    case_entries: *const CSwitchCaseEntry,
+    num_cases: usize,
+    qubits: *const u32,
+    clbits: *const u32,
+) -> ExitCode {
+    let mut bodies = Vec::new();
+    let mut label_spec = Vec::new();
+    let mut cases = 0u32;
+
+    // SAFETY: Per the safety contract, case_entries is valid for num_cases reads.
+    let case_entries = match unsafe { try_slice_from_ptr(case_entries, num_cases) } {
+        Ok(entries) => entries,
+        Err(err) => return err.into(),
+    };
+
+    for entry in case_entries {
+        // SAFETY: Per the safety contract, each body is a valid allocation that is uniquely owned.
+        bodies.push(unsafe { *Box::from_raw(entry.body) });
+        let labels = if !entry.labels.labels.is_null() {
+            // SAFETY: Per the safety contract, a non-null labels pointer is valid for num_labels
+            // reads.
+            unsafe { std::slice::from_raw_parts(entry.labels.labels, entry.labels.num_labels) }
+        } else {
+            &[]
+        };
+        let big_labels = if !entry.big_labels.labels.is_null() {
+            // SAFETY: Per the safety contract, a non-null big_labels pointer is valid for
+            // num_labels reads.
+            unsafe {
+                std::slice::from_raw_parts(entry.big_labels.labels, entry.big_labels.num_labels)
+            }
+        } else {
+            &[]
+        };
+
+        let mut label_specs = labels
+            .iter()
+            .map(|l| CaseSpecifier::Uint(BigUint::from(*l)))
+            .chain(
+                big_labels
+                    .iter()
+                    // SAFETY: Per the safety contract, every CBigUint is valid.
+                    .map(|l| CaseSpecifier::Uint(unsafe { l.to_biguint() })),
+            )
+            .collect::<Vec<_>>();
+        if entry.is_default {
+            label_specs.push(CaseSpecifier::Default);
+        }
+        label_spec.push(label_specs);
+        cases += 1;
+    }
+
+    let switch_case = ControlFlow::Switch {
+        target,
+        label_spec,
+        cases,
+    };
+
+    // SAFETY: Per the safety contract, circuit is non-null and aligned.
+    let circuit = unsafe { &mut *circuit };
+    // SAFETY: Per the safety contract, qubits and clbits satisfy the requirements of
+    // append_control_flow.
+    unsafe { append_control_flow(circuit, switch_case, bodies, qubits, clbits) }
+}
+
 /// Append a for loop over ``collection`` to ``circuit``, with ``body`` as its body.
 ///
 /// # Safety
@@ -3981,6 +4437,10 @@ unsafe fn append_control_flow(
     qubits: *const u32,
     clbits: *const u32,
 ) -> ExitCode {
+    if bodies.is_empty() {
+        return ExitCode::CInputError;
+    }
+
     let num_qubits = bodies[0].num_qubits();
     let num_clbits = bodies[0].num_clbits();
 
