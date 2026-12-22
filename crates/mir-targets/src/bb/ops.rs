@@ -15,6 +15,7 @@
 use std::fmt;
 
 use qiskit_mir::instruction::InstructionVerificationError;
+use qiskit_mir::ops::{GenericMirOp, OpSignature};
 use qiskit_mir::prelude::*;
 
 /// Number of logical qubits in a single gross-like module.
@@ -196,6 +197,15 @@ impl MirCustomOp for Automorphism {
 
     fn fmt_op(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}(x={}, y={})", self.full_name(), self.x, self.y)
+    }
+}
+impl GenericMirOp for Automorphism {
+    fn signature(&self) -> OpSignature {
+        OpSignature {
+            width: MODULE_QUBITS as u32,
+            args: &[],
+            returns: &[],
+        }
     }
 }
 

@@ -25,15 +25,35 @@ use qiskit_util::dyn_types::DynEq;
 use crate::instruction::{InstructionVerificationError, MirInstruction};
 use crate::ops::pbc::{PauliMeasure, PauliProjection, PauliRotation};
 use crate::qid::ResourceTable;
-use crate::symbol_table::SymbolTable;
+use crate::symbol_table::{SymbolTable, SymbolType};
+
+/// The operands required by an operation.
+pub struct OpSignature {
+    /// Total width of the qids.
+    pub width: u32,
+    /// Types of the classical arguments.
+    pub args: &'static [SymbolType],
+    /// Types of the classical returns.
+    pub returns: &'static [SymbolType],
+}
+
+/// Interface for declaring the operands each [`MirOp`] requires of its [`MirInstruction`].
+pub trait GenericMirOp {
+    /// The operands this operation requires.
+    fn signature(&self) -> OpSignature;
+}
 
 /// Trait that defines the interface for custom operations in Qiskit MIR.
-pub trait MirCustomOp: Any + Debug + Send + Sync + DynEq + DynClone {
+pub trait MirCustomOp: GenericMirOp + Any + Debug + Send + Sync + DynEq + DynClone {
     /// Namespace of the operation (e.g., "bicycle", "surface")
     fn namespace(&self) -> &str;
 
     /// Operation name within the namespace (e.g., "automorphism", "measure")
     fn name(&self) -> &str;
+
+    // TODO: handle this as a supertrait or an inherent method(?)
+    // /// Operands that this operation requires
+    // fn signature(&self) -> OpSignature;
 
     /// Total width of the Qids this operation acts on
     fn qid_width(&self) -> u32;
@@ -148,6 +168,23 @@ pub enum MirOp {
     CustomOperation(Box<dyn MirCustomOp>),
 }
 
+// TODO: give BoolNot its own type, so every op defines its own signature.
+impl GenericMirOp for MirOp {
+    fn signature(&self) -> OpSignature {
+        match self {
+            MirOp::PauliRotation(op) => op.signature(),
+            MirOp::PauliMeasure(op) => op.signature(),
+            MirOp::PauliProjection(op) => op.signature(),
+            MirOp::CustomOperation(op) => op.signature(),
+            MirOp::BoolNot => OpSignature {
+                width: 0,
+                args: &[SymbolType::Bool],
+                returns: &[SymbolType::Bool],
+            },
+        }
+    }
+}
+
 impl fmt::Display for MirOp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -217,6 +254,11 @@ pub(crate) mod test_custom_operations {
             Ok(())
         }
     }
+    impl GenericMirOp for CustomPauliRotation {
+        fn signature(&self) -> OpSignature {
+            self.0.signature()
+        }
+    }
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct CustomPauliMeasure(pub PauliMeasure);
@@ -255,6 +297,11 @@ pub(crate) mod test_custom_operations {
             Ok(())
         }
     }
+    impl GenericMirOp for CustomPauliMeasure {
+        fn signature(&self) -> OpSignature {
+            self.0.signature()
+        }
+    }
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct CustomBoolNot;
@@ -287,6 +334,11 @@ pub(crate) mod test_custom_operations {
                 });
             }
             Ok(())
+        }
+    }
+    impl GenericMirOp for CustomBoolNot {
+        fn signature(&self) -> OpSignature {
+            MirOp::BoolNot.signature()
         }
     }
 
