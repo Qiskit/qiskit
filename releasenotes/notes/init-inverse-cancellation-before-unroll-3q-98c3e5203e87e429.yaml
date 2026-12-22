@@ -1,0 +1,14 @@
+---
+features_transpiler:
+  - |
+    The default ``init`` stage of :func:`.generate_preset_pass_manager` and :func:`.transpile` now
+    runs :class:`.InverseCancellation` before unrolling 3+ qubit operations at optimization levels
+    1, 2, and 3, allowing adjacent multi-qubit self-inverse gates (such as :class:`.CCXGate`,
+    :class:`.CCZGate`, :class:`.RCCXGate`, :class:`.CSwapGate`, and :class:`.C3XGate`) to cancel
+    directly before decomposition.
+features_c:
+  - |
+    The standalone transpiler ``init`` stage (:c:func:`qk_transpile` and
+    :c:func:`qk_transpile_stage_init`) now runs standard-gate inverse cancellation before unrolling
+    3+ qubit operations at optimization levels 1, 2, and 3, matching the Python preset pass
+    managers.

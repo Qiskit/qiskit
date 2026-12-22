@@ -603,7 +603,7 @@ mod test {
         use crate::program::ProgramFunction;
 
         let mut function = ProgramFunction::new();
-        let matrices = function.add_parameter(ty(DType::C128, &[6, 2, 2]));
+        let matrices = function.add_parameter(ty(DType::C128, &[6, 2, 2])).unwrap();
         let angles = function
             .add_op(EulerAnglesZYZ::default(), &[matrices])
             .unwrap()[0];

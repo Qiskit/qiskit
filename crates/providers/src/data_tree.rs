@@ -19,6 +19,9 @@ use hashbrown::HashMap;
 use std::borrow::Borrow;
 use thiserror::Error;
 
+/// The maximum length of a name in a [`DataTree`] in bytes of UTF-8.
+pub const MAX_NAME_LEN: usize = u8::MAX as usize;
+
 /// The validated name of one child within a branch of a [`DataTree`].
 ///
 /// The rule a name satisfies is on [`InvalidName`]. A name taken from an existing tree is
@@ -32,6 +35,8 @@ impl Name {
         let name = name.into();
         if name.is_empty() {
             Err(InvalidName::Empty)
+        } else if name.len() > MAX_NAME_LEN {
+            Err(InvalidName::TooLong(name))
         } else if name.contains('.') {
             Err(InvalidName::ContainsDot(name))
         } else if is_positional(&name) {
@@ -56,11 +61,14 @@ impl Borrow<str> for Name {
 /// Returned when a string cannot be used as the name of a child in a [`DataTree`].
 ///
 /// A name must be non-empty, contain no `.`, and not consist only of digits. These exclusions make
-/// dotted paths unambiguous as read by [`DataTree::get_by_str_key`].
+/// dotted paths unambiguous as read by [`DataTree::get_by_str_key`]. A name must also be at most
+/// [`MAX_NAME_LEN`] bytes long.
 #[derive(Debug, Error)]
 pub enum InvalidName {
     #[error("a name cannot be empty")]
     Empty,
+    #[error("the name '{}' is longer than the maximum length of {MAX_NAME_LEN} bytes", .0)]
+    TooLong(String),
     #[error("name \"{0}\" contains \".\"")]
     ContainsDot(String),
     #[error("name \"{0}\" cannot consist only of digits")]
@@ -333,6 +341,37 @@ impl<T> DataTree<T> {
             });
         }
         self.get_by_path(&entries)
+    }
+
+    /// Return the position of each child that `path` passes through, reading `path` as
+    /// [`get_by_str_key`](Self::get_by_str_key) reads it.
+    ///
+    /// Following the positions with [`get`](Self::get) reaches the node `get_by_str_key` returns,
+    /// and this returns `None` exactly when it does. An empty path gives no positions.
+    // Only the Python bindings read a node by its positions to share a tree rather than copy it.
+    #[cfg_attr(not(feature = "py"), allow(dead_code))]
+    pub(crate) fn positions_by_str_key(&self, path: &str) -> Option<Vec<usize>> {
+        if path.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut node = self;
+        let mut positions = Vec::new();
+        for segment in path.split('.') {
+            let Self::Branch(branch) = node else {
+                return None;
+            };
+            let position = if is_positional(segment) {
+                segment
+                    .parse()
+                    .ok()
+                    .filter(|&index| index < branch.data.len())?
+            } else {
+                *branch.keys.get(segment)?
+            };
+            positions.push(position);
+            node = &branch.data[position];
+        }
+        Some(positions)
     }
 
     /// Take a path slice and return the entry at the given path
@@ -1175,6 +1214,40 @@ mod test {
     use super::*;
 
     #[test]
+    fn positions_by_str_key_reach_what_get_by_str_key_reaches() {
+        let mut inner = DataTree::new();
+        inner.insert_leaf("y", 10).unwrap();
+        inner.insert_leaf("z", 20).unwrap();
+        let mut tree = DataTree::new();
+        tree.insert_leaf("a", 1).unwrap();
+        tree.insert_branch("x", inner).unwrap();
+
+        for path in [
+            "",
+            "a",
+            "x",
+            "x.z",
+            "1.1",
+            "x.0",
+            "a.y",
+            "x.y.z",
+            "missing",
+            "x.9",
+            "x..y",
+            "x.",
+            "99999999999999999999999",
+        ] {
+            let followed = tree.positions_by_str_key(path).map(|positions| {
+                positions
+                    .iter()
+                    .fold(&tree, |node, &position| node.get(position).unwrap())
+            });
+            assert_eq!(followed, tree.get_by_str_key(path), "path {path:?}");
+        }
+        assert_eq!(tree.positions_by_str_key("x.z"), Some(vec![1, 1]));
+    }
+
+    #[test]
     fn test_data_leaf() {
         let mut tree = DataTree::new();
         tree.push_leaf(42);
@@ -1484,6 +1557,19 @@ mod test {
             Name::new("007"),
             Err(InvalidName::OnlyDigits(name)) if name == "007"
         ));
+    }
+
+    #[test]
+    fn test_name_rejects_more_than_max_len_bytes() {
+        assert!(Name::new("a".repeat(MAX_NAME_LEN)).is_ok());
+        assert!(matches!(
+            Name::new("a".repeat(MAX_NAME_LEN + 1)),
+            Err(InvalidName::TooLong(name)) if name.len() == MAX_NAME_LEN + 1
+        ));
+        // The limit counts bytes, not characters: each "🎩" is 4 bytes of UTF-8.
+        let hats = "🎩".repeat(MAX_NAME_LEN / 4 + 1);
+        assert!(hats.chars().count() < MAX_NAME_LEN);
+        assert!(matches!(Name::new(hats), Err(InvalidName::TooLong(_))));
     }
 
     #[test]
