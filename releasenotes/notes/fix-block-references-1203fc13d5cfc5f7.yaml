@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed a bug in :meth:`.DAGCircuit.num_blocks` that caused it to count blocks
+    after you removed the last operation that referenced them. This could happen
+    after a pass such as :class:`.ElidePermutations` rebuilt the circuit.
