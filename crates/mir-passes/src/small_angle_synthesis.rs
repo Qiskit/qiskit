@@ -67,7 +67,7 @@ impl SmallAngleSynthesis {
         Self { epsilon }
     }
 
-    /// Approximate `R(Z, phi)` as a sequence of Clifford and T rotations about Z and X.
+    /// Approximate `R(Z, phi)` as a sequence of Clifford+T rotations about Z and X.
     fn synthesize_rz(&self, phi: AngleType) -> Result<Vec<(Pauli, AngleType)>, RossSelingerError> {
         let circuit = gridsynth_rz(phi.as_rad(), self.epsilon)?;
 
@@ -122,7 +122,7 @@ impl SmallAngleSynthesis {
         let angle = rot.angle();
 
         // TODO: implement `Rem` for `AngleType`
-        // Clifford and T rotations do not need synthesis
+        // Clifford+T rotations do not need synthesis
         if angle.get() % AngleType::T_LIKE.get() == 0.0 {
             return Ok(false);
         }
