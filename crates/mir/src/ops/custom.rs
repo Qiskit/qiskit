@@ -35,9 +35,6 @@ pub trait MirCustomOp: GenericMirOp + Any + Debug + Send + Sync + DynEq + DynClo
     // /// Operands that this operation requires
     // fn signature(&self) -> OpSignature;
 
-    /// Total width of the Qids this operation acts on
-    fn qid_width(&self) -> u32;
-
     /// Op-specific validation of code parameters, layout constraints, etc.
     /// Called by MirInstruction::verify after the generic checks have passed.
     fn verify(
@@ -144,10 +141,6 @@ pub(crate) mod test_custom_operations {
             "CustomPauliRotation"
         }
 
-        fn qid_width(&self) -> u32 {
-            self.0.paulis().len() as u32
-        }
-
         fn verify(
             &self,
             _instruction: &MirInstruction,
@@ -177,10 +170,6 @@ pub(crate) mod test_custom_operations {
 
         fn name(&self) -> &str {
             "CustomPauliMeasure"
-        }
-
-        fn qid_width(&self) -> u32 {
-            self.0.paulis().len() as u32
         }
 
         fn verify(
@@ -216,10 +205,6 @@ pub(crate) mod test_custom_operations {
 
         fn name(&self) -> &str {
             "CustomBoolNot"
-        }
-
-        fn qid_width(&self) -> u32 {
-            0
         }
 
         fn verify(

@@ -166,10 +166,6 @@ impl MirCustomOp for Automorphism {
         "automorphism"
     }
 
-    fn qid_width(&self) -> u32 {
-        MODULE_QUBITS as u32
-    }
-
     fn verify(
         &self,
         instruction: &MirInstruction,

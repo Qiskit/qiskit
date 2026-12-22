@@ -177,7 +177,7 @@ impl MirInstruction {
         resource_table: &ResourceTable,
         symbol_table: &SymbolTable,
     ) -> Result<(), InstructionVerificationError> {
-        // 1. Verify the total Qid width matches op.qid_width()
+        // 1. Verify the total Qid width matches op.signature().width
         let mut total_width = 0;
         for q in self.qids().inner().iter() {
             total_width += resource_table
@@ -186,10 +186,10 @@ impl MirInstruction {
                 .width()
                 .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
         }
-        if total_width != custom_op.qid_width() {
+        if total_width != custom_op.signature().width {
             return Err(InstructionVerificationError::QidWidthMismatch {
                 len1: total_width,
-                len2: custom_op.qid_width(),
+                len2: custom_op.signature().width,
             });
         }
 
