@@ -293,6 +293,25 @@ impl ops::Index<Qid> for ResourceTable {
     }
 }
 
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::MemSize for ResourceTable {
+    fn mem_size_rec(
+        &self,
+        _flags: mem_dbg::SizeFlags,
+        _refs: &mut mem_dbg::HashMap<usize, usize>,
+    ) -> usize {
+        std::mem::size_of_val(self)
+    }
+}
+
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::MemDbgImpl for ResourceTable {}
+
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::FlatType for ResourceTable {
+    type Flat = mem_dbg::False;
+}
+
 // This is just for legibility purposes in describing the `OverlapChecker`.
 type QidGraph<'a> = &'a Graph<QidInfo, ()>;
 
