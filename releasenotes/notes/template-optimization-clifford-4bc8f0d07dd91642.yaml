@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed an ``AttributeError`` in :class:`.TemplateOptimization` for circuits that
+    contain :class:`.Clifford` operations, such as those from :class:`.CollectCliffords`.
+    See `#17833 <https://github.com/Qiskit/qiskit/issues/17833>`__.

@@ -26,6 +26,7 @@ Exact and practical pattern matching for quantum circuit optimization.
 import itertools
 
 from qiskit.circuit.controlledgate import ControlledGate
+from qiskit.circuit.instruction import Instruction
 from qiskit.transpiler.passes.optimization.template_matching.forward_match import ForwardMatch
 from qiskit.transpiler.passes.optimization.template_matching.backward_match import BackwardMatch
 
@@ -252,7 +253,8 @@ class TemplateMatching:
         for template_index in range(self.template_dag_dep.size()):
             for circuit_index in range(self.circuit_dag_dep.size()):
                 # Operations match up to ParameterExpressions.
-                if self.circuit_dag_dep.get_node(circuit_index).op.soft_compare(
+                op = self.circuit_dag_dep.get_node(circuit_index).op
+                if isinstance(op, Instruction) and op.soft_compare(
                     self.template_dag_dep.get_node(template_index).op
                 ):
 

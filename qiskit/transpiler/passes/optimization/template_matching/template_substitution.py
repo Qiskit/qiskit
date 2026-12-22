@@ -634,8 +634,8 @@ class TemplateSubstitution:
                     template_params.update(param_exp.parameters)
 
         circuit_params = set()
-        for param_list in (node.op.params for node in self.circuit_dag_dep.get_nodes()):
-            for param_exp in param_list:
+        for node in self.circuit_dag_dep.get_nodes():
+            for param_exp in getattr(node.op, "params", ()):
                 if isinstance(param_exp, ParameterExpression):
                     circuit_params.update(param_exp.parameters)
 

@@ -17,8 +17,9 @@ import unittest
 
 import numpy as np
 from qiskit import QuantumRegister, QuantumCircuit
-from qiskit.circuit import Parameter
-from qiskit.quantum_info import Operator
+from qiskit.circuit import AnnotatedOperation, InverseModifier, Parameter
+from qiskit.circuit.library import HGate
+from qiskit.quantum_info import Clifford, Operator
 from qiskit.circuit.library.templates.nct import template_nct_2a_2, template_nct_5a_3
 from qiskit.circuit.library.templates.clifford import (
     clifford_2_1,
@@ -32,7 +33,7 @@ from qiskit.circuit.library.templates.clifford import (
 from qiskit.converters.circuit_to_dag import circuit_to_dag
 from qiskit.converters.circuit_to_dagdependency import circuit_to_dagdependency
 from qiskit.transpiler import PassManager
-from qiskit.transpiler.passes import TemplateOptimization
+from qiskit.transpiler.passes import CollectCliffords, TemplateOptimization
 from qiskit.circuit.library.templates import rzx
 from qiskit.transpiler.exceptions import TranspilerError
 from qiskit.utils import optionals
@@ -64,6 +65,41 @@ def _ry_to_rz_template_pass(parameter: Parameter = None, extra_costs=None):
 @unittest.skipUnless(optionals.HAS_SYMPY, "sympy required for template optimization")
 class TestTemplateMatching(QiskitTestCase):
     """Test the TemplateOptimization pass."""
+
+    def test_collected_clifford(self):
+        """Preserve a collected Clifford and cancel adjacent CX gates."""
+        circuit = QuantumCircuit(2)
+        circuit.h(0)
+        circuit.cx(0, 1)
+        circuit.s(1)
+        collected = CollectCliffords()(circuit)
+        self.assertEqual(TemplateOptimization()(collected), collected)
+
+        mixed = collected.copy()
+        mixed.cx(0, 1)
+        mixed.cx(0, 1)
+        self.assertEqual(TemplateOptimization()(mixed), collected)
+
+    def test_non_instruction_between_cx_gates(self):
+        """Keep CX gates separated by a noncommuting operation."""
+        for op in (Clifford(HGate()), AnnotatedOperation(HGate(), InverseModifier())):
+            with self.subTest(op=op):
+                circuit = QuantumCircuit(2)
+                circuit.cx(0, 1)
+                circuit.append(op, [0])
+                circuit.cx(0, 1)
+                self.assertEqual(TemplateOptimization()(circuit), circuit)
+
+    def test_parametric_template_with_clifford(self):
+        """Bind a template parameter while preserving a Clifford."""
+        expected = QuantumCircuit(1)
+        expected.append(Clifford(HGate()), [0])
+        circuit = expected.copy()
+        circuit.rx(-np.pi / 2, 0)
+        circuit.ry(1.45, 0)
+        circuit.rx(np.pi / 2, 0)
+        expected.rz(1.45, 0)
+        self.assertEqual(_ry_to_rz_template_pass().run(circuit), expected)
 
     def test_pass_cx_cancellation_no_template_given(self):
         """
