@@ -15,7 +15,7 @@ use qiskit_mir_targets::bb::{self, measurement_table::PackedData, pauli::SingleP
 #[allow(clippy::print_stdout)]
 pub fn main() {
     let table = bb::MeasurementTable::from_automorphisms(&bb::SHIFT_AUTOMORPHISMS_G);
-    for pivot in SinglePauli::IN_ORDER {
+    for pivot in SinglePauli::INDEX_ORDER {
         let mut histogram = [0; 5];
         for p in PackedData::all() {
             histogram[table.chain_len(p, pivot) as usize] += 1;

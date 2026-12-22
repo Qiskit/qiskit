@@ -13,38 +13,8 @@
 //! Small Pauli representations and actions.
 
 use super::{bit, gf2};
+pub use qiskit_mir::ops::pbc::Pauli as SinglePauli;
 use std::fmt;
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum SinglePauli {
-    I = 0,
-    X = 1,
-    Y = 3,
-    Z = 2,
-}
-impl SinglePauli {
-    pub const IN_ORDER: [Self; 4] = [Self::I, Self::X, Self::Y, Self::Z];
-
-    pub fn from_u8(v: u8) -> Self {
-        match v & 0x3 {
-            0 => Self::I,
-            1 => Self::X,
-            2 => Self::Z,
-            3 => Self::Y,
-            _ => unreachable!(),
-        }
-    }
-}
-impl fmt::Display for SinglePauli {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::I => f.write_str("I"),
-            Self::X => f.write_str("X"),
-            Self::Y => f.write_str("Y"),
-            Self::Z => f.write_str("Z"),
-        }
-    }
-}
 
 /// Simple phaseless Pauli in the XZ convention.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -104,13 +74,7 @@ impl<const N: usize> Pauli<N> {
     /// Get the single Pauli at a given index.
     #[inline]
     pub const fn at(self, idx: u8) -> SinglePauli {
-        match (((self.z.get() >> idx) << 1) | ((self.x.get() >> idx) & 0x1)) & 0x3 {
-            0 => SinglePauli::I,
-            1 => SinglePauli::X,
-            3 => SinglePauli::Y,
-            2 => SinglePauli::Z,
-            _ => unreachable!(),
-        }
+        SinglePauli::from_u8(((self.z.get() >> idx) << 1) | ((self.x.get() >> idx) & 0x1))
     }
 
     /// True iff the two Paulis commute.
@@ -134,6 +98,25 @@ impl<const N: usize> Pauli<N> {
             x: mat.dot(self.x),
             z: inv.transpose().dot(self.z),
         }
+    }
+
+    /// Build a Pauli from a slice of single-qubit Paulis, where element `i` acts on qubit `i`.    
+    pub fn from_singles(singles: &[SinglePauli]) -> Option<Self> {
+        if singles.len() != N {
+            return None;
+        }
+        let (mut x, mut z) = (0u8, 0u8);
+        for (i, p) in singles.iter().enumerate() {
+            let bits = *p as u8;
+            x |= (bits & 1) << i;
+            z |= ((bits >> 1) & 1) << i;
+        }
+        Some(Self::new(x, z))
+    }
+
+    /// The single-qubit Paulis of this Pauli, in bit order.
+    pub fn to_singles(self) -> [SinglePauli; N] {
+        std::array::from_fn(|i| self.at(i as u8))
     }
 
     /// Iterate over all the Paulis.

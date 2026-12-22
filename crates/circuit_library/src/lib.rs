@@ -10,7 +10,9 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::import_exception;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 pub mod blocks;
@@ -18,16 +20,22 @@ pub mod entanglement;
 pub mod iqp;
 pub mod multi_local;
 pub mod parameter_ledger;
-pub mod pauli_evolution;
-mod pauli_feature_map;
 pub mod quantum_volume;
 pub mod suzuki_trotter;
+// TODO: Rewrite as Rust native After PauliEvolution Gate ported to Rust
+#[cfg(feature = "py")]
+pub mod pauli_evolution;
+#[cfg(feature = "py")]
+mod pauli_feature_map;
 
 pub mod custom_operation;
 
+#[cfg(feature = "py")]
 import_exception!(qiskit.exceptions, QiskitError);
+#[cfg(feature = "py")]
 import_exception!(qiskit.circuit.exceptions, CircuitError);
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod circuit_library {
     #[pymodule_export]
@@ -38,6 +46,6 @@ pub mod circuit_library {
         multi_local::py_n_local,
         pauli_evolution::py_pauli_evolution,
         pauli_feature_map::pauli_feature_map,
-        quantum_volume::quantum_volume,
+        quantum_volume::py_quantum_volume,
     };
 }

@@ -1,0 +1,42 @@
+[graph]
+all-features = true
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MPL-2.0",
+    "BSD-2-Clause",
+    "Zlib",
+]
+confidence-threshold = 0.8
+exceptions = [
+    # Unicode 3.0 is fully compatible with Apache 2.0 but is special in that
+    # it covers the terms of use of the binary unicode character database and
+    # concerns data file use not source code. Handle this explcitly as an
+    # exception so we can track this independently if it comes up again in
+    # the future.
+    { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+]
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+# This is necessary to allow specifying workspace crates without a version
+# listed
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

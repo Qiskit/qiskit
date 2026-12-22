@@ -12,6 +12,6 @@
 
 """Minimal extension module that uses the Qiskit C API through ``qk_import()``."""
 
-from ._core import api_version, bell, num_instructions
+from ._core import api_version, bell, bell_dag, num_instructions, num_instructions_dag
 
-__all__ = ["api_version", "bell", "num_instructions"]
+__all__ = ["api_version", "bell", "bell_dag", "num_instructions", "num_instructions_dag"]

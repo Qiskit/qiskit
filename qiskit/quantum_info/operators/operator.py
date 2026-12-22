@@ -310,8 +310,8 @@ class Operator(LinearOp):
         """Modifies operator's data by composing it with a permutation.
 
         Args:
-            perm (list): permutation pattern, describing which qubits
-                occupy the positions 0, 1, 2, etc. after applying the permutation.
+            perm (list): permutation pattern, describing which subsystems (for example,
+                qubits) occupy the positions 0, 1, 2, etc. after applying the permutation.
             front (bool): When set to ``True`` the permutation is applied before the
                 operator, when set to ``False`` the permutation is applied after the
                 operator.
@@ -326,11 +326,10 @@ class Operator(LinearOp):
         # See https://github.com/Qiskit/qiskit-terra/pull/9403 for the math
         # behind the following code.
 
-        inv_perm = np.argsort(perm)
-        raw_shape_l = self._op_shape.dims_l()
-        n_dims_l = len(raw_shape_l)
-        raw_shape_r = self._op_shape.dims_r()
-        n_dims_r = len(raw_shape_r)
+        dims_l = self._op_shape.dims_l()
+        n_dims_l = len(dims_l)
+        dims_r = self._op_shape.dims_r()
+        n_dims_r = len(dims_r)
 
         if front:
             # The permutation is applied first, the operator is applied after;
@@ -340,19 +339,13 @@ class Operator(LinearOp):
                 raise QiskitError(
                     "The size of the permutation pattern does not match dimensions of the operator."
                 )
-
-            # shape: original on left, permuted on right
-            shape_l = self._op_shape.dims_l()
-            shape_r = tuple(raw_shape_r[n_dims_r - n - 1] for n in reversed(perm))
-
-            # axes order: id on left, inv-permuted on right
-            axes_l = tuple(x for x in range(self._op_shape._num_qargs_l))
-            axes_r = tuple(self._op_shape._num_qargs_l + x for x in (np.argsort(perm[::-1]))[::-1])
-
-            # updated shape: original on left, permuted on right
-            new_shape_l = self._op_shape.dims_l()
-            new_shape_r = tuple(raw_shape_r[n_dims_r - n - 1] for n in reversed(inv_perm))
-
+            # The new input subsystem ``k`` is the one that the permutation moves to the
+            # position ``k`` of the original input, that is, the input subsystem ``inv_perm[k]``.
+            inv_perm = np.argsort(perm)
+            axes_l = list(range(n_dims_l))
+            axes_r = [n_dims_l + n_dims_r - 1 - inv_perm[n_dims_r - 1 - j] for j in range(n_dims_r)]
+            new_dims_l = dims_l
+            new_dims_r = tuple(dims_r[inv_perm[k]] for k in range(n_dims_r))
         else:
             # The operator is applied first, the permutation is applied after;
             # however, in terms of matrices, we compute [P][O].
@@ -361,29 +354,20 @@ class Operator(LinearOp):
                 raise QiskitError(
                     "The size of the permutation pattern does not match dimensions of the operator."
                 )
+            # The new output subsystem ``k`` is the original output subsystem ``perm[k]``.
+            axes_l = [n_dims_l - 1 - perm[n_dims_l - 1 - j] for j in range(n_dims_l)]
+            axes_r = list(range(n_dims_l, n_dims_l + n_dims_r))
+            new_dims_l = tuple(dims_l[perm[k]] for k in range(n_dims_l))
+            new_dims_r = dims_r
 
-            # shape: inv-permuted on left, original on right
-            shape_l = tuple(raw_shape_l[n_dims_l - n - 1] for n in reversed(inv_perm))
-            shape_r = self._op_shape.dims_r()
-
-            # axes order: permuted on left, id on right
-            axes_l = tuple((np.argsort(inv_perm[::-1]))[::-1])
-            axes_r = tuple(
-                self._op_shape._num_qargs_l + x for x in range(self._op_shape._num_qargs_r)
-            )
-
-            # updated shape: permuted on left, original on right
-            new_shape_l = tuple(raw_shape_l[n_dims_l - n - 1] for n in reversed(perm))
-            new_shape_r = self._op_shape.dims_r()
-
-        # Computing the new operator
-        split_shape = shape_l + shape_r
-        axes_order = axes_l + axes_r
+        # The data is split into one tensor axis per subsystem.  The subsystem dimensions are
+        # little-endian (subsystem 0 first), whereas the tensor axes of the matrix are big-endian,
+        # so tensor axis ``j`` corresponds to subsystem ``n - 1 - j``.
+        split_shape = tuple(reversed(dims_l)) + tuple(reversed(dims_r))
         new_mat = (
-            self._data.reshape(split_shape).transpose(axes_order).reshape(self._op_shape.shape)
+            self._data.reshape(split_shape).transpose(axes_l + axes_r).reshape(self._op_shape.shape)
         )
-        new_op = Operator(new_mat, input_dims=new_shape_r, output_dims=new_shape_l)
-        return new_op
+        return Operator(new_mat, input_dims=new_dims_r, output_dims=new_dims_l)
 
     @classmethod
     def from_circuit(
