@@ -31,10 +31,6 @@ pub trait MirCustomOp: GenericMirOp + Any + Debug + Send + Sync + DynEq + DynClo
     /// Operation name within the namespace (e.g., "automorphism", "measure")
     fn name(&self) -> &str;
 
-    // TODO: handle this as a supertrait or an inherent method(?)
-    // /// Operands that this operation requires
-    // fn signature(&self) -> OpSignature;
-
     /// Op-specific validation of code parameters, layout constraints, etc.
     /// Called by MirInstruction::verify after the generic checks have passed.
     fn verify(

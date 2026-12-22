@@ -15,7 +15,7 @@
 use std::fmt;
 
 use qiskit_mir::instruction::InstructionVerificationError;
-use qiskit_mir::ops::{GenericMirOp, OpSignature};
+use qiskit_mir::ops::OpSignature;
 use qiskit_mir::prelude::*;
 
 /// Number of logical qubits in a single gross-like module.

@@ -54,7 +54,7 @@ pub mod prelude {
     pub use super::instruction::MirInstruction;
     pub use super::line_graph::Index;
     pub use super::mir::{self, Mir};
-    pub use super::ops::{MirCustomOp, MirOp};
+    pub use super::ops::{GenericMirOp, MirCustomOp, MirOp};
     pub use super::qid::{self, Qid, QidInfo, QidList, QidSpace, ResourceTable};
     pub use super::symbol_table::{Symbol, SymbolId, SymbolIdList, SymbolTable, SymbolType};
 }

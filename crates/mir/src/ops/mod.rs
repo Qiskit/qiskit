@@ -23,6 +23,7 @@ pub use custom::MirCustomOp;
 use std::fmt;
 
 /// The operands required by an operation.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OpSignature {
     /// Total width of the qids.
     pub width: u32,
@@ -31,6 +32,7 @@ pub struct OpSignature {
     /// Types of the classical returns.
     pub returns: &'static [SymbolType],
 }
+
 /// Interface for declaring the operands each [`MirOp`] requires of its [`MirInstruction`].
 ///
 /// [`MirInstruction`]: crate::instruction::MirInstruction
@@ -66,7 +68,6 @@ pub enum MirOp {
     CustomOperation(Box<dyn MirCustomOp>),
 }
 
-// TODO: give BoolNot its own type, so every op defines its own signature.
 impl GenericMirOp for MirOp {
     fn signature(&self) -> OpSignature {
         match self {
