@@ -17,7 +17,7 @@ import logging
 from collections import deque
 
 from qiskit.dagcircuit import DAGCircuit
-from qiskit.circuit import QuantumRegister
+from qiskit.circuit import Gate, QuantumRegister
 from qiskit.circuit.library.standard_gates import CXGate, RZXGate
 from qiskit.dagcircuit import DAGOpNode
 from qiskit.transpiler.basepasses import TransformationPass
@@ -131,7 +131,7 @@ class Optimize1qGatesSimpleCommutation(TransformationPass):
             commutation_rule = None
             if (
                 preindex is not None
-                and isinstance(blocker, DAGOpNode)
+                and isinstance(blocker.op, Gate)
                 and blocker.op.base_class in commutation_table
             ):
                 commutation_rule = commutation_table[blocker.op.base_class][preindex]

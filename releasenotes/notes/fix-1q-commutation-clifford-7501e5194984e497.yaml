@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed an ``AttributeError`` in :class:`.Optimize1qGatesSimpleCommutation` when a
+    :class:`.Clifford` separated two runs of single-qubit gates. The pass keeps
+    the gates on their original sides of the Clifford.

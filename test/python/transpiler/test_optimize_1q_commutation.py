@@ -21,6 +21,7 @@ import numpy as np
 
 from qiskit.circuit import QuantumCircuit, Parameter
 from qiskit.converters import circuit_to_dag
+from qiskit.quantum_info import Clifford
 from qiskit.transpiler.passes.optimization.optimize_1q_commutation import (
     Optimize1qGatesSimpleCommutation,
 )
@@ -32,6 +33,15 @@ from test import QiskitTestCase
 @ddt.ddt
 class TestOptimize1qSimpleCommutation(QiskitTestCase):
     """Test for 1q gate optimizations."""
+
+    def test_clifford(self):
+        """Keep single-qubit gates on their original sides of a Clifford."""
+        qc = QuantumCircuit(2)
+        qc.rz(0.3, 0)
+        qc.append(Clifford.from_label("HH"), [0, 1])
+        qc.rz(0.4, 0)
+
+        self.assertEqual(Optimize1qGatesSimpleCommutation()(qc), qc)
 
     def test_successor_commutation(self):
         """
