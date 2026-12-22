@@ -571,9 +571,7 @@ pub(crate) fn synth_isometry_inner(
     }
 
     if diag.len() > 1 && !diag_is_identity_up_to_global_phase(&diag, epsilon) {
-        // The gate to append is the diagonal gate with entries `conj(diag)`. It is built as the
-        // inverse of the circuit for `diag`, so that `Isometry` (which inverts this circuit)
-        // contains the circuit for `diag` in the same gate order as `DiagonalGate`.
+        // Inverse of the circuit for `diag`, so the inverted `Isometry` keeps `DiagonalGate`'s gate order.
         let phases: Vec<f64> = diag.iter().map(|z| z.arg()).collect();
         let diag_circuit = inverse_diagonal_gate_circuit(&diagonal_gate_circuit(&phases)?)?;
         let qubit_map: Vec<Qubit> = (0..m as u32).map(Qubit).collect();
