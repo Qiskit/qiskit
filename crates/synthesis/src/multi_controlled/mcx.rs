@@ -863,7 +863,7 @@ pub fn synth_mcx_1_nzs24(
                 rc3x: rc3x(),
                 rc3x_inv: rc3x().inverse()?,
                 rccx: rccx(),
-                rccx_inv: rccx().inverse()?,
+                rccx_inv: rccx(), // rccx is self-inverse
             })
         }
 
