@@ -812,14 +812,14 @@ mod test {
 
     #[test]
     fn test_ucg_is_identity_up_to_global_phase() {
-        assert!(ucg_is_identity_up_to_global_phase(&[id2()], 1e-8));
+        assert!(ucg_is_identity_up_to_global_phase(&[id2()], 1e-10));
         assert!(!ucg_is_identity_up_to_global_phase(
             &[id2(), x_gate()],
-            1e-8
+            1e-10
         ));
         // gate[0][[0,0]] is below epsilon: the global phase is undefined, so this is never
         // treated as the identity (even though x_gate() alone, up to a basis swap, is unitary).
-        assert!(!ucg_is_identity_up_to_global_phase(&[x_gate()], 1e-8));
+        assert!(!ucg_is_identity_up_to_global_phase(&[x_gate()], 1e-10));
     }
 
     #[cfg(not(miri))]
@@ -991,7 +991,7 @@ mod test {
         assert!(abs_diff_eq!(
             reconstructed,
             Array2::<Complex64>::eye(4).slice(s![.., ..1]).to_owned(),
-            epsilon = 1e-8
+            epsilon = 1e-10
         ));
     }
 
@@ -1006,7 +1006,7 @@ mod test {
         let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
         let unitary = sim_unitary_circuit(&circuit).unwrap();
         let reconstructed = unitary.dot(&iso);
-        assert!(abs_diff_eq!(reconstructed, Array2::eye(4), epsilon = 1e-8));
+        assert!(abs_diff_eq!(reconstructed, Array2::eye(4), epsilon = 1e-10));
     }
 
     #[cfg(not(miri))]
@@ -1038,7 +1038,7 @@ mod test {
                     Array2::<Complex64>::eye(rows)
                         .slice(s![.., ..cols])
                         .to_owned(),
-                    epsilon = 1e-7
+                    epsilon = 1e-10
                 ),
                 "failed for {rows}->{cols} isometry"
             );
