@@ -191,8 +191,8 @@ backwards compatible but not forwards compatible you need to ensure a given
 QPY format version was released in the release you're calling :func:`.load`
 with. The following table lists the QPY versions that were supported in every
 Qiskit (and qiskit-terra prior to Qiskit 1.0.0) release going back to the introduction
-of QPY in qiskit-terra 0.18.0. For Qiskit 2.x, each row covers all the patch releases of a
-minor release, because the QPY format versions do not change between them.
+of QPY in qiskit-terra 0.18.0. For Qiskit 1.0 and later, each row covers all the patch
+releases of a minor release, because the QPY format versions do not change between them.
 
 .. list-table:: QPY Format Version History
    :header-rows: 1
@@ -221,55 +221,19 @@ minor release, because the QPY format versions do not change between them.
    * - 2.0
      - 13, 14
      - 14
-   * - 1.4.3
+   * - 1.4
      - 10, 11, 12, 13
      - 13
-   * - 1.4.2
+   * - 1.3
      - 10, 11, 12, 13
      - 13
-   * - 1.4.1
-     - 10, 11, 12, 13
-     - 13
-   * - 1.4.0
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.3
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.2
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.1
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.0
-     - 10, 11, 12, 13
-     - 13
-   * - 1.2.4
+   * - 1.2
      - 10, 11, 12
      - 12
-   * - 1.2.3 (yanked)
+   * - 1.1
      - 10, 11, 12
      - 12
-   * - 1.2.2
-     - 10, 11, 12
-     - 12
-   * - 1.2.1
-     - 10, 11, 12
-     - 12
-   * - 1.2.0
-     - 10, 11, 12
-     - 12
-   * - 1.1.0
-     - 10, 11, 12
-     - 12
-   * - 1.0.2
-     - 10, 11
-     - 11
-   * - 1.0.1
-     - 10, 11
-     - 11
-   * - 1.0.0
+   * - 1.0
      - 10, 11
      - 11
    * - 0.46.1
