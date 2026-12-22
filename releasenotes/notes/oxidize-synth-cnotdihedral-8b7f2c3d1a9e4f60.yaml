@@ -1,0 +1,8 @@
+---
+performance:
+  - |
+    Ported :func:`.synth_cnotdihedral_two_qubits`, :func:`.synth_cnotdihedral_general`, and
+    :func:`.synth_cnotdihedral_full` to Rust. Benchmarks show speedups from ~1.6x to ~5.5x for 1
+    to 2 qubits and from ~50x at 3 qubits to ~700x at 20 qubits when synthesizing
+    :class:`.CNOTDihedral` elements.
+    See `#16611 <https://github.com/Qiskit/qiskit/pull/16611>`__ for more details.

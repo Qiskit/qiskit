@@ -315,6 +315,43 @@ class TestParameterExpression(QiskitTestCase):
             else:
                 self.assertAlmostEqual(res.numeric(), math.exp(bind_value))
 
+    def test_unary_function_cancellations(self):
+        """Test the optimization f(x) + f(-x) = 0 for odd functions"""
+        x = Parameter("x")
+        value = 0.4
+        functions = [
+            ("abs", lambda expr: expr.abs(), abs, False),
+            ("cos", lambda expr: expr.cos(), math.cos, False),
+            ("acos", lambda expr: expr.arccos(), math.acos, False),
+            ("exp", lambda expr: expr.exp(), math.exp, False),
+            ("neg", lambda expr: -expr, lambda x: -x, True),
+            ("sin", lambda expr: expr.sin(), math.sin, True),
+            ("tan", lambda expr: expr.tan(), math.tan, True),
+            ("asin", lambda expr: expr.arcsin(), math.asin, True),
+            ("atan", lambda expr: expr.arctan(), math.atan, True),
+            ("log", lambda expr: expr.log(), math.log, False),
+            ("sign", lambda expr: expr.sign(), lambda x: -1 if x < 0 else 1 if x > 0 else 0, True),
+            (
+                "conj",
+                lambda expr: expr.conjugate(),
+                lambda x: x.conjugate() if isinstance(x, complex) else x,
+                True,
+            ),
+        ]
+
+        for name, symbolic, numeric, is_odd in functions:
+            with self.subTest(function=name):
+                expr = symbolic(x) + symbolic(-x)
+                if is_odd:
+                    self.assertEqual(str(expr), "0")
+                else:
+                    self.assertNotEqual(str(expr), "0")
+                # numerical tests require both f(x) and f(-x) to be defined
+                if name not in ["log"]:
+                    actual = expr.bind({x: value}).numeric()
+                    expected = numeric(value) + numeric(-value)
+                    self.assertAlmostEqual(actual, expected)
+
     @combine(expression=operands, bind_value=bind_values, name="{expression}_bind_{bind_value}")
     def test_log_simple(self, expression, bind_value):
         """Test expression log."""

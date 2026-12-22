@@ -11,12 +11,18 @@
 // that they have been altered from the originals.
 
 use crate::bit::{ClassicalRegister, ShareableClbit};
+#[cfg(feature = "py")]
 use crate::classical::expr::{ExprKind, PyExpr};
 use crate::classical::types::Type;
+#[cfg(feature = "py")]
 use crate::imports::UUID;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyTuple};
+#[cfg(feature = "py")]
 use pyo3::{IntoPyObjectExt, intern};
+#[cfg(feature = "py")]
 use uuid::Uuid;
 
 /// A classical variable expression.
@@ -49,18 +55,26 @@ impl Var {
     }
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for Var {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyVar as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Ok(Bound::new(py, (PyVar(self), PyExpr(ExprKind::Var)))?.into_any())
     }
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Var {
     type Error = <PyVar as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyVar as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyVar(v) = ob.extract()?;
@@ -77,6 +91,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Var {
 /// :meth:`.QuantumCircuit.add_var`.
 ///
 /// Variables are immutable after construction, so they can be used as dictionary keys.
+#[cfg(feature = "py")]
 #[pyclass(
     eq,
     hash,
@@ -89,6 +104,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Var {
 #[derive(PartialEq, Clone, Debug, Hash)]
 pub struct PyVar(Var);
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyVar {
     #[new]

@@ -13,6 +13,21 @@
 pub mod alap_schedule_analysis;
 pub mod asap_schedule_analysis;
 
+/// Possible errors during an ASAP or ALAP schedule analysis pass.
+#[derive(Debug, thiserror::Error)]
+pub enum ScheduleAnalysisError {
+    #[error("{0} schedule runs on physical circuits only")]
+    NonPhysicalCircuit(&'static str),
+    #[error("No duration found for node at index {0}")]
+    MissingDuration(usize),
+}
+
+impl From<ScheduleAnalysisError> for PyErr {
+    fn from(value: ScheduleAnalysisError) -> Self {
+        TranspilerError::new_err(value.to_string())
+    }
+}
+
 use std::ops::{
     Add, AddAssign, Deref, DerefMut, Div, DivAssign, Mul, MulAssign, Rem, RemAssign, Sub, SubAssign,
 };
@@ -435,7 +450,8 @@ impl From<IndexMap<NodeIndex<u32>, f64>> for NodeDurations {
     }
 }
 
-pub fn scheduling_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<PyNodeDurations>()?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "scheduling")]
+pub mod scheduling_mod {
+    #[pymodule_export]
+    use super::PyNodeDurations;
 }
