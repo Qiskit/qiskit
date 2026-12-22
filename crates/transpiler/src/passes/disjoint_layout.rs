@@ -121,7 +121,7 @@ pub fn py_run_pass_over_connected_components(
     let func = |dag: Bound<PyDAGCircuit>, cmap: &CouplingMap| -> PyResult<Py<PyAny>> {
         let py = run_func.py();
         let coupling_map_cls = COUPLING_MAP.get_bound(py);
-        let endpoints: Vec<[usize; 2]> = cmap
+        let endpoints: Vec<(usize, usize)> = cmap
             .edge_indices()
             .flat_map(|edge| {
                 let endpoints = cmap.edge_endpoints(edge).unwrap();
@@ -130,18 +130,20 @@ pub fn py_run_pass_over_connected_components(
                 // Adding the reverse edge here is to ensure we are representing the coupling
                 // map in Python as rust is working with it.
                 [
-                    [endpoints.0.index(), endpoints.1.index()],
-                    [endpoints.1.index(), endpoints.0.index()],
+                    (endpoints.0.index(), endpoints.1.index()),
+                    (endpoints.1.index(), endpoints.0.index()),
                 ]
             })
             .collect();
-        let out_list = PyList::new(py, endpoints)?;
-        let py_cmap = coupling_map_cls.call1((out_list,))?;
-        for node in cmap.node_indices() {
-            py_cmap
-                .getattr(intern!(py, "graph"))?
-                .set_item(node.index(), cmap.node_weight(node).unwrap().index())?;
-        }
+        // An edge list omits isolated qubits, including single-node components.
+        let py_cmap = coupling_map_cls.call0()?;
+        let graph = py_cmap.getattr(intern!(py, "graph"))?;
+        let nodes = PyList::new(py, cmap.node_weights().map(|qubit| qubit.index()))?;
+        graph.call_method1(intern!(py, "add_nodes_from"), (nodes,))?;
+        graph.call_method1(
+            intern!(py, "extend_from_edge_list"),
+            (PyList::new(py, endpoints)?,),
+        )?;
         Ok(run_func.call1((dag, py_cmap))?.unbind())
     };
     let components = {

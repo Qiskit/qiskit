@@ -45,6 +45,14 @@ class TestDenseLayout(QiskitTestCase):
         }
         self.target_19.add_instruction(CXGate(), instruction_props)
 
+    def test_single_qubit_coupling_map(self):
+        """Place a single qubit on a coupling map with no edges."""
+        circuit = QuantumCircuit(1)
+        circuit.x(0)
+        pass_ = DenseLayout(CouplingMap.from_line(1))
+        pass_(circuit)
+        self.assertEqual(pass_.property_set["layout"][circuit.qubits[0]], 0)
+
     def test_finds_densest_component(self):
         """Test that `DenseLayout` finds precisely the densest subcomponent of a coupling graph, not
         just _any_ connected component."""
