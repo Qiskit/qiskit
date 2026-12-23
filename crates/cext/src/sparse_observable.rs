@@ -180,18 +180,37 @@ pub unsafe extern "C" fn qk_obs_new(
     indices: *mut u32,
     boundaries: *mut usize,
 ) -> *mut SparseObservable {
-    let num_terms = num_terms as usize;
-    let num_bits = num_bits as usize;
-    SparseObservable::new(
-        num_qubits,
-        // SAFETY: per documentation, each pointer is valid for the given number of reads.
-        unsafe { slice_from_ptr(coeffs, num_terms) }.to_vec(),
-        unsafe { slice_from_ptr(bit_terms, num_bits) }.to_vec(),
-        unsafe { slice_from_ptr(indices, num_bits) }.to_vec(),
-        unsafe { slice_from_ptr(boundaries, num_terms + 1) }.to_vec(),
-    )
-    .map(SparseObservable::into_leaked)
-    .unwrap_or(::std::ptr::null_mut())
+    // Question for maintainers: Is this a bit verbose? Or is this level of safety appreciated?
+    let Ok(num_terms) = usize::try_from(num_terms) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(num_bits) = usize::try_from(num_bits) else {
+        return std::ptr::null_mut();
+    };
+    let num_boundaries = match num_terms.checked_add(1) {
+        Some(n) => n,
+        None => return std::ptr::null_mut(),
+    };
+
+    let slices = (|| -> Result<_, CInputError> {
+        // SAFETY: Caller guarantees pointers are valid for the given lengths when Ok is returned.
+        unsafe {
+            Ok((
+                try_slice_from_ptr(coeffs, num_terms)?.to_vec(),
+                try_slice_from_ptr(bit_terms, num_bits)?.to_vec(),
+                try_slice_from_ptr(indices, num_bits)?.to_vec(),
+                try_slice_from_ptr(boundaries, num_boundaries)?.to_vec(),
+            ))
+        }
+    })();
+
+    let Ok((coeffs, bit_terms, indices, boundaries)) = slices else {
+        return std::ptr::null_mut();
+    };
+
+    SparseObservable::new(num_qubits, coeffs, bit_terms, indices, boundaries)
+        .map(SparseObservable::into_leaked)
+        .unwrap_or(::std::ptr::null_mut())
 }
 
 /// @ingroup QkObs

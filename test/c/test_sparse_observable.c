@@ -42,6 +42,48 @@ static int test_identity(void) {
     return (num_terms != 1 || num_qubits != 100) ? EqualityError : Ok;
 }
 
+static int test_obs_new_null_pointers(void) {
+    uint32_t num_qubits = 2;
+    uint64_t num_terms = 1;
+    uint64_t num_bits = 1;
+
+    QkComplex64 coeffs[1] = {{1.0, 0.0}};
+    QkBitTerm bit_terms[1] = {QkBitTerm_Zero};
+    uint32_t indices[1] = {0};
+    size_t boundaries[2] = {0, 1};
+
+    // Case 1: coeffs is NULL with num_terms > 0 -> NULL
+    QkObs *obs = qk_obs_new(num_qubits, num_terms, num_bits, NULL, bit_terms, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 2: bit_terms is NULL with num_bits > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, NULL, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 3: indices is NULL with num_bits > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, NULL, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 4: boundaries is NULL with num_terms > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, NULL);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    return Ok;
+}
+
+
 /**
  * Test the with_capacity constructor.
  */
@@ -1058,6 +1100,7 @@ int test_sparse_observable(void) {
     int num_failed = 0;
     num_failed += RUN_TEST(test_zero);
     num_failed += RUN_TEST(test_identity);
+    num_failed += RUN_TEST(test_obs_new_null_pointers);
     num_failed += RUN_TEST(test_with_capacity);
     num_failed += RUN_TEST(test_add);
     num_failed += RUN_TEST(test_add_inplace);
