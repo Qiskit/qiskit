@@ -827,10 +827,26 @@ pub unsafe extern "C" fn qk_obs_compose_map(
     let first = unsafe { &*first };
     let second = unsafe { &*second };
 
-    // SAFETY: per documentation, `qargs` is valid for `second.num_qubits()` reads.
-    let qargs = unsafe { slice_from_ptr(qargs, second.num_qubits() as usize) };
-    let qargs_map = |index: u32| qargs[index as usize];
+    if second.num_qubits() > first.num_qubits() {
+        return std::ptr::null_mut();
+    }
 
+    // SAFETY: per documentation, `qargs` is valid for `second.num_qubits()` reads.
+    let Ok(qargs) = (unsafe { try_slice_from_ptr(qargs, second.num_qubits() as usize) }) else {
+        return std::ptr::null_mut();
+    };
+
+    if qargs.iter().any(|&q| q >= first.num_qubits()) {
+        return std::ptr::null_mut();
+    }
+
+    let mut seen = qargs.to_vec();
+    seen.sort_unstable();
+    if seen.windows(2).any(|w| w[0] == w[1]) {
+        return std::ptr::null_mut();
+    }
+
+    let qargs_map = |index: u32| qargs[index as usize];
     first.compose_map(second, qargs_map).into_leaked()
 }
 
