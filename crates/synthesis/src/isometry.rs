@@ -625,6 +625,8 @@ mod test {
     /// Tolerance for the exact-arithmetic checks below. Looser under Miri, which deliberately
     /// perturbs floating-point results.
     const TOL: f64 = if cfg!(miri) { 1e-10 } else { 1e-12 };
+    /// The `epsilon` passed to the functions under test, the same as the default of `Isometry`.
+    const EPSILON: f64 = 1e-10;
     #[cfg(not(miri))]
     use crate::matrix::sim::sim_unitary_circuit;
     #[cfg(not(miri))]
@@ -677,7 +679,7 @@ mod test {
     #[test]
     fn test_reverse_qubit_state_degenerate_returns_identity() {
         // r < epsilon: the state is already (numerically) zero, nothing to rotate.
-        let gate = reverse_qubit_state(&[c64(0.0, 0.0), c64(0.0, 0.0)], 0, 1e-10);
+        let gate = reverse_qubit_state(&[c64(0.0, 0.0), c64(0.0, 0.0)], 0, EPSILON);
         assert!(abs_diff_eq!(gate, Array2::eye(2), epsilon = TOL));
     }
 
@@ -693,20 +695,20 @@ mod test {
     #[test]
     fn test_reverse_qubit_state_basis_zero_eliminates_second_component() {
         let state = [c64(0.6, 0.0), c64(0.8, 0.0)];
-        let gate = reverse_qubit_state(&state, 0, 1e-10);
+        let gate = reverse_qubit_state(&state, 0, EPSILON);
         let rotated = rotate(&gate, &state);
         // basis_state == 0: the state is rotated onto |0>, so its second component vanishes.
-        assert!(abs_diff_eq!(rotated[1], c64(0.0, 0.0), epsilon = 1e-10));
+        assert!(abs_diff_eq!(rotated[1], c64(0.0, 0.0), epsilon = TOL));
         assert!(rotated[0].abs() > 0.99);
     }
 
     #[test]
     fn test_reverse_qubit_state_basis_one_eliminates_first_component() {
         let state = [c64(0.6, 0.0), c64(0.8, 0.0)];
-        let gate = reverse_qubit_state(&state, 1, 1e-10);
+        let gate = reverse_qubit_state(&state, 1, EPSILON);
         let rotated = rotate(&gate, &state);
         // basis_state == 1: the state is rotated onto |1>, so its first component vanishes.
-        assert!(abs_diff_eq!(rotated[0], c64(0.0, 0.0), epsilon = 1e-10));
+        assert!(abs_diff_eq!(rotated[0], c64(0.0, 0.0), epsilon = TOL));
         assert!(rotated[1].abs() > 0.99);
     }
 
@@ -788,36 +790,36 @@ mod test {
     fn test_diag_is_identity_up_to_global_phase() {
         assert!(diag_is_identity_up_to_global_phase(
             &[c64(1.0, 0.0); 4],
-            1e-10
+            EPSILON
         ));
         // Same phase on every entry, scaled by a global factor, is still "identity".
         let phase = c64(0.0, 1.0);
         assert!(diag_is_identity_up_to_global_phase(
             &[phase, phase, phase],
-            1e-10
+            EPSILON
         ));
         // Different phases: not the identity up to a single global phase.
         assert!(!diag_is_identity_up_to_global_phase(
             &[c64(1.0, 0.0), c64(-1.0, 0.0)],
-            1e-10
+            EPSILON
         ));
         // First entry below epsilon in magnitude: the global phase can't be defined.
         assert!(!diag_is_identity_up_to_global_phase(
             &[c64(0.0, 0.0), c64(1.0, 0.0)],
-            1e-10
+            EPSILON
         ));
     }
 
     #[test]
     fn test_ucg_is_identity_up_to_global_phase() {
-        assert!(ucg_is_identity_up_to_global_phase(&[id2()], 1e-10));
+        assert!(ucg_is_identity_up_to_global_phase(&[id2()], EPSILON));
         assert!(!ucg_is_identity_up_to_global_phase(
             &[id2(), x_gate()],
-            1e-10
+            EPSILON
         ));
         // gate[0][[0,0]] is below epsilon: the global phase is undefined, so this is never
         // treated as the identity (even though x_gate() alone, up to a basis swap, is unitary).
-        assert!(!ucg_is_identity_up_to_global_phase(&[x_gate()], 1e-10));
+        assert!(!ucg_is_identity_up_to_global_phase(&[x_gate()], EPSILON));
     }
 
     #[cfg(not(miri))]
@@ -858,7 +860,7 @@ mod test {
         let (full_circuit, _) = dec_ucg_inner(matrix_gates, 3, false, true).unwrap();
         let full_unitary = sim_unitary_circuit(&full_circuit).unwrap();
 
-        assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = 1e-10));
+        assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = TOL));
     }
 
     #[cfg(not(miri))]
@@ -890,7 +892,7 @@ mod test {
         let (full_circuit, _) = dec_ucg_inner(matrix_gates, 3, false, true).unwrap();
         let full_unitary = sim_unitary_circuit(&full_circuit).unwrap();
 
-        assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = 1e-10));
+        assert!(abs_diff_eq!(reconstructed, full_unitary, epsilon = TOL));
     }
 
     #[test]
@@ -907,7 +909,7 @@ mod test {
     fn test_synth_isometry_inner_rejects_invalid_shapes() {
         let reject = |rows: usize, cols: usize| {
             let iso: Array2<Complex64> = Array2::zeros((rows, cols));
-            synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap_err()
+            synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap_err()
         };
         assert!(matches!(reject(3, 2), IsometryError::RowsNotPowerOfTwo(3)));
         assert!(matches!(
@@ -932,7 +934,7 @@ mod test {
             (usize::MAX, 1),
         ] {
             assert!(matches!(
-                synth_isometry_inner(iso.view(), zero, dirty, 1e-10),
+                synth_isometry_inner(iso.view(), zero, dirty, EPSILON),
                 Err(IsometryError::TooManyQubits)
             ));
         }
@@ -944,7 +946,7 @@ mod test {
         // n = 0 is the 1x1 isometry: no qubits and no gates.
         for n in 0..=3_usize {
             let iso: Array2<Complex64> = Array2::eye(1 << n);
-            let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
+            let circuit = synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap();
             assert_eq!(circuit.num_qubits(), n);
             assert_eq!(
                 circuit.data().len(),
@@ -970,7 +972,7 @@ mod test {
             assert!(abs_diff_eq!(
                 unitary_inverse,
                 unitary.t().mapv(|x| x.conj()),
-                epsilon = 1e-10
+                epsilon = TOL
             ));
         }
     }
@@ -982,14 +984,14 @@ mod test {
         // case, needs real disentangling gates.
         let half = c64(0.5, 0.0);
         let iso: Array2<Complex64> = array![[half], [half], [half], [half]];
-        let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
+        let circuit = synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap();
         assert!(!circuit.data().is_empty());
         let unitary = sim_unitary_circuit(&circuit).unwrap();
         let reconstructed = unitary.dot(&iso);
         assert!(abs_diff_eq!(
             reconstructed,
             Array2::<Complex64>::eye(4).slice(s![.., ..1]).to_owned(),
-            epsilon = 1e-10
+            epsilon = TOL
         ));
     }
 
@@ -1001,10 +1003,10 @@ mod test {
         let z = c64(0.0, 0.0);
         let iso: Array2<Complex64> =
             array![[h, z, h, z], [z, h, z, h], [h, z, -h, z], [z, h, z, -h],];
-        let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
+        let circuit = synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap();
         let unitary = sim_unitary_circuit(&circuit).unwrap();
         let reconstructed = unitary.dot(&iso);
-        assert!(abs_diff_eq!(reconstructed, Array2::eye(4), epsilon = 1e-10));
+        assert!(abs_diff_eq!(reconstructed, Array2::eye(4), epsilon = TOL));
     }
 
     #[cfg(not(miri))]
@@ -1026,7 +1028,7 @@ mod test {
         for (rows, cols) in cases {
             let iso = random_isometry(rows, cols, &mut rng);
             let n = rows.ilog2() as usize;
-            let circuit = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
+            let circuit = synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap();
             assert_eq!(circuit.num_qubits(), n);
             let unitary = sim_unitary_circuit(&circuit).unwrap();
             let reconstructed = unitary.dot(&iso);
@@ -1036,7 +1038,7 @@ mod test {
                     Array2::<Complex64>::eye(rows)
                         .slice(s![.., ..cols])
                         .to_owned(),
-                    epsilon = 1e-10
+                    epsilon = TOL
                 ),
                 "failed for {rows}->{cols} isometry"
             );
@@ -1067,11 +1069,11 @@ mod test {
                 .collect()
         }
 
-        let baseline = synth_isometry_inner(iso.view(), 0, 0, 1e-10).unwrap();
+        let baseline = synth_isometry_inner(iso.view(), 0, 0, EPSILON).unwrap();
         let baseline_signature = signature(&baseline);
 
         for (zero, dirty) in [(2, 0), (0, 1), (1, 1)] {
-            let circuit = synth_isometry_inner(iso.view(), zero, dirty, 1e-10).unwrap();
+            let circuit = synth_isometry_inner(iso.view(), zero, dirty, EPSILON).unwrap();
             assert_eq!(circuit.num_qubits(), n + zero + dirty);
             assert_eq!(
                 signature(&circuit),
