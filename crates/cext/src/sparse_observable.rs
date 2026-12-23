@@ -13,7 +13,7 @@
 use std::ffi::{CString, c_char};
 
 use crate::exit_codes::{CInputError, ExitCode};
-use crate::pointers::{ExposesOwnedPointers, expose_by_box, slice_from_ptr, try_slice_from_ptr};
+use crate::pointers::{ExposesOwnedPointers, expose_by_box, try_slice_from_ptr};
 use crate::util;
 use num_complex::Complex64;
 
