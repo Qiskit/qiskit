@@ -14,7 +14,7 @@
 
 use crate::instruction::{InstructionVerificationError, MirInstruction};
 use crate::line_graph::LineGraph;
-use crate::qid::{Qid, QidSpace, ResourceTable};
+use crate::qid::{OverlapChecker, Qid, QidSpace, ResourceTable};
 use crate::symbol_table::SymbolTable;
 
 use hashbrown::HashMap;
@@ -112,10 +112,13 @@ impl Mir {
     ///
     /// This is not intended to be run *during* a pass to ensure correctness.
     pub fn verify(&self) -> Result<(), MirVerificationError> {
+        let mut overlap_checker = OverlapChecker::new(&self.resource_table);
         Ok(self.instructions.iter_main().try_for_each(|instr| {
-            instr
-                .weight()
-                .verify(&self.resource_table, &self.symbol_table)
+            instr.weight().verify_with_checker(
+                &self.resource_table,
+                &self.symbol_table,
+                &mut overlap_checker,
+            )
         })?)
     }
 
