@@ -552,7 +552,6 @@ static int test_term_out_of_bounds(void) {
     return Ok;
 }
 
-
 /**
  * Test copying and modifying a term.
  */
@@ -882,6 +881,59 @@ static int test_obsterm_str(void) {
     return result;
 }
 
+static int test_obsterm_str_null_pointers(void) {
+    QkBitTerm dummy_bits[1] = {QkBitTerm_Zero};
+    uint32_t dummy_indices[1] = {0};
+
+    // Case 1: len == 1, bit_terms == NULL, indices valid -> NULL
+    QkObsTerm bad_bits = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 1,
+        .bit_terms = NULL,
+        .indices = dummy_indices,
+    };
+    char *str = qk_obsterm_str(&bad_bits);
+    if (str != NULL) {
+        qk_str_free(str);
+        return EqualityError;
+    }
+
+    // Case 2: len == 1, bit_terms valid, indices == NULL -> NULL
+    QkObsTerm bad_indices = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 1,
+        .bit_terms = dummy_bits,
+        .indices = NULL,
+    };
+    str = qk_obsterm_str(&bad_indices);
+    if (str != NULL) {
+        qk_str_free(str);
+        return EqualityError;
+    }
+
+    // Case 3: len == 0, bit_terms == NULL, indices == NULL -> valid string
+    QkObsTerm identity_term = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 0,
+        .bit_terms = NULL,
+        .indices = NULL,
+    };
+    str = qk_obsterm_str(&identity_term);
+    if (str == NULL) {
+        return EqualityError;
+    }
+    if (str[0] == '\0') {
+        qk_str_free(str);
+        return EqualityError;
+    }
+    qk_str_free(str);
+
+    return Ok;
+}
+
 /**
  * Test accessing identity observable term.
  */
@@ -1034,6 +1086,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_direct_fail);
     num_failed += RUN_TEST(test_obs_str);
     num_failed += RUN_TEST(test_obsterm_str);
+    num_failed += RUN_TEST(test_obsterm_str_null_pointers);
     num_failed += RUN_TEST(test_obsterm_id);
     num_failed += RUN_TEST(test_apply_layout);
     num_failed += RUN_TEST(test_apply_layout_too_small);
