@@ -609,16 +609,30 @@ pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 /// doubling-width tree of parallel X+RCCX gates. Qubits 0 and 1 must have
 /// already been primed by the caller via `rccx(0, 1, ancilla0)`.
 ///
+/// The ladder reduces the controls `2..num_controls`. It stores its partial ANDs on workspace
+/// qubits. A workspace qubit is a conditionally clean qubit (its value is known whenever the
+/// controls it depends on are all 1) that the ladder can overwrite: the "temporary workspace" of
+/// [1]. Each control becomes workspace once the ladder has consumed it.
+///
 /// Returns `(ladder_circuit, leftover_ctrls)`: the ladder gates and the qubit
-/// indices to feed into the final CCX or 1-ancilla MCX. Order of
-/// `leftover_ctrls` is not significant (MCX is symmetric in its controls).
+/// indices to feed into the final CCX or 1-ancilla MCX. Each of them holds the AND of a batch of
+/// controls. Order of `leftover_ctrls` is not significant (MCX is symmetric in its controls).
+///
+/// # Arguments
+/// - num_controls: the number of control qubits, at least 3.
+/// - initial_workspace: the qubits in `0..num_controls` that are workspace at the start.
+///   The priming RCCX already folds qubits 0 and 1 into ancilla0, so `[0, 1]` makes both of them
+///   workspace. `[0]` leaves qubit 1 untouched for the caller.
 ///
 /// # References
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), MCXError> {
+fn log_depth_ladder_ops(
+    num_controls: u32,
+    initial_workspace: Vec<u32>,
+) -> Result<(CircuitData, Vec<u32>), MCXError> {
     if num_controls < 3 {
         return Err(MCXError::ConstructionError(
             "log_depth_ladder_ops requires >= 3 controls.".to_string(),
@@ -633,9 +647,8 @@ fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), MC
         Param::Float(0.0),
     )?;
 
-    // Qubits 0 and 1 seed the pool: the caller's priming RCCX already consumed them,
-    // so they are free to be overwritten as AND-flag targets.
-    let mut ancilla_pool: Vec<u32> = vec![0, 1];
+    // Workspace qubits that can currently be overwritten as AND-flag targets.
+    let mut ancilla_pool: Vec<u32> = initial_workspace;
     // Controls not yet folded into the AND-tree.
     let mut unprocessed: Vec<u32> = (2..num_controls).collect();
     // Single survivors from each round — passed to the caller's final gate.
@@ -705,7 +718,8 @@ fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), MC
 /// Flips `target` iff AND(ancilla0, leftover_ctrls...) holds (Step 3 of Fig. 4b in [1]).
 ///
 /// Uses a single CCX when `leftover_ctrls` has one element, or a precomputed
-/// `synth_mcx_1_kg24` circuit + qubit map (`mid_mcx`) for two or more.
+/// mid-MCX circuit + qubit map (`mid_mcx`) for two or more. The mid-MCX is the MCX between the
+/// ladder and its inverse, on ancilla0 and the leftover controls.
 /// Called once per pass (twice in the dirty-ancilla case).
 ///
 /// [1]: Khattar and Gidney, arXiv:2407.17966
@@ -727,11 +741,78 @@ fn synth_mcx_2_finish(
     }
 }
 
+/// Build the mid-MCX of `synth_mcx_2_kg24`, the MCX on ancilla0 and the leftover controls.
+///
+/// This is the one-ancilla MCX of Sec. 5.2 of [1], with a workspace qubit in place of its first
+/// control. In `synth_mcx_1_kg24`, the first control is read by the RCCX gates that write and
+/// restore the ancilla. It is also the workspace of the linear ladder and an input of the final
+/// CCX. Here, the first control is only read by those two RCCX gates, and the workspace qubit
+/// takes its other roles. The gate count is the same. All qubits except the target, including
+/// the workspace, are restored.
+///
+/// The qubits are:
+///
+/// - The workspace is qubit `0`.
+/// - The other controls are qubits `1..num_controls`.
+/// - The target is qubit `num_controls`.
+/// - The ancilla is qubit `num_controls + 1`.
+/// - The first control is qubit `num_controls + 2`.
+///
+/// `synth_mcx_2_kg24` passes its control 1 as the workspace, its leftover controls as the other
+/// controls, ancilla1 as the ancilla, and ancilla0 as the first control.
+///
+/// # Arguments
+/// - num_controls: the number of controls, including the workspace, at least 3.
+///
+/// # References
+///
+/// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
+///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
+#[cfg(feature = "py")]
+fn mid_mcx_with_workspace(num_controls: usize) -> Result<CircuitData, MCXError> {
+    let k = num_controls as u32;
+    let target = k;
+    let ancilla = k + 1;
+    let first_control = k + 2;
+
+    let (ladder, final_ctrl) = linear_depth_ladder_ops(k)?;
+    let ladder_inv = ladder.inverse()?;
+    // The ladder acts on [w, x_1, x_2, ...]: the workspace `w` takes the place of the first
+    // control in Fig. 3a of [1].
+    let ladder_map: Vec<Qubit> = (0..k).map(Qubit).collect();
+
+    // 2 RCCX (9 gates each) + 2 * ladder + 1 CCX (15 gates).
+    let mut circuit = CircuitData::with_capacity(
+        k + 3,
+        0,
+        2 * 9 + 2 * ladder.data().len() + 15,
+        Param::Float(0.0),
+    )?;
+    circuit.rccx(first_control, 1, ancilla)?;
+    circuit.compose(&ladder, &ladder_map, &[])?;
+    circuit.ccx(ancilla, final_ctrl, target)?;
+    circuit.compose(&ladder_inv, &ladder_map, &[])?;
+    circuit.rccx(first_control, 1, ancilla)?;
+    Ok(circuit)
+}
+
+/// The largest number of controls for which the mid-MCX of [1] is correct with a dirty ancilla1.
+///
+/// The controls of the mid-MCX are ancilla0 and the leftover controls. Up to this size, the
+/// mid-MCX does not use its first control, ancilla0, as workspace, so its error does not depend
+/// on ancilla0.
+#[cfg(feature = "py")]
+const MAX_MID_MCX_CONTROLS_USING_ANCILLA0_AS_WORKSPACE: usize = 4;
+
 /// Synthesize a multi-controlled X gate with :math:`k\ge 3` controls using :math:`2`
 /// ancillary qubits, producing a circuit with depth :math:`O(\log k)`, as described in
 /// Sec. 5.2/5.4 of [1]. For :math:`k\le 2`, the returned circuit consists of a single X,
 /// CX, or CCX gate (corresponding to :math:`k = 0, 1, 2`, respectively) and uses no
 /// ancillary qubits.
+///
+/// With dirty ancillas and :math:`k\ge 20`, the mid-MCX uses control 1 as its workspace instead
+/// of ancilla0 (see `mid_mcx_with_workspace`). The gate count is the same as in [1]. In all other
+/// cases, the construction is the one in [1].
 ///
 /// # Arguments
 /// - num_controls: the number of control qubits.
@@ -754,14 +835,26 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 
         let controls_map: Vec<Qubit> = (0..k).map(Qubit).collect();
 
-        let (ladder, leftover_ctrls) = log_depth_ladder_ops(k)?;
+        let (ladder, leftover_ctrls) = log_depth_ladder_ops(k, vec![0, 1])?;
+        // With a dirty ancilla1, the mid-MCX of [1] is correct only up to
+        // MAX_MID_MCX_CONTROLS_USING_ANCILLA0_AS_WORKSPACE controls. Beyond that size, the
+        // mid-MCX uses control 1 as its workspace, so the ladder does not use control 1.
+        let workspace_mid_mcx =
+            !clean && leftover_ctrls.len() + 1 > MAX_MID_MCX_CONTROLS_USING_ANCILLA0_AS_WORKSPACE;
+        let (ladder, leftover_ctrls) = if workspace_mid_mcx {
+            log_depth_ladder_ops(k, vec![0])?
+        } else {
+            (ladder, leftover_ctrls)
+        };
         // Precompute once; the dirty-ancilla case reuses it for the second pass.
         let ladder_inv = ladder.inverse()?;
 
         // Precompute mid-MCX and its qubit map together once; reused for both
         // passes in the dirty case. clean=true: ancilla1 is fully uncomputed
         // per pass. None → a single CCX suffices instead.
-        let mid_mcx_and_map: Option<(CircuitData, Vec<Qubit>)> = if leftover_ctrls.len() > 1 {
+        let mid_mcx_and_map: Option<(CircuitData, Vec<Qubit>)> = if leftover_ctrls.len() <= 1 {
+            None
+        } else if !workspace_mid_mcx {
             let circuit = synth_mcx_1_kg24(leftover_ctrls.len() + 1, true)?;
             let mut qubits_map: Vec<Qubit> = Vec::with_capacity(leftover_ctrls.len() + 3);
             qubits_map.push(Qubit(ancilla0));
@@ -770,7 +863,18 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
             qubits_map.push(Qubit(ancilla1));
             Some((circuit, qubits_map))
         } else {
-            None
+            // The mid-MCX uses control 1 as its workspace instead of ancilla0, so that ancilla0
+            // is only read by the gate that writes ancilla1. Then the error from a dirty
+            // ancilla1 does not depend on ancilla0 and cancels between the two passes.
+            let circuit = mid_mcx_with_workspace(leftover_ctrls.len() + 1)?;
+            let workspace = Qubit(1);
+            let mut qubits_map: Vec<Qubit> = Vec::with_capacity(leftover_ctrls.len() + 4);
+            qubits_map.push(workspace);
+            qubits_map.extend(leftover_ctrls.iter().map(|&c| Qubit(c)));
+            qubits_map.push(Qubit(target));
+            qubits_map.push(Qubit(ancilla1));
+            qubits_map.push(Qubit(ancilla0));
+            Some((circuit, qubits_map))
         };
         let mid_mcx_for_finish = mid_mcx_and_map
             .as_ref()
