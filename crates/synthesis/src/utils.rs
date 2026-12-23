@@ -41,7 +41,7 @@ pub(crate) fn append_with_qubit_map(
 /// A complex number whose real and imaginary parts are drawn from the standard normal distribution.
 ///
 /// Shared by the tests of this crate.
-#[cfg(test)]
+#[cfg(all(test, feature = "py"))]
 #[inline(always)]
 pub(crate) fn random_complex(rng: &mut rand_pcg::Pcg64Mcg) -> num_complex::Complex64 {
     use rand::prelude::*;
