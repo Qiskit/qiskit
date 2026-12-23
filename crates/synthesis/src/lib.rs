@@ -12,6 +12,7 @@
 
 #[cfg(feature = "py")]
 pub mod clifford;
+pub mod cnotdihedral;
 mod diagonal;
 pub mod discrete_basis;
 pub mod euler_one_qubit_decomposer;
@@ -50,9 +51,10 @@ import_exception!(qiskit.exceptions, QiskitError);
 pub mod synthesis {
     #[pymodule_export]
     use super::{
-        clifford::clifford, diagonal::diagonal, discrete_basis::discrete_basis,
-        evolution::evolution, linear::linear, linear_phase::linear_phase,
-        mcg_up_to_diagonal::mcg_up_to_diagonal, multi_controlled::multi_controlled,
-        pauli_products::pauli_products_mod, permutation::permutation, qft::qft, uc_gate::uc_gate,
+        clifford::clifford, cnotdihedral::cnotdihedral, diagonal::diagonal,
+        discrete_basis::discrete_basis, evolution::evolution, linear::linear,
+        linear_phase::linear_phase, mcg_up_to_diagonal::mcg_up_to_diagonal,
+        multi_controlled::multi_controlled, pauli_products::pauli_products_mod,
+        permutation::permutation, qft::qft, uc_gate::uc_gate,
     };
 }
