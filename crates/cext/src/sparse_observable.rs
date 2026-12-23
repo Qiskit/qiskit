@@ -658,6 +658,10 @@ pub unsafe extern "C" fn qk_obs_add(
     let left = unsafe { &*left };
     let right = unsafe { &*right };
 
+    if left.num_qubits() != right.num_qubits() {
+        return std::ptr::null_mut();
+    }
+
     (left + right).into_leaked()
 }
 
@@ -686,6 +690,10 @@ pub unsafe extern "C" fn qk_obs_add_inplace(
     // SAFETY: Per documentation, the pointers are non-null and aligned.
     let left = unsafe { &mut *left };
     let right = unsafe { &*right };
+
+    if left.num_qubits() != right.num_qubits() {
+        return;
+    }
 
     *left += right;
 }
@@ -722,6 +730,10 @@ pub unsafe extern "C" fn qk_obs_scaled_add(
     let right = unsafe { &*right };
     let factor = unsafe { &*factor };
 
+    if left.num_qubits() != right.num_qubits() {
+        return std::ptr::null_mut();
+    }
+
     left.scaled_add(right, *factor).into_leaked()
 }
 
@@ -755,6 +767,10 @@ pub unsafe extern "C" fn qk_obs_scaled_add_inplace(
     let right = unsafe { &*right };
     let factor = unsafe { &*factor };
 
+    if left.num_qubits() != right.num_qubits() {
+        return;
+    }
+
     left.scaled_add_inplace(right, *factor);
 }
 
@@ -786,6 +802,10 @@ pub unsafe extern "C" fn qk_obs_compose(
     // SAFETY: Per documentation, the pointers are non-null and aligned.
     let first = unsafe { &*first };
     let second = unsafe { &*second };
+
+    if first.num_qubits() != second.num_qubits() {
+        return std::ptr::null_mut();
+    }
 
     first.compose(second).into_leaked()
 }
