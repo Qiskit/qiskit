@@ -12,6 +12,8 @@
 
 //! This module contains operations that are used in Pauli-Based Computations.
 
+use crate::ops::{GenericMirOp, OpSignature};
+use crate::symbol_table::SymbolType;
 use std::{f64, fmt};
 
 ///  Basic Pauli enum
@@ -220,6 +222,16 @@ impl PauliRotation {
     }
 }
 
+impl GenericMirOp for PauliRotation {
+    fn signature(&self) -> OpSignature {
+        OpSignature {
+            width: self.paulis.len() as u32,
+            args: &[],
+            returns: &[],
+        }
+    }
+}
+
 impl fmt::Display for PauliRotation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PauliRotation({}, {})", self.paulis, self.angle)
@@ -246,6 +258,16 @@ impl PauliMeasure {
 
     pub fn paulis(&self) -> &PauliString {
         &self.paulis
+    }
+}
+
+impl GenericMirOp for PauliMeasure {
+    fn signature(&self) -> OpSignature {
+        OpSignature {
+            width: self.paulis.len() as u32,
+            args: &[],
+            returns: &[SymbolType::Bool],
+        }
     }
 }
 
@@ -294,6 +316,17 @@ impl PauliProjection {
         &mut self.paulis
     }
 }
+
+impl GenericMirOp for PauliProjection {
+    fn signature(&self) -> OpSignature {
+        OpSignature {
+            width: self.paulis.len() as u32,
+            args: &[],
+            returns: &[],
+        }
+    }
+}
+
 impl fmt::Display for PauliProjection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PauliProjection({})", self.paulis)

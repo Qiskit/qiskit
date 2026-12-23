@@ -13,7 +13,7 @@
 //! Definition of Instruction and InstructionList used in Qiskit Middle IR.
 
 use crate::line_graph;
-use crate::ops::{MirCustomOp, MirOp, pbc::PauliString};
+use crate::ops::{GenericMirOp, MirOp};
 use crate::qid::{Qid, QidList, table::ResourceTable};
 use crate::symbol_table::{SymbolId, SymbolIdList, SymbolTable, SymbolType};
 use std::fmt;
@@ -78,15 +78,12 @@ impl MirInstruction {
     /// hold for all `MirInstruction`s:
     ///   - All [`Qid`]s must exist in the [`ResourceTable`]
     ///   - None of the [`Qid`]s can be aliased
+    ///   - The total width of the [`Qid`]s must match the operation's signature
+    ///   - The `args` and `returns` must exist in the [`SymbolTable`], and match the
+    ///     number and types in the operation's signature
     ///
-    /// In addition to general verification for every instruction, op-specific
-    /// verification is also run. Currently this is encapsulated in
-    /// `MirInstruction::verify_pauli_op()` method, but will expand as more
-    /// operations are added.
-    ///
-    /// TODO: The following verifications need to be added:
-    ///   - All [SymbolIds](crate::symbol_table::SymbolId) in the `args` and `returns`
-    ///     list must exist in the [SymbolTable](crate::symbol_table::SymbolTable).
+    /// For a custom operation, this also calls
+    /// [`MirCustomOp::verify`](crate::ops::MirCustomOp::verify).
     pub fn verify(
         &self,
         resource_table: &ResourceTable,
@@ -95,7 +92,7 @@ impl MirInstruction {
         // Verify all Qids exist in the ResourceTable
         for &q in self.qids().inner().iter() {
             if resource_table.info(q).is_none() {
-                return Err(InstructionVerificationError::QidNotFound { qid: q })?;
+                return Err(InstructionVerificationError::QidNotFound { qid: q });
             }
         }
 
@@ -104,142 +101,56 @@ impl MirInstruction {
             return Err(InstructionVerificationError::AliasedQids);
         }
 
-        // TODO: Verify all SymbolIds exist in the SymbolTable.
+        let signature = self.op.signature();
 
-        // Perform op-specific verification
-        match &self.op {
-            MirOp::PauliRotation(pauli_rotation) => {
-                self.verify_pauli_op(pauli_rotation.paulis(), resource_table, 0)?;
-            }
-            MirOp::PauliMeasure(pauli_measure) => {
-                self.verify_pauli_op(pauli_measure.paulis(), resource_table, 1)?;
-            }
-            MirOp::PauliProjection(proj) => {
-                self.verify_pauli_op(proj.paulis(), resource_table, 0)?;
-            }
-            MirOp::CustomOperation(custom_op) => {
-                self.verify_custom_op(custom_op.as_ref(), resource_table, symbol_table)?;
-            }
-            MirOp::BoolNot => {
-                self.verify_bool_not(symbol_table)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Perform verification on the Pauli-like operations.
-    ///
-    /// All qids must have a bitwidth, and the sum of the bitwidths must be equal to the length of
-    /// the Pauli string.
-    ///
-    /// Only measurements have a return, which is a `Bool`.  Nothing has arguments.
-    fn verify_pauli_op(
-        &self,
-        paulis: &PauliString,
-        resource_table: &ResourceTable,
-        len_returns: u32,
-    ) -> Result<(), InstructionVerificationError> {
-        // Walk the QidList and check all Qids exist in the ResourceTable, are
-        // not Abstract, and collect the total number.
-        let mut total_qids = 0;
-        for q in self.qids().inner().iter() {
-            total_qids += resource_table
-                .info(*q)
-                .ok_or(InstructionVerificationError::QidNotFound { qid: *q })?
+        // Verify the total Qid width matches the signature
+        let mut total_width = 0;
+        for &qid in self.qids().inner().iter() {
+            total_width += resource_table
+                .info(qid)
+                .ok_or(InstructionVerificationError::QidNotFound { qid })?
                 .width()
-                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
+                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid })?;
         }
-
-        // Ensure total Qids match the number of Paulis
-        if total_qids != paulis.len() as u32 {
+        if total_width != signature.width {
             return Err(InstructionVerificationError::QidWidthMismatch {
-                len1: total_qids,
-                len2: paulis.len() as u32,
+                len1: total_width,
+                len2: signature.width,
             });
         }
 
-        // Ensure args is empty and returns is len_returns
-        if !self.args().is_empty() || self.returns().len() as u32 != len_returns {
+        // Verify the number of args and returns match the signature
+        if self.args().len() != signature.args.len()
+            || self.returns().len() != signature.returns.len()
+        {
             return Err(InstructionVerificationError::OperandCountMismatch {
-                expected_args: 0,
-                expected_returns: len_returns,
+                expected_args: signature.args.len() as u32,
+                expected_returns: signature.returns.len() as u32,
                 found_args: self.args().len() as u32,
                 found_returns: self.returns().len() as u32,
             });
         }
 
-        Ok(())
-    }
-
-    fn verify_custom_op(
-        &self,
-        custom_op: &dyn MirCustomOp,
-        resource_table: &ResourceTable,
-        symbol_table: &SymbolTable,
-    ) -> Result<(), InstructionVerificationError> {
-        // 1. Verify the total Qid width matches op.qid_width()
-        let mut total_width = 0;
-        for q in self.qids().inner().iter() {
-            total_width += resource_table
-                .info(*q)
-                .ok_or(InstructionVerificationError::QidNotFound { qid: *q })?
-                .width()
-                .ok_or(InstructionVerificationError::AbstractQidNotAllowed { qid: *q })?;
-        }
-        if total_width != custom_op.qid_width() {
-            return Err(InstructionVerificationError::QidWidthMismatch {
-                len1: total_width,
-                len2: custom_op.qid_width(),
-            });
-        }
-
-        // 2. Verify all classical symbols (args and returns) exist in the SymbolTable
-        for &sym_id in self.args.inner().iter().chain(self.returns.inner()) {
-            symbol_table
+        // Verify all symbols exist in the SymbolTable and match the expected types
+        // The preceding count check ensures that `zip` does not skip any symbols.
+        let args = self.args().inner().iter().zip(signature.args);
+        let returns = self.returns().inner().iter().zip(signature.returns);
+        for (&sym_id, &expected) in args.chain(returns) {
+            let found = symbol_table
                 .get(sym_id)
-                .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?;
-        }
-
-        // 3. Delegate to op-specific verification
-        custom_op.verify(self, resource_table, symbol_table)?;
-
-        Ok(())
-    }
-
-    /// Verify BoolNot instruction. It verify that:
-    /// 1. The instruction qids list is empty.
-    /// 2. The instruction has one arg, and one returns.
-    /// 3. Both `SymbolId`s exist in the `SymbolTable`.
-    /// 4. Both symbols type is `SymbolType::Bool`.
-    fn verify_bool_not(
-        &self,
-        symbol_table: &SymbolTable,
-    ) -> Result<(), InstructionVerificationError> {
-        if !self.qids.is_empty() {
-            return Err(InstructionVerificationError::QidWidthMismatch {
-                len1: self.qids.len() as u32,
-                len2: 0,
-            });
-        }
-        if self.args.len() != 1 || self.returns.len() != 1 {
-            return Err(InstructionVerificationError::OperandCountMismatch {
-                expected_args: 1,
-                expected_returns: 1,
-                found_args: self.args.len() as u32,
-                found_returns: self.returns.len() as u32,
-            });
-        }
-        for sym_id in [self.args.inner()[0], self.returns.inner()[0]] {
-            let symbol = symbol_table
-                .get(sym_id)
-                .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?;
-            if symbol.symbol_type() != SymbolType::Bool {
+                .ok_or(InstructionVerificationError::SymbolNotFound { sym_id })?
+                .symbol_type();
+            if found != expected {
                 return Err(InstructionVerificationError::SymbolTypeMismatch {
                     sym_id,
-                    expected: SymbolType::Bool,
-                    found: symbol.symbol_type(),
+                    expected,
+                    found,
                 });
             }
+        }
+
+        if let MirOp::CustomOperation(op) = &self.op {
+            op.verify(self, resource_table, symbol_table)?;
         }
         Ok(())
     }
@@ -719,10 +630,10 @@ mod tests {
 #[cfg(test)]
 mod custom_ops_tests {
     use super::*;
-    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
-    use crate::ops::test_custom_operations::{
+    use crate::ops::custom::test_custom_operations::{
         CustomBoolNot, CustomPauliMeasure, CustomPauliRotation,
     };
+    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
     use crate::qid::{BitLayout, QidInfo, QidList, QidSpace, ResourceTable};
     use crate::symbol_table::{Symbol, SymbolIdList, SymbolTable, SymbolType};
 
