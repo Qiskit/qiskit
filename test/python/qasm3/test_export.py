@@ -3068,6 +3068,23 @@ class TestQASM3ExporterRust(QiskitTestCase):
         cls._cm.__exit__(None, None, None)
         super().tearDownClass()
 
+    def test_non_numeric_delay_raises(self):
+        """Delays that can't be exported raise a regular exception, rather than panicking."""
+        t = Parameter("t")
+        for duration, unit in ((t, "dt"), (2 * t, "ns"), (expr.lift(Duration.ns(5)), None)):
+            with self.subTest(duration=duration, unit=unit):
+                qc = QuantumCircuit(1)
+                qc.delay(duration, 0, unit)
+                with self.assertRaisesRegex(QASM3ImporterError, "non-numeric duration"):
+                    dumps_experimental(qc)
+
+    def test_assigned_delay(self):
+        """A parametric delay can be exported once its parameter has a value."""
+        t = Parameter("t")
+        qc = QuantumCircuit(1)
+        qc.delay(t, 0, "ns")
+        self.assertIn("delay[3.5ns]", dumps_experimental(qc.assign_parameters({t: 3.5})))
+
     @data(
         ("2q", "_2q"),
         ("$12", "__12"),

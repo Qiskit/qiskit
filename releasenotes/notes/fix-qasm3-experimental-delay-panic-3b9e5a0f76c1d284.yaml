@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed a panic in :func:`.qasm3.dumps_experimental` and :func:`.qasm3.dump_experimental` when a
+    delay has an unassigned :class:`.Parameter` or an :class:`~.expr.Expr` as its duration. These
+    delays are not supported by the experimental exporter, and now raise a regular exception.

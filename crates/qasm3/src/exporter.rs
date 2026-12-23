@@ -1200,7 +1200,9 @@ impl<'a> QASM3Builder {
                 Ok(symbol_expr::Value::Real(val)) => float_to_duration_literal(val, delay_unit)?,
                 Ok(symbol_expr::Value::Int(val)) => int_to_duration_literal(val, delay_unit)?,
                 _ => {
-                    panic!("Failed to parse parameter value")
+                    return Err(QASM3ExporterError::Error(format!(
+                        "Delays with a non-numeric duration are not supported: '{p}'."
+                    )));
                 }
             },
             Param::Obj(obj) => Python::attach(|py| -> Result<DurationLiteral, _> {
@@ -1212,7 +1214,9 @@ impl<'a> QASM3Builder {
                     .to_string();
                 match name.parse::<f64>() {
                     Ok(val) => float_to_duration_literal(val, delay_unit),
-                    Err(_) => panic!("Failed to parse parameter value"),
+                    Err(_) => Err(QASM3ExporterError::Error(format!(
+                        "Delays with a non-numeric duration are not supported: '{name}'."
+                    ))),
                 }
             })?,
         };
