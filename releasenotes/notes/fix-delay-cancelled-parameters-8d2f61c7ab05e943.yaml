@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed a ``TypeError`` in :meth:`.QuantumCircuit.delay` with a duration in ``dt`` given as a
+    :class:`.ParameterExpression` that simplifies to an integer, such as ``t - t``.

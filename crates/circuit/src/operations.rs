@@ -360,7 +360,11 @@ impl Param {
                     ob.get_type().repr()?
                 )));
             }
-            if par_expr.inner.is_int() == Some(true) && matches!(unit, DelayUnit::DT) {
+            // Strict evaluation, so that an expression like `t - t`, which still has a parameter, is
+            // accepted.
+            if matches!(unit, DelayUnit::DT)
+                && matches!(par_expr.inner.try_to_value(true), Ok(Value::Int(_)))
+            {
                 return Err(PyTypeError::new_err(format!(
                     "Expected an 'Int' for '{}' duration unit, got {}",
                     unit,

@@ -168,6 +168,18 @@ class TestParameterizedDelay(QiskitTestCase):
         qc.delay(dur)
         self.assertEqual(qc.data[0].operation, Delay(dur))
 
+    def test_can_append_simplified_parameterized_delay(self):
+        """`t - t` simplifies to an integer, but still has a parameter."""
+        t = Parameter("t")
+        for dur, expected in ((t - t, 0), (0 * t, 0), (t - t + 5, 5)):
+            with self.subTest(dur=dur):
+                qc = QuantumCircuit(1)
+                qc.delay(dur, 0, unit="dt")
+                self.assertEqual(set(qc.parameters), {t})
+                self.assertEqual(qc.data[0].operation.duration, dur)
+                bound = qc.assign_parameters({t: 3})
+                self.assertEqual(bound.data[0].operation.duration, expected)
+
     def test_can_assign_duration_parameter(self):
         dur = Parameter("t")
         qc = QuantumCircuit(1)
