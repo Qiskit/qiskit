@@ -189,197 +189,86 @@ If you're planning to load a QPY file between different Qiskit versions knowing
 which versions were available in a given release are useful. As the QPY is
 backwards compatible but not forwards compatible you need to ensure a given
 QPY format version was released in the release you're calling :func:`.load`
-with. The following table lists the QPY versions that were supported in every
+with. The following tables list the QPY versions that were supported in every
 Qiskit (and qiskit-terra prior to Qiskit 1.0.0) release going back to the introduction
-of QPY in qiskit-terra 0.18.0.
+of QPY in qiskit-terra 0.18.0. For Qiskit 1.0 and later, a row such as ``2.6.*`` covers all
+the patch releases of a minor release, because the QPY format versions do not change between
+them.
 
-.. list-table:: QPY Format Version History
+Qiskit 1.0 and later
+~~~~~~~~~~~~~~~~~~~~
+
+.. list-table:: QPY format version history for Qiskit
    :header-rows: 1
 
-   * - Qiskit (qiskit-terra for < 1.0.0) version
+   * - Qiskit version
      - :func:`.dump` format(s) output versions
      - :func:`.load` maximum supported version (older format versions can always be read)
-   * - 2.6.0
+   * - 2.6.*
      - 13, 14, 15, 16, 17, 18
      - 18
-   * - 2.5.2
+   * - 2.5.*
      - 13, 14, 15, 16, 17
      - 17
-   * - 2.5.1
+   * - 2.4.*
      - 13, 14, 15, 16, 17
      - 17
-   * - 2.5.0
+   * - 2.3.*
      - 13, 14, 15, 16, 17
      - 17
-   * - 2.4.1
-     - 13, 14, 15, 16, 17
-     - 17
-   * - 2.4.0
-     - 13, 14, 15, 16, 17
-     - 17
-   * - 2.3.1
-     - 13, 14, 15, 16, 17
-     - 17
-   * - 2.3.0
-     - 13, 14, 15, 16, 17
-     - 17
-   * - 2.2.2
+   * - 2.2.*
      - 13, 14, 15, 16
      - 16
-   * - 2.2.1
-     - 13, 14, 15, 16
-     - 16
-   * - 2.2.0
-     - 13, 14, 15, 16
-     - 16
-   * - 2.1.2
-     - 13, 14, 15, 16
-     - 16
-   * - 2.1.1
-     - 13, 14, 15, 16
-     - 16
-   * - 2.1.0
+   * - 2.1.*
      - 13, 14, 15
      - 15
-   * - 2.0.2
+   * - 2.0.*
      - 13, 14
      - 14
-   * - 2.0.1
-     - 13, 14
-     - 14
-   * - 2.0.0
-     - 13, 14
-     - 14
-   * - 1.4.3
+   * - 1.4.*
      - 10, 11, 12, 13
      - 13
-   * - 1.4.2
+   * - 1.3.*
      - 10, 11, 12, 13
      - 13
-   * - 1.4.1
-     - 10, 11, 12, 13
-     - 13
-   * - 1.4.0
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.3
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.2
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.1
-     - 10, 11, 12, 13
-     - 13
-   * - 1.3.0
-     - 10, 11, 12, 13
-     - 13
-   * - 1.2.4
+   * - 1.2.*
      - 10, 11, 12
      - 12
-   * - 1.2.3 (yanked)
+   * - 1.1.*
      - 10, 11, 12
      - 12
-   * - 1.2.2
-     - 10, 11, 12
-     - 12
-   * - 1.2.1
-     - 10, 11, 12
-     - 12
-   * - 1.2.0
-     - 10, 11, 12
-     - 12
-   * - 1.1.0
-     - 10, 11, 12
-     - 12
-   * - 1.0.2
+   * - 1.0.*
      - 10, 11
      - 11
-   * - 1.0.1
-     - 10, 11
-     - 11
-   * - 1.0.0
-     - 10, 11
-     - 11
-   * - 0.46.1
+
+qiskit-terra
+~~~~~~~~~~~~
+
+.. list-table:: QPY format version history for qiskit-terra
+   :header-rows: 1
+
+   * - qiskit-terra version
+     - :func:`.dump` format(s) output versions
+     - :func:`.load` maximum supported version (older format versions can always be read)
+   * - 0.45.0 to 0.46.3
      - 10
      - 10
-   * - 0.45.3
-     - 10
-     - 10
-   * - 0.45.2
-     - 10
-     - 10
-   * - 0.45.1
-     - 10
-     - 10
-   * - 0.45.0
-     - 10
-     - 10
-   * - 0.25.3
-     - 9
-     - 9
-   * - 0.25.2
-     - 9
-     - 9
-   * - 0.25.1
+   * - 0.25.0 to 0.25.3
      - 9
      - 9
    * - 0.24.2
      - 8
      - 8
-   * - 0.24.1
+   * - 0.24.0 to 0.24.1
      - 7
      - 7
-   * - 0.24.0
-     - 7
-     - 7
-   * - 0.23.3
+   * - 0.23.0 to 0.23.3
      - 6
      - 6
-   * - 0.23.2
-     - 6
-     - 6
-   * - 0.23.1
-     - 6
-     - 6
-   * - 0.23.0
-     - 6
-     - 6
-   * - 0.22.4
+   * - 0.21.0 to 0.22.4
      - 5
      - 5
-   * - 0.22.3
-     - 5
-     - 5
-   * - 0.22.2
-     - 5
-     - 5
-   * - 0.22.1
-     - 5
-     - 5
-   * - 0.22.0
-     - 5
-     - 5
-   * - 0.21.2
-     - 5
-     - 5
-   * - 0.21.1
-     - 5
-     - 5
-   * - 0.21.0
-     - 5
-     - 5
-   * - 0.20.2
-     - 4
-     - 4
-   * - 0.20.1
-     - 4
-     - 4
-   * - 0.20.0
-     - 4
-     - 4
-   * - 0.19.2
+   * - 0.19.2 to 0.20.2
      - 4
      - 4
    * - 0.19.1
@@ -388,16 +277,7 @@ of QPY in qiskit-terra 0.18.0.
    * - 0.19.0
      - 2
      - 2
-   * - 0.18.3
-     - 1
-     - 1
-   * - 0.18.2
-     - 1
-     - 1
-   * - 0.18.1
-     - 1
-     - 1
-   * - 0.18.0
+   * - 0.18.0 to 0.18.3
      - 1
      - 1
 
