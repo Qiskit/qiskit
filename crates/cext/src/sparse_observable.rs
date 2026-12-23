@@ -1113,7 +1113,9 @@ pub unsafe extern "C" fn qk_obsterm_str(term: *const CSparseTerm) -> *mut c_char
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let term = unsafe { &*term };
 
-    let view: SparseTermView = term.try_into().unwrap();
+    let Ok(view) = SparseTermView::try_from(term) else {
+        return std::ptr::null_mut();
+    };
 
     let string: String = format!(
         "<QkObsTerm on {} qubit{}: {}>",
