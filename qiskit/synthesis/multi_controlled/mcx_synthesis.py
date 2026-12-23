@@ -553,7 +553,7 @@ def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
     The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`.
 
     For :math:`k = 3,4` the function calls `synth_mcx_n_dirty_m15`.
-    For :math:`k = 1,2` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
+    For :math:`k = 1,2` the function falls back to the explicit CX and CCX gates, respectively.
 
     The construction is described in theorem 1 and corollary 3 in [1].
 
