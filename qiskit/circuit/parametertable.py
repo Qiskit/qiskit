@@ -66,9 +66,7 @@ class ParameterView(MappingView):
 
     def __iand__(self, x):
         """Get the intersection between self and the input in-place."""
-        for element in self:
-            if element not in x:
-                self.remove(element)
+        self.data[:] = [element for element in self.data if element in x]
         return self
 
     def __len__(self):
