@@ -12,7 +12,7 @@
 use std::ops;
 
 use hashbrown::HashSet;
-use rustworkx_core::petgraph::{algo::has_path_connecting, prelude::*, visit};
+use rustworkx_core::petgraph::{algo::has_path_connecting, prelude::*, visit, visit::VisitMap};
 
 use super::*;
 use qiskit_util::IndexMap;
@@ -307,6 +307,7 @@ pub struct OverlapChecker<'a> {
         <QidGraph<'a> as visit::GraphBase>::NodeId,
         <QidGraph<'a> as visit::Visitable>::Map,
     >,
+    visited: Vec<NodeIndex>,
 }
 impl<'a> OverlapChecker<'a> {
     pub fn new(table: &'a ResourceTable) -> Self {
@@ -314,6 +315,7 @@ impl<'a> OverlapChecker<'a> {
             table,
             leaves: HashSet::new(),
             dfs: visit::Dfs::empty(&table.qids),
+            visited: Vec::new(),
         }
     }
 }
@@ -348,9 +350,13 @@ impl OverlapChecker<'_> {
         self.leaves.clear();
         // Use pre-order not post-order because that (in theory) short-circuits faster.
         for qid in [first, second].into_iter().chain(qids) {
-            self.dfs.reset(qid_graph);
+            // unmark only visited nodes, a faster self.dfs.reset(qid_graph) for sparse traversals
+            for idx in self.visited.drain(..) {
+                self.dfs.discovered.unvisit(idx);
+            }
             self.dfs.move_to(self.table.index_from_qid(qid).ok_or(qid)?);
             for idx in visit::Walker::iter(&mut self.dfs, qid_graph) {
+                self.visited.push(idx);
                 if qid_graph.first_edge(idx, Direction::Outgoing).is_none()
                     && !self.leaves.insert(idx)
                 {
