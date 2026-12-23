@@ -10,15 +10,22 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use crate::uc_gate::dec_ucg_inner;
 
-use nalgebra::{Matrix2, MatrixView2};
+use nalgebra::Matrix2;
+#[cfg(feature = "py")]
+use nalgebra::MatrixView2;
 use num_complex::Complex64;
-use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use thiserror::Error;
 
 /// Errors that can occur while synthesizing a multi-controlled gate up to a diagonal.
@@ -30,6 +37,7 @@ pub(crate) enum MCGupDiagError {
     CircuitData(#[from] CircuitDataError),
 }
 
+#[cfg(feature = "py")]
 impl From<MCGupDiagError> for PyErr {
     fn from(error: MCGupDiagError) -> Self {
         match error {
@@ -97,6 +105,7 @@ pub(crate) fn mcg_up_to_diagonal_inner(
 /// # Returns
 ///
 /// A tuple `(circuit, diag)` containing the circuit data and the list of complex diagonal elements.
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn mcg_up_to_diagonal_synth(
     gate: PyReadonlyArray2<Complex64>,
@@ -111,6 +120,7 @@ pub fn mcg_up_to_diagonal_synth(
     Ok((circuit.into(), diag))
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod mcg_up_to_diagonal {
     #[pymodule_export]

@@ -19,13 +19,18 @@ use itertools::Itertools;
 use nalgebra::Matrix2;
 use ndarray::prelude::*;
 use num_complex::{Complex64, ComplexFloat};
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 use thiserror::Error;
 
 use qiskit_circuit::Qubit;
-use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError, PyCircuitData};
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::PyCircuitData;
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::gate_matrix::ONE_QUBIT_IDENTITY;
 use qiskit_circuit::operations::{Param, multiply_param};
 use qiskit_util::complex::C_ZERO;
@@ -468,6 +473,7 @@ pub(crate) enum IsometryError {
     MCGupDiag(#[from] MCGupDiagError),
 }
 
+#[cfg(feature = "py")]
 impl From<IsometryError> for PyErr {
     fn from(error: IsometryError) -> Self {
         match error {
@@ -525,6 +531,7 @@ fn num_qubits_checked(
 ///
 /// Returns an [`IsometryError`] if the number of rows or columns of `iso` is not a power of 2, if it
 /// has more columns than rows, or if the total number of qubits does not fit in a `u32`.
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 pub(crate) fn synth_isometry_inner(
     iso: ArrayView2<Complex64>,
     num_ancillas_zero: usize,
@@ -595,6 +602,7 @@ pub(crate) fn synth_isometry_inner(
 /// # Returns
 ///
 /// The circuit that maps the columns of `iso` onto the first `2^m` basis states.
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn synth_isometry(
     iso: PyReadonlyArray2<Complex64>,
@@ -607,6 +615,7 @@ pub fn synth_isometry(
     Ok(circuit.into())
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod isometry {
     #[pymodule_export]
