@@ -133,6 +133,11 @@ class Kraus(QuantumChannel):
                         if op.shape != shape:
                             raise QiskitError("Kraus operators are different dimensions.")
                         kraus_right.append(op)
+                    if len(kraus_left) != len(kraus_right):
+                        raise QiskitError(
+                            "The left and right Kraus operator lists have different lengths: "
+                            f"{len(kraus_left)} and {len(kraus_right)}."
+                        )
                     kraus = (kraus_left, kraus_right)
             else:
                 raise QiskitError("Invalid input for Kraus channel.")

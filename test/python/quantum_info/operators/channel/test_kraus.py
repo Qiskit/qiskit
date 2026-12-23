@@ -63,6 +63,19 @@ class TestKraus(ChannelTestCase):
         # Wrong input or output dims should raise exception
         self.assertRaises(QiskitError, Kraus, kraus, input_dims=4, output_dims=4)
 
+    def test_init_mismatched_lengths(self):
+        """Test left and right operator lists of different lengths raise an exception."""
+        cases = {
+            "left longer": ([self.UI, self.UX], [self.UI]),
+            "left longer, repeated operator": ([self.UI, self.UI], [self.UI]),
+            "right longer": ([self.UI], [self.UI, self.UX]),
+            "right empty": ([self.UI, self.UX], []),
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(QiskitError, "different lengths"):
+                    Kraus(data)
+
     def test_circuit_init(self):
         """Test initialization from a circuit."""
         circuit, target = self.simple_circuit_no_measure()
