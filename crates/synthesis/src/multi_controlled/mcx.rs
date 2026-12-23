@@ -847,8 +847,8 @@ pub fn synth_mcx_1_nzs24(
     /// relative phase gates are used where phases cancel (this deviates from the original paper)
     struct BaseCaseSynths {
         rc4x_2d: CircuitData, // C4X up to a relative phase with 2 dirty helpers, qubits `[c0, c1, c2, c3, target, h1, h2]`
-        c3x_1d: CircuitData, // Exact C3X with 1 dirty helper, qubits `[c0, c1, c2, target, h]`
-        c4x_1d: CircuitData, // Exact C4X with 1 dirty helper, qubits `[c0, c1, c2, c3, target, h]`
+        c3x_1d: CircuitData,  // Exact C3X with 1 dirty helper, qubits `[c0, c1, c2, target, h]`
+        c4x_1d: CircuitData,  // Exact C4X with 1 dirty helper, qubits `[c0, c1, c2, c3, target, h]`
         rc3x: CircuitData,
         rc3x_inv: CircuitData,
         rccx: CircuitData,
@@ -1141,9 +1141,15 @@ pub fn synth_mcx_1_nzs24(
 
     if k <= 4 {
         return match k {
-            3|4 => if clean {synth_mcx_n_clean_m15(num_controls)} else {synth_mcx_n_dirty_m15(num_controls)},
+            3 | 4 => {
+                if clean {
+                    synth_mcx_n_clean_m15(num_controls)
+                } else {
+                    synth_mcx_n_dirty_m15(num_controls)
+                }
+            }
             _ => synth_mcx_explicit(num_controls),
-        }
+        };
     }
 
     let target = Qubit(k);
