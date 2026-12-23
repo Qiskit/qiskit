@@ -186,17 +186,6 @@ pub(crate) unsafe fn try_slice_from_ptr<'a, T>(
         check_ptr(ptr).map(|_| unsafe { ::std::slice::from_raw_parts(ptr, len) })
     }
 }
-/// Create a slice of length `len` from a given pointer.
-///
-/// Panicking variant of [try_slice_from_ptr].
-///
-/// # Safety
-///
-/// If `len` is non-zero, `ptr` must be valid for `len` reads of initialized memory for lifetime
-/// `'a`.
-pub(crate) unsafe fn slice_from_ptr<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
-    unsafe { try_slice_from_ptr(ptr, len) }.expect("caller should ensure a valid pointer")
-}
 
 /// Clone a new [`Arc`] from a pointer.
 ///
