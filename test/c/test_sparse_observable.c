@@ -282,6 +282,25 @@ static int test_compose_map(void) {
     return Ok;
 }
 
+static int test_compose_map_null_qargs(void) {
+    uint32_t num_qubits = 2;
+    QkObs *first = qk_obs_identity(num_qubits);
+    QkObs *second = qk_obs_identity(num_qubits);
+
+    // NULL qargs with non-zero-qubit `second` should return NULL, not panic.
+    QkObs *composed = qk_obs_compose_map(first, second, NULL);
+
+    qk_obs_free(first);
+    qk_obs_free(second);
+
+    if (composed != NULL) {
+        qk_obs_free(composed);
+        return EqualityError;
+    }
+
+    return Ok;
+}
+
 /**
  * Test composing an observables with a scalar observable.
  */
@@ -1108,6 +1127,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_scaled_add_inplace);
     num_failed += RUN_TEST(test_compose);
     num_failed += RUN_TEST(test_compose_map);
+    num_failed += RUN_TEST(test_compose_map_null_qargs);
     num_failed += RUN_TEST(test_compose_scalar);
     num_failed += RUN_TEST(test_mult);
     num_failed += RUN_TEST(test_mult_inplace);
