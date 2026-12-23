@@ -586,7 +586,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         if num_ctrl_qubits > 3:
             expected_t_count = 13 * num_ctrl_qubits - 4
         else:
-            default_ops = self.pm_cliff_t.run(synth_c3x()).count_ops()
+            default_ops = self.pm_cliff_t.run(synth_mcx_n_clean_m15(num_ctrl_qubits)).count_ops()
             expected_t_count = default_ops["t"] + default_ops["tdg"]
         self.assertLessEqual(cx_count, 11 * num_ctrl_qubits - 2)
         self.assertLessEqual(t_count, expected_t_count)
@@ -604,7 +604,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         if num_ctrl_qubits > 3:
             expected_t_count = 26 * num_ctrl_qubits - 48
         else:
-            default_ops = self.pm_cliff_t.run(synth_c3x()).count_ops()
+            default_ops = self.pm_cliff_t.run(synth_mcx_n_dirty_m15(num_ctrl_qubits)).count_ops()
             expected_t_count = default_ops["t"] + default_ops["tdg"]
         self.assertLessEqual(cx_count, 22 * num_ctrl_qubits - 40)
         self.assertLessEqual(t_count, expected_t_count)
