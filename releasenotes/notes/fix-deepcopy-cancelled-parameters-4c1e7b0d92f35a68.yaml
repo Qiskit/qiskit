@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed a ``TypeError`` when copying a :class:`.DAGCircuit` with :func:`copy.deepcopy` if it
+    contained a :class:`.ParameterExpression` that simplifies to an integer, such as ``t - t``.
+    This could make :func:`.transpile` fail at ``optimization_level=3``.
+    See `#17874 <https://github.com/Qiskit/qiskit/issues/17874>`__.

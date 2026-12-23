@@ -2369,6 +2369,17 @@ class TestDagEquivalence(DAGTest):
         self.assertEqual(output.num_declared_vars, 1)
         self.assertEqual(output, dag)
 
+    def test_deepcopy_simplified_parameters(self):
+        """Test expressions keep their parameters through deepcopy, even if they simplify."""
+        t = Parameter("t")
+        for angle in (t - t, 0 * t, t - t + 1, t - t + 0.3, t + 1):
+            with self.subTest(angle=str(angle)):
+                qc = QuantumCircuit(1)
+                qc.rz(angle, 0)
+                output = copy.deepcopy(circuit_to_dag(qc))
+                self.assertEqual(output.op_nodes()[0].params, [angle])
+                self.assertEqual(output.op_nodes()[0].params[0].parameters, {t})
+
     def test_wires_added_for_simple_classical_vars(self):
         """Var uses should be represented in the wire structure."""
         a = expr.Var.new("a", types.Bool())

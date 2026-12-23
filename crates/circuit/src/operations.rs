@@ -331,10 +331,9 @@ impl Param {
                 Param::Obj(ob.to_owned().unbind())
             }
         } else if let Ok(py_expr) = PyParameterExpression::extract_coerce(ob) {
-            if Some(true) == py_expr.inner.is_int() {
-                let Value::Int(int) = py_expr.inner.try_to_value(true)? else {
-                    return Ok(Param::Obj(ob.to_owned().unbind()));
-                };
+            // Strict evaluation: an expression like `t - t` simplifies to an integer, but still has
+            // `t` as a parameter, so it needs to stay a `ParameterExpression`.
+            if let Ok(Value::Int(int)) = py_expr.inner.try_to_value(true) {
                 Param::Int(int)
             }
             // don't get confused by the `coerce` name here -- we promise to not coerce to

@@ -827,6 +827,25 @@ class TestTranspile(QiskitTestCase):
         expected_qc.append(RZGate(square), [qr[0]])
         self.assertEqual(expected_qc, transpiled_qc)
 
+    def test_parameter_expressions_that_cancel(self):
+        """Verify that angles whose parameters cancel can be transpiled.
+
+        Regression test of gh-17874."""
+        t = Parameter("t")
+        qc = QuantumCircuit(2)
+        qc.cu(math.pi / 2 - t, t, -t, -math.pi / 2, 0, 1)
+
+        transpiled_qc = transpile(
+            qc, basis_gates=["rx", "ry", "cx"], optimization_level=3, seed_transpiler=1
+        )
+
+        for value in (0, 0.7, -2.5):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    Operator(transpiled_qc.assign_parameters({t: value})),
+                    Operator(qc.assign_parameters({t: value})),
+                )
+
     def test_final_measurement_barrier_for_devices(self):
         """Verify BarrierBeforeFinalMeasurements pass is called in default pipeline for devices."""
         qasm_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "qasm")
