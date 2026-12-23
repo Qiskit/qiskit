@@ -301,7 +301,7 @@ pub unsafe extern "C" fn qk_obs_term(
     let obs = unsafe { &mut *obs };
 
     let index = index as usize;
-    if index > obs.num_terms() {
+    if index >= obs.num_terms() {
         return ExitCode::IndexError;
     }
 

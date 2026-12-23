@@ -536,6 +536,23 @@ static int test_term(void) {
     return result;
 }
 
+static int test_term_out_of_bounds(void) {
+    uint32_t num_qubits = 100;
+    QkObs *obs = qk_obs_identity(num_qubits);
+
+    QkObsTerm view = {0};
+    QkExitCode status = qk_obs_term(obs, 1, &view);
+
+    qk_obs_free(obs);
+
+    if (status != QkExitCode_IndexError) {
+        return EqualityError;
+    }
+
+    return Ok;
+}
+
+
 /**
  * Test copying and modifying a term.
  */
@@ -1006,6 +1023,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_custom_build);
     num_failed += RUN_TEST(test_custom_build_zero);
     num_failed += RUN_TEST(test_term);
+    num_failed += RUN_TEST(test_term_out_of_bounds);
     num_failed += RUN_TEST(test_copy_term);
     num_failed += RUN_TEST(test_bitterm_label);
     num_failed += RUN_TEST(test_coeffs);
