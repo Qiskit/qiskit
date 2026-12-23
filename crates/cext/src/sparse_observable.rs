@@ -1106,9 +1106,6 @@ pub unsafe extern "C" fn qk_obs_str(obs: *const SparseObservable) -> *mut c_char
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_str_free(string: *mut c_char) {
     if !string.is_null() {
-        if !string.is_aligned() {
-            panic!("Attempted to free a non-aligned pointer.")
-        }
         // SAFETY: Per docstring the pointer is obtained by Qiskit functions, which are
         // returning strings from CString::into_raw.
         unsafe {
