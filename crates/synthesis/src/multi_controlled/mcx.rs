@@ -609,43 +609,29 @@ pub fn synth_mcx_1_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 /// doubling-width tree of parallel X+RCCX gates. Qubits 0 and 1 must have
 /// already been primed by the caller via `rccx(0, 1, ancilla0)`.
 ///
+/// The ladder reduces the controls `2..num_controls`. It stores its partial ANDs on workspace
+/// qubits. A workspace qubit is a conditionally clean qubit (its value is known whenever the
+/// controls it depends on are all 1) that the ladder can overwrite: the "temporary workspace" of
+/// [1]. Each control becomes workspace once the ladder has consumed it.
+///
 /// Returns `(ladder_circuit, leftover_ctrls)`: the ladder gates and the qubit
-/// indices to feed into the final CCX or 1-ancilla MCX. Order of
-/// `leftover_ctrls` is not significant (MCX is symmetric in its controls).
+/// indices to feed into the final CCX or 1-ancilla MCX. Each of them holds the AND of a batch of
+/// controls. Order of `leftover_ctrls` is not significant (MCX is symmetric in its controls).
+///
+/// # Arguments
+/// - num_controls: the number of control qubits, at least 3.
+/// - initial_workspace: the qubits in `0..num_controls` that are workspace at the start.
+///   The priming RCCX already folds qubits 0 and 1 into ancilla0, so `[0, 1]` makes both of them
+///   workspace. `[0]` leaves qubit 1 untouched for the caller.
 ///
 /// # References
 ///
 /// 1. Khattar and Gidney, *Rise of conditionally clean ancillae for optimizing quantum circuits*,
 ///    [arXiv:2407.17966](https://arxiv.org/abs/2407.17966).
 #[cfg(feature = "py")]
-fn log_depth_ladder_ops(num_controls: u32) -> Result<(CircuitData, Vec<u32>), MCXError> {
-    // Qubits 0 and 1 seed the pool: the caller's priming RCCX already consumed them,
-    // so they are free to be overwritten as AND-flag targets.
-    log_depth_ladder_ops_with_pool(num_controls, vec![0, 1])
-}
-
-/// Build the log-depth ladder without using qubit 1 as workspace.
-///
-/// Qubit 1 is left untouched, so the caller can use it as workspace elsewhere (see
-/// `synth_mcx_2_kg24`). Otherwise, the ladder is the one of `log_depth_ladder_ops`.
-#[cfg(feature = "py")]
-fn log_depth_ladder_ops_reserving_control_1(
+fn log_depth_ladder_ops(
     num_controls: u32,
-) -> Result<(CircuitData, Vec<u32>), MCXError> {
-    log_depth_ladder_ops_with_pool(num_controls, vec![0])
-}
-
-/// Build the log-depth ladder, starting from the given pool of workspace qubits.
-///
-/// This implements `log_depth_ladder_ops` and `log_depth_ladder_ops_reserving_control_1`.
-///
-/// # Arguments
-/// - num_controls: the number of control qubits.
-/// - initial_pool: the qubits that can be overwritten as AND-flag targets from the start.
-#[cfg(feature = "py")]
-fn log_depth_ladder_ops_with_pool(
-    num_controls: u32,
-    initial_pool: Vec<u32>,
+    initial_workspace: Vec<u32>,
 ) -> Result<(CircuitData, Vec<u32>), MCXError> {
     if num_controls < 3 {
         return Err(MCXError::ConstructionError(
@@ -661,7 +647,8 @@ fn log_depth_ladder_ops_with_pool(
         Param::Float(0.0),
     )?;
 
-    let mut ancilla_pool: Vec<u32> = initial_pool;
+    // Workspace qubits that can currently be overwritten as AND-flag targets.
+    let mut ancilla_pool: Vec<u32> = initial_workspace;
     // Controls not yet folded into the AND-tree.
     let mut unprocessed: Vec<u32> = (2..num_controls).collect();
     // Single survivors from each round — passed to the caller's final gate.
@@ -731,7 +718,8 @@ fn log_depth_ladder_ops_with_pool(
 /// Flips `target` iff AND(ancilla0, leftover_ctrls...) holds (Step 3 of Fig. 4b in [1]).
 ///
 /// Uses a single CCX when `leftover_ctrls` has one element, or a precomputed
-/// mid-MCX circuit + qubit map (`mid_mcx`) for two or more.
+/// mid-MCX circuit + qubit map (`mid_mcx`) for two or more. The mid-MCX is the MCX between the
+/// ladder and its inverse, on ancilla0 and the leftover controls.
 /// Called once per pass (twice in the dirty-ancilla case).
 ///
 /// [1]: Khattar and Gidney, arXiv:2407.17966
@@ -753,13 +741,14 @@ fn synth_mcx_2_finish(
     }
 }
 
-/// Build the mid-MCX of `synth_mcx_2_kg24` that uses a separate workspace qubit.
+/// Build the mid-MCX of `synth_mcx_2_kg24`, the MCX on ancilla0 and the leftover controls.
 ///
-/// This is the one-ancilla MCX of Sec. 5.2 of [1]. In `synth_mcx_1_kg24`, the first control is
-/// read by the RCCX gates that write and restore the ancilla. It is also the workspace of the
-/// linear ladder and an input of the final CCX. Here, the first control is only read by those
-/// two RCCX gates, and the workspace qubit takes its other roles. The gate count is the same.
-/// All qubits except the target, including the workspace, are restored.
+/// This is the one-ancilla MCX of Sec. 5.2 of [1], with a workspace qubit in place of its first
+/// control. In `synth_mcx_1_kg24`, the first control is read by the RCCX gates that write and
+/// restore the ancilla. It is also the workspace of the linear ladder and an input of the final
+/// CCX. Here, the first control is only read by those two RCCX gates, and the workspace qubit
+/// takes its other roles. The gate count is the same. All qubits except the target, including
+/// the workspace, are restored.
 ///
 /// The qubits are:
 ///
@@ -846,14 +835,14 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
 
         let controls_map: Vec<Qubit> = (0..k).map(Qubit).collect();
 
-        let (ladder, leftover_ctrls) = log_depth_ladder_ops(k)?;
+        let (ladder, leftover_ctrls) = log_depth_ladder_ops(k, vec![0, 1])?;
         // With a dirty ancilla1, the mid-MCX of [1] is correct only up to
         // MAX_MID_MCX_CONTROLS_USING_ANCILLA0_AS_WORKSPACE controls. Beyond that size, the
         // mid-MCX uses control 1 as its workspace, so the ladder does not use control 1.
         let workspace_mid_mcx =
             !clean && leftover_ctrls.len() + 1 > MAX_MID_MCX_CONTROLS_USING_ANCILLA0_AS_WORKSPACE;
         let (ladder, leftover_ctrls) = if workspace_mid_mcx {
-            log_depth_ladder_ops_reserving_control_1(k)?
+            log_depth_ladder_ops(k, vec![0])?
         } else {
             (ladder, leftover_ctrls)
         };
