@@ -30,7 +30,7 @@ pub mod pauli_products;
 #[cfg(feature = "py")]
 mod permutation;
 #[cfg(feature = "py")]
-mod qft;
+pub mod qft;
 pub mod qsd;
 pub mod ross_selinger;
 pub mod two_qubit_decompose;

@@ -1965,6 +1965,9 @@ impl PyDAGCircuit {
                 (OperationRef::PyCustom(left), OperationRef::PyCustom(right)) => {
                     Python::attach(|py| left.ob.bind(py).eq(&right.ob))
                 }
+                (OperationRef::CustomOperation(left), OperationRef::CustomOperation(right)) => {
+                    Ok(left == right)
+                }
                 _ => Ok(false),
             }
         };

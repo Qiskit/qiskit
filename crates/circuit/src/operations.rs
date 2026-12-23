@@ -2564,7 +2564,15 @@ impl PyCustomOperation {
     ) -> PyResult<Option<Bound<'py, PyAny>>> {
         match self.inner.definition(&params) {
             Ok(circ) => circ
-                .map(|circ| circ.into_py_quantum_circuit(py))
+                .map(|circ| {
+                    let circ = circ.into_py_quantum_circuit(py)?;
+                    // Like the definitions of the standard gates, put the qubits in a single
+                    // register (this is what `legacy_qubits=True` does in Python).
+                    let kwargs = pyo3::types::PyDict::new(py);
+                    kwargs.set_item(intern!(py, "apply_layout"), false)?;
+                    circ.call_method(intern!(py, "ensure_physical"), (), Some(&kwargs))?;
+                    Ok(circ)
+                })
                 .transpose(),
             Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "definition", e)),
         }

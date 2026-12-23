@@ -14,11 +14,15 @@
 use pyo3::prelude::*;
 
 pub mod pauli_evolution;
+#[cfg(feature = "py")]
+pub mod qft;
 pub mod rv_gate;
 
 #[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod library {
+    #[pymodule_export]
+    use super::qft::py_qft_gate;
     #[pymodule_export]
     use super::rv_gate::py_rv_gate;
 }

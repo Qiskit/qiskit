@@ -168,6 +168,9 @@ pub trait Instruction {
             OperationRef::PyCustom(i) => i.matrix(),
             OperationRef::Unitary(u) => u.matrix(),
             OperationRef::PauliProductRotation(ppr) => ppr.matrix(),
+            OperationRef::CustomOperation(custom) => {
+                custom.matrix(self.params_view()).ok().flatten()
+            }
             _ => None,
         }
     }
