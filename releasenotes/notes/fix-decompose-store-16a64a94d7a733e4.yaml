@@ -1,0 +1,6 @@
+fixes:
+  - |
+    Fixed a crash in :meth:`.QuantumCircuit.decompose` when decomposing a
+    circuit which contains a :class:`.Store` instruction. Store instructions
+    are now preserved during decomposition while other operations are
+    decomposed as expected.
