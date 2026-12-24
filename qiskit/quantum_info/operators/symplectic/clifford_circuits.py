@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from qiskit.circuit import Barrier, Delay, Gate
+from qiskit.circuit import Barrier, Delay, Gate, Instruction
 from qiskit.circuit.exceptions import CircuitError
 from qiskit.exceptions import QiskitError
 
@@ -171,6 +171,10 @@ def _append_operation(clifford, operation, qargs=None):
         composed_clifford = clifford.compose(gate_as_clifford, qargs=qargs, front=False)
         clifford.tableau = composed_clifford.tableau
         return clifford
+
+    # An operation that is not an instruction, such as an AnnotatedOperation, may have no definition.
+    if not isinstance(gate, Instruction) and not hasattr(gate, "definition"):
+        raise QiskitError(f"Cannot apply the operation '{gate.name}' to a Clifford.")
 
     # If the gate is not directly appendable, we try to unroll the gate with its definition.
     # This succeeds only if the gate has all-Clifford definition (decomposition).

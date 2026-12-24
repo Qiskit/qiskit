@@ -15,7 +15,6 @@
 
 from functools import partial
 
-from qiskit.circuit import Instruction
 from qiskit.exceptions import QiskitError
 from qiskit.transpiler.passes.optimization.collect_and_collapse import (
     CollectAndCollapse,
@@ -94,9 +93,7 @@ def _is_clifford_gate(node, matrix_based=False):
     if node.op.name in clifford_gate_names:
         return True
 
-    # Only instructions can be converted to a Clifford here.  Other operations, such as an
-    # AnnotatedOperation, are not collected.
-    if not matrix_based or not isinstance(node.op, Instruction):
+    if not matrix_based:
         return False
 
     try:

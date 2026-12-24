@@ -18,6 +18,7 @@ import functools
 import itertools
 import math
 import re
+from collections.abc import Sequence
 from typing import Literal
 
 import numpy as np
@@ -151,8 +152,37 @@ class Clifford(BaseOperator, AdjointMixin, Operation):
         arr = self.to_matrix()
         return arr if dtype is None else arr.astype(dtype, copy=False)
 
-    def __init__(self, data, validate=True, copy=True):
-        """Initialize an operator object."""
+    def __init__(
+        self,
+        data: (
+            Clifford
+            | ScalarOp
+            | QuantumCircuit
+            | Instruction
+            | np.ndarray
+            | list[Sequence[int]]
+            | Sequence[str]
+        ),
+        validate: bool = True,
+        copy: bool = True,
+    ):
+        """Initialize a Clifford object.
+
+        Args:
+            data: Data from which the Clifford can be constructed. This can be another
+                :class:`.Clifford`, an :math:`N`-qubit identity :class:`.ScalarOp` (up to a global
+                phase), a Clifford circuit or instruction, a boolean tableau with or without the
+                phase column, or a sequence of the Pauli labels of the destabilizer and stabilizer
+                rows.
+            validate: Whether to check that a tableau or a sequence of labels is a valid Clifford.
+            copy: Whether to copy the data of another :class:`.Clifford` or of an array. If
+                ``False``, the new object may share memory with the input.
+
+        Raises:
+            QiskitError: if ``data`` is an :class:`.Operation` that cannot be converted to a
+                Clifford, such as a non-Clifford gate or an :class:`.AnnotatedOperation`, or if it
+                is not a valid Clifford tableau.
+        """
 
         from qiskit.circuit.library import LinearFunction, PermutationGate
 
@@ -184,6 +214,10 @@ class Clifford(BaseOperator, AdjointMixin, Operation):
         elif isinstance(data, (QuantumCircuit, Instruction)):
             num_qubits = data.num_qubits
             self.tableau = Clifford.from_circuit(data).tableau
+
+        # Other operations, such as an AnnotatedOperation, are not supported
+        elif isinstance(data, Operation):
+            raise QiskitError(f"Cannot initialize a Clifford from the operation '{data.name}'.")
 
         # Initialize StabilizerTable directly from the data
         else:

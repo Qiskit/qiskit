@@ -22,7 +22,7 @@ import itertools
 import numpy as np
 from ddt import ddt
 
-from qiskit.circuit import Gate, QuantumCircuit
+from qiskit.circuit import AnnotatedOperation, Gate, InverseModifier, Operation, QuantumCircuit
 from qiskit.circuit.random import random_clifford_circuit
 
 from qiskit.circuit.library import (
@@ -1055,6 +1055,32 @@ class TestCliffordOperators(QiskitTestCase):
             expected = random_clifford(num_qubits, seed=777 + i)
             actual = Clifford.from_operator(expected.to_operator())
             self.assertEqual(expected, actual)
+
+    def test_unsupported_operation_raises(self):
+        """Test that operations that cannot be converted to a Clifford raise a QiskitError."""
+
+        class CustomOperation(Operation):
+            """An operation that is not an instruction."""
+
+            name = "custom"
+            num_qubits = 1
+            num_clbits = 0
+
+        for operation in [AnnotatedOperation(SXGate(), InverseModifier()), CustomOperation()]:
+            circuit = QuantumCircuit(1)
+            circuit.append(operation, [0])
+            gate = Gate("composite", 1, [])
+            gate.definition = circuit
+
+            with self.subTest("operation", name=operation.name):
+                with self.assertRaisesRegex(QiskitError, operation.name):
+                    Clifford(operation)
+            with self.subTest("circuit", name=operation.name):
+                with self.assertRaisesRegex(QiskitError, operation.name):
+                    Clifford(circuit)
+            with self.subTest("gate definition", name=operation.name):
+                with self.assertRaises(QiskitError):
+                    Clifford(gate)
 
     @combine(
         gate=[
