@@ -16,6 +16,7 @@ workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 hashbrown.workspace = true
+num-complex.workspace = true
 pyo3 = { workspace = true, optional = true }
 qiskit-circuit = {workspace = true, features = ["passmanager"]}
 qiskit-mir = {workspace = true, features = ["passmanager"] }

@@ -12,7 +12,7 @@
 
 //! This module contains operations that are used in Pauli-Based Computations.
 
-use std::{f64, fmt};
+use std::{f64, fmt, ops};
 
 ///  Basic Pauli enum
 ///
@@ -178,6 +178,19 @@ impl AngleType {
     pub const fn as_rad(&self) -> f64 {
         self.0 * f64::consts::PI
     }
+
+    /// True if the angle is an integer multiple of [`Self::S_LIKE`].
+    #[inline]
+    pub const fn is_clifford(&self) -> bool {
+        (self.0 * 2.0).fract() == 0.0
+    }
+}
+impl ops::Neg for AngleType {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self(-self.0)
+    }
 }
 
 impl fmt::Display for AngleType {
@@ -217,6 +230,10 @@ impl PauliRotation {
 
     pub fn angle(&self) -> AngleType {
         self.angle
+    }
+    #[inline]
+    pub fn angle_mut(&mut self) -> &mut AngleType {
+        &mut self.angle
     }
 }
 
