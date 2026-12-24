@@ -121,3 +121,32 @@ class TestWrapAngles(QiskitTestCase):
             expected.x(0)
 
         self.assertEqual(res, expected)
+
+    def test_control_flow_uses_physical_qubits(self):
+        """Test that the callback gets physical qubits inside nested control flow."""
+        target = Target(num_qubits=3)
+        target.add_instruction(RZZGate(Parameter("theta")), angle_bounds=[(0, pi / 2)])
+        target.add_instruction(IfElseOp, name="if_else")
+
+        seen = []
+
+        def callback(_angles, qubits):
+            seen.append(tuple(qubits))
+            qc = QuantumCircuit(2)
+            qc.rzz(0.1, 0, 1)
+            return circuit_to_dag(qc)
+
+        inner = QuantumCircuit(2, 1)
+        inner.rzz(-0.4, 0, 1)
+        outer = QuantumCircuit(2, 1)
+        outer.rzz(-0.4, 0, 1)
+        outer.if_test((outer.clbits[0], 0), inner, [1, 0], [0])
+        circuit = QuantumCircuit(3, 1)
+        circuit.rzz(-0.4, 0, 1)
+        circuit.if_test((circuit.clbits[0], 0), outer, [1, 2], [0])
+
+        registry = WrapAngleRegistry()
+        registry.add_wrapper("rzz", callback)
+        WrapAngles(target, registry)(circuit)
+
+        self.assertCountEqual(seen, [(0, 1), (1, 2), (2, 1)])

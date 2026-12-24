@@ -21,19 +21,36 @@ use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
 use qiskit_circuit::operations::{Operation, Param};
 
 #[pyfunction]
-#[pyo3(name = "wrap_angles")]
+#[pyo3(name = "wrap_angles", signature = (dag, target, bounds_registry, qubit_map=None))]
 pub fn py_run_wrap_angles(
     dag: &mut PyDAGCircuit,
     target: &Target,
     bounds_registry: &PyWrapAngleRegistry,
+    qubit_map: Option<Vec<PhysicalQubit>>,
 ) -> PyResult<()> {
-    run_wrap_angles(dag.try_write()?, target, bounds_registry.get_inner())
+    wrap_angles_inner(
+        dag.try_write()?,
+        target,
+        bounds_registry.get_inner(),
+        qubit_map.as_deref(),
+    )
 }
 
 pub fn run_wrap_angles(
     dag: &mut DAGCircuit,
     target: &Target,
     bounds_registry: &WrapAngleRegistry,
+) -> PyResult<()> {
+    wrap_angles_inner(dag, target, bounds_registry, None)
+}
+
+/// Wrap the angles in `dag`. If `dag` is a control-flow block, `qubit_map` gives the physical qubit
+/// of each of its qubits.
+fn wrap_angles_inner(
+    dag: &mut DAGCircuit,
+    target: &Target,
+    bounds_registry: &WrapAngleRegistry,
+    qubit_map: Option<&[PhysicalQubit]>,
 ) -> PyResult<()> {
     if !target.has_angle_bounds() {
         return Ok(());
@@ -64,7 +81,7 @@ pub fn run_wrap_angles(
             let qargs: Vec<_> = dag
                 .get_qargs(inst.qubits)
                 .iter()
-                .map(|x| PhysicalQubit(x.0))
+                .map(|x| qubit_map.map_or(PhysicalQubit(x.0), |map| map[x.index()]))
                 .collect();
             let new_dag =
                 bounds_registry.substitute_angle_bounds(inst.op.name(), &params, &qargs)?;

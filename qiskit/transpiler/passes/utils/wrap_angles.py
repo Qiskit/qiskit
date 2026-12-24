@@ -12,11 +12,13 @@
 
 """Wrap angles pass for respecting target angle bounds."""
 
+import functools
+
 from qiskit.transpiler.basepasses import TransformationPass
 
 from qiskit._accelerate import wrap_angles
 from qiskit._accelerate.angle_bound_registry import WrapAngleRegistry
-from qiskit.transpiler.passes.utils.control_flow import trivial_recurse
+from qiskit.transpiler.passes.utils import control_flow
 
 
 class WrapAngles(TransformationPass):
@@ -104,9 +106,19 @@ class WrapAngles(TransformationPass):
         self.target = target
         self.registry = self.DEFAULT_REGISTRY if registry is None else registry
 
-    @trivial_recurse
     def run(self, dag):
-        wrap_angles.wrap_angles(dag, self.target, self.registry)
+        return self._run(dag, list(range(dag.num_qubits())))
+
+    def _run(self, dag, qubit_map):
+        # `qubit_map` gives the physical qubit of each qubit in `dag`, which can be a block.
+        for node in dag.control_flow_op_nodes():
+            inner_map = [qubit_map[dag.find_bit(q).index] for q in node.qargs]
+            new_op = control_flow.map_blocks(
+                functools.partial(self._run, qubit_map=inner_map), node.op
+            )
+            dag.substitute_node(node, new_op)
+
+        wrap_angles.wrap_angles(dag, self.target, self.registry, qubit_map)
         return dag
 
 

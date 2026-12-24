@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :class:`.WrapAngles` passing the wrong qubits to the functions in a
+    :class:`.WrapAngleRegistry` for gates inside control-flow blocks. The functions now always get the
+    physical qubits.
+
+    Fixed `#17889 <https://github.com/Qiskit/qiskit/issues/17889>`__.
