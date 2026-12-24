@@ -31,6 +31,7 @@ use hashbrown::{HashMap, hash_map::Entry};
 use qiskit_util::IndexMap;
 use smallvec::SmallVec;
 
+use rustworkx_core::coloring::two_color;
 use rustworkx_core::petgraph::data::Create;
 use rustworkx_core::petgraph::graph::IndexType;
 use rustworkx_core::petgraph::visit::{
@@ -908,16 +909,8 @@ where
         let haystack = reorder_nodes::<H, HG>(self.haystack, &haystack_reorder);
 
         // Fast-path short circuits.
-        let possible = match self.problem {
-            Problem::Exact => {
-                needle.node_count() == haystack.node_count()
-                    && needle.edge_count() == haystack.edge_count()
-            }
-            Problem::InducedSubgraph | Problem::Subgraph => {
-                needle.node_count() <= haystack.node_count()
-                    && needle.edge_count() <= haystack.edge_count()
-            }
-        };
+        let possible = subgraph_isomorphism_possible(self.needle, self.haystack, self.problem);
+
         // The stack typically will need to grow to account to store a "haystack" frame for each
         // node in the needle graph in a success path (and it's shorter in the failure path).
         let loop_stack = if possible {
@@ -956,6 +949,71 @@ where
             call_limit: self.call_limit,
         }
     }
+}
+
+/// Check necessary conditions for `needle` to be isomorphic to a subgraph of `haystack`.
+///
+/// Return `false` only if no subgraph or induced-subgraph isomorphism can exist.  A `true` result
+/// does not mean that an isomorphism exists.  The conditions are degree-sequence domination and
+/// bipartedness.
+fn subgraph_isomorphism_possible<N, H>(needle: N, haystack: H, problem: Problem) -> bool
+where
+    N: alias::IntoVf2Graph,
+    H: alias::IntoVf2Graph,
+{
+    match problem {
+        Problem::Exact => {
+            needle.node_count() == haystack.node_count()
+                && needle.edge_count() == haystack.edge_count()
+        }
+        Problem::InducedSubgraph | Problem::Subgraph => {
+            if needle.node_count() > haystack.node_count()
+                || needle.edge_count() > haystack.edge_count()
+            {
+                return false;
+            }
+
+            // Degree-sequence domination: the i-th largest needle degree must not exceed the
+            // i-th largest haystack degree.  Edge direction is ignored.
+            let needle_degrees = sorted_degrees(needle);
+            let haystack_degrees = sorted_degrees(haystack);
+            let dominated = needle_degrees
+                .iter()
+                .zip(&haystack_degrees)
+                .all(|(needle_degree, haystack_degree)| needle_degree <= haystack_degree);
+            if !dominated {
+                return false;
+            }
+
+            // Bipartiteness: a subgraph of a bipartite graph is bipartite.
+            two_color(haystack).is_none() || two_color(needle).is_some()
+        }
+    }
+}
+
+/// Return the numbers of distinct neighbors of each node in `graph`, sorted in decreasing order.
+///
+/// Edge directions, self-loops and parallel edges are ignored.
+fn sorted_degrees<G>(graph: G) -> Vec<usize>
+where
+    G: alias::IntoVf2Graph,
+{
+    let mut degrees = graph
+        .node_identifiers()
+        .map(|node| {
+            let index = graph.to_index(node);
+            graph
+                .neighbors_directed(node, Outgoing)
+                .chain(graph.neighbors_directed(node, Incoming))
+                .map(|neighbor| graph.to_index(neighbor))
+                .filter(|&neighbor| neighbor != index)
+                .collect::<hashbrown::HashSet<_>>()
+                .len()
+        })
+        .collect::<Vec<_>>();
+
+    degrees.sort_unstable_by(|a, b| b.cmp(a));
+    degrees
 }
 
 struct State<G: GraphBase, OtherId> {
@@ -1896,6 +1954,92 @@ where
                     break;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use rustworkx_core::generators::{cycle_graph, grid_graph, heavy_hex_graph};
+    use rustworkx_core::petgraph::graph::DiGraph;
+
+    use super::*;
+
+    /// The problems that run the fast-path structural checks.
+    const SUBGRAPH_PROBLEMS: [Problem; 2] = [Problem::Subgraph, Problem::InducedSubgraph];
+
+    fn bidirectional_grid(rows: usize, cols: usize) -> DiGraph<(), ()> {
+        grid_graph(Some(rows), Some(cols), None, || (), || (), true)
+            .expect("the grid dimensions are given")
+    }
+
+    fn bidirectional_heavy_hex(d: usize) -> DiGraph<(), ()> {
+        heavy_hex_graph(d, || (), || (), true).expect("the code distance is odd")
+    }
+
+    fn directed_cycle(num_nodes: usize) -> DiGraph<(), ()> {
+        cycle_graph(Some(num_nodes), None, || (), || (), false)
+            .expect("the number of nodes is given")
+    }
+
+    /// Return whether the fast-path checks rejected the problem before the search started.
+    fn rejected_early(
+        needle: &DiGraph<(), ()>,
+        haystack: &DiGraph<(), ()>,
+        problem: Problem,
+    ) -> bool {
+        Vf2::new(needle, haystack, problem)
+            .into_iter()
+            .loop_stack
+            .is_empty()
+    }
+
+    #[test]
+    fn reject_odd_cycle_in_bipartite_grid() {
+        let haystack = bidirectional_grid(5, 5);
+        let triangle = directed_cycle(3);
+        let heptagon = directed_cycle(7);
+        let mixed_triangle = DiGraph::<(), ()>::from_edges([(0, 1), (1, 0), (2, 1), (0, 2)]);
+        for problem in SUBGRAPH_PROBLEMS {
+            assert!(rejected_early(&triangle, &haystack, problem));
+            assert!(rejected_early(&heptagon, &haystack, problem));
+            assert!(rejected_early(&mixed_triangle, &haystack, problem));
+        }
+    }
+
+    #[test]
+    fn reject_odd_cycle_in_heavy_hex() {
+        let haystack = bidirectional_heavy_hex(3);
+        let ring = directed_cycle(9);
+        for problem in SUBGRAPH_PROBLEMS {
+            assert!(rejected_early(&ring, &haystack, problem));
+        }
+    }
+
+    #[test]
+    fn reject_dominating_degrees_in_grid() {
+        // haystack has 9 nodes of degree 4, 12 nodes of degree 3, and 4 nodes of degree 2.
+        let haystack = bidirectional_grid(5, 5);
+        // big_star has 1 node with degree 5.
+        let big_star = DiGraph::<(), ()>::from_edges([(0, 1), (2, 0), (0, 3), (4, 0), (0, 5)]);
+        // A 4-regular bipartite graph on 10 nodes, which needs 10 nodes of degree 4.
+        let regular = DiGraph::<(), ()>::from_edges((0..5).flat_map(|left| {
+            (0..5)
+                .filter(move |right| *right != left)
+                .map(move |right| (left, 5 + right))
+        }));
+        for problem in SUBGRAPH_PROBLEMS {
+            assert!(rejected_early(&big_star, &haystack, problem));
+            assert!(rejected_early(&regular, &haystack, problem));
+        }
+    }
+
+    #[test]
+    fn reject_dominating_degrees_in_heavy_hex() {
+        let haystack = bidirectional_heavy_hex(3);
+        let mixed_star = DiGraph::<(), ()>::from_edges([(0, 1), (0, 2), (3, 0), (4, 0)]);
+        for problem in SUBGRAPH_PROBLEMS {
+            assert!(rejected_early(&mixed_star, &haystack, problem));
         }
     }
 }
