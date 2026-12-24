@@ -99,7 +99,8 @@ static int test_obs_new_boundary_exceeds_num_bits(void) {
     uint32_t indices[1] = {0};
     size_t boundaries[3] = {0, 2, 1};
 
-    QkObs *obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, boundaries);
+    QkObs *obs =
+        qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, boundaries);
     if (obs != NULL) {
         qk_obs_free(obs);
         return EqualityError;
