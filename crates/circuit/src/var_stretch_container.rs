@@ -282,8 +282,8 @@ impl VarStretchContainer {
         }
     }
 
-    /// Returns the scope of the specified [expr::Var], or None if the variable does not exist in the container.
-    pub fn var_scope(&self, var: &expr::Var) -> Option<VarType> {
+    /// Returns the scope type of the specified [expr::Var], or None if the variable does not exist in the container.
+    pub fn var_scope_type(&self, var: &expr::Var) -> Option<VarType> {
         let expr::Var::Standalone { name, .. } = var else {
             return None;
         };
@@ -295,8 +295,8 @@ impl VarStretchContainer {
         }
     }
 
-    /// Returns the scope of the specified [expr::Stretch], or None if the stretch does not exist in the container.
-    pub fn stretch_scope(&self, stretch: &expr::Stretch) -> Option<StretchType> {
+    /// Returns the scope type of the specified [expr::Stretch], or None if the stretch does not exist in the container.
+    pub fn stretch_scope_type(&self, stretch: &expr::Stretch) -> Option<StretchType> {
         match self.identifier_info.get(&stretch.name) {
             Some(IdentifierInfo::Stretch(info))
                 if self.stretches.get(info.stretch) == Some(stretch) =>
@@ -764,14 +764,14 @@ mod test {
         container.add_var(a.clone(), VarType::Input)?;
         container.add_stretch(new_stretch("s"), StretchType::Declare)?;
 
-        assert_eq!(container.var_scope(&a), Some(VarType::Input));
+        assert_eq!(container.var_scope_type(&a), Some(VarType::Input));
         // Not in the container: same name, a stretch's name, and a clbit var
-        assert_eq!(container.var_scope(&new_var("a")), None);
-        assert_eq!(container.var_scope(&new_var("s")), None);
+        assert_eq!(container.var_scope_type(&new_var("a")), None);
+        assert_eq!(container.var_scope_type(&new_var("s")), None);
         let bit = expr::Var::Bit {
             bit: ShareableClbit::new_anonymous(),
         };
-        assert_eq!(container.var_scope(&bit), None);
+        assert_eq!(container.var_scope_type(&bit), None);
         Ok(())
     }
 
@@ -782,10 +782,10 @@ mod test {
         container.add_stretch(s.clone(), StretchType::Declare)?;
         container.add_var(new_var("a"), VarType::Input)?;
 
-        assert_eq!(container.stretch_scope(&s), Some(StretchType::Declare));
+        assert_eq!(container.stretch_scope_type(&s), Some(StretchType::Declare));
         // Not in the container: same name, and a var's name
-        assert_eq!(container.stretch_scope(&new_stretch("s")), None);
-        assert_eq!(container.stretch_scope(&new_stretch("a")), None);
+        assert_eq!(container.stretch_scope_type(&new_stretch("s")), None);
+        assert_eq!(container.stretch_scope_type(&new_stretch("a")), None);
         Ok(())
     }
 

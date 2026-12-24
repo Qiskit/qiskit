@@ -4429,7 +4429,7 @@ pub unsafe extern "C" fn qk_circuit_num_vars(circuit: *const CircuitData) -> u32
     let circuit = unsafe { &*circuit };
 
     u32::try_from(circuit.vars_stretches_view().vars().len())
-        .expect("circuit must not hold more than u32::MAX variables")
+        .expect("var capacity cannot exceed u32::MAX + 1 in VarStretchContainer")
 }
 
 /// @ingroup QkCircuit
@@ -4462,7 +4462,7 @@ pub unsafe extern "C" fn qk_circuit_num_stretches(circuit: *const CircuitData) -
     let circuit = unsafe { &*circuit };
 
     u32::try_from(circuit.vars_stretches_view().stretches().len())
-        .expect("circuit must not hold more than u32::MAX stretches")
+        .expect("stretch capacity cannot exceed u32::MAX + 1 in VarStretchContainer")
 }
 
 /// @ingroup QkCircuit
@@ -4592,7 +4592,7 @@ pub unsafe extern "C" fn qk_circuit_var_scope(
 
     circuit
         .vars_stretches_view()
-        .var_scope(var)
+        .var_scope_type(var)
         .map_or(CVarScope::Unknown, Into::into)
 }
 
@@ -4633,7 +4633,7 @@ pub unsafe extern "C" fn qk_circuit_stretch_scope(
 
     circuit
         .vars_stretches_view()
-        .stretch_scope(stretch)
+        .stretch_scope_type(stretch)
         .map_or(CStretchScope::Unknown, Into::into)
 }
 
