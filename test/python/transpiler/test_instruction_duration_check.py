@@ -14,6 +14,7 @@
 """Test the InstructionDurationCheck pass"""
 
 from qiskit import QuantumCircuit
+from qiskit.circuit import Parameter
 from qiskit.transpiler.passes import InstructionDurationCheck
 from test import QiskitTestCase
 from ddt import ddt, data, unpack
@@ -36,3 +37,14 @@ class TestInstructionDurationCheck(QiskitTestCase):
         check = InstructionDurationCheck(acquire_alignment, pulse_alignment)
         check(qc)
         self.assertEqual(check.property_set["reschedule_required"], expected)
+
+    def test_bound_delay_duration(self):
+        """An aligned delay in dt remains aligned after parameter binding."""
+        theta = Parameter("theta")
+        qc = QuantumCircuit(1)
+        qc.delay(theta, 0, unit="dt")
+        bound = qc.assign_parameters({theta: 32})
+
+        check = InstructionDurationCheck(acquire_alignment=16, pulse_alignment=16)
+        check(bound)
+        self.assertFalse(check.property_set["reschedule_required"])

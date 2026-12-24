@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed a bug where :class:`~qiskit.transpiler.passes.InstructionDurationCheck`
+    rejected integer delays in ``dt`` after parameter binding.
