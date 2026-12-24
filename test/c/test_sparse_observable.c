@@ -83,6 +83,24 @@ static int test_obs_new_null_pointers(void) {
     return Ok;
 }
 
+static int test_obs_new_boundary_exceeds_num_bits(void) {
+    uint32_t num_qubits = 2;
+    uint64_t num_terms = 2;
+    uint64_t num_bits = 1;
+
+    QkComplex64 coeffs[2] = {{1.0, 0.0}, {1.0, 0.0}};
+    QkBitTerm bit_terms[1] = {QkBitTerm_X};
+    uint32_t indices[1] = {0};
+    size_t boundaries[3] = {0, 2, 1};
+
+    QkObs *obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    return Ok;
+}
 
 /**
  * Test the with_capacity constructor.
@@ -1120,6 +1138,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_zero);
     num_failed += RUN_TEST(test_identity);
     num_failed += RUN_TEST(test_obs_new_null_pointers);
+    num_failed += RUN_TEST(test_obs_new_boundary_exceeds_num_bits);
     num_failed += RUN_TEST(test_with_capacity);
     num_failed += RUN_TEST(test_add);
     num_failed += RUN_TEST(test_add_inplace);
