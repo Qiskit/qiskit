@@ -1,0 +1,36 @@
+---
+
+name: Zizmor
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version to test.
+        type: string
+        required: true
+      runner:
+        description: Runner image to use.
+        type: string
+        required: true
+
+jobs:
+  zizmor:
+    name: Run zizmor
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade tox
+
+      - name: Run zizmor
+        run: tox -e zizmor -- --format=github
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
