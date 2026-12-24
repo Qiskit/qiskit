@@ -224,6 +224,10 @@ pub unsafe extern "C" fn qk_obs_new(
         return std::ptr::null_mut();
     };
 
+    if boundaries.iter().any(|&boundary| boundary > num_bits) {
+        return std::ptr::null_mut();
+    }
+
     SparseObservable::new(num_qubits, coeffs, bit_terms, indices, boundaries)
         .map(SparseObservable::into_leaked)
         .unwrap_or(::std::ptr::null_mut())
