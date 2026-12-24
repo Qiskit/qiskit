@@ -13,11 +13,7 @@
 //! Definition of Instruction and InstructionList used in Qiskit Middle IR.
 
 use crate::line_graph;
-use crate::ops::{
-    MirCustomOp, MirOp,
-    MirOp::{BoolNot, PauliMeasure, PauliRotation},
-    pbc::PauliString,
-};
+use crate::ops::{MirCustomOp, MirOp, pbc::PauliString};
 use crate::qid::{Qid, QidList, table::ResourceTable};
 use crate::symbol_table::{SymbolId, SymbolIdList, SymbolTable, SymbolType};
 use std::fmt;
@@ -112,37 +108,31 @@ impl MirInstruction {
 
         // Perform op-specific verification
         match &self.op {
-            PauliRotation(pauli_rotation) => {
+            MirOp::PauliRotation(pauli_rotation) => {
                 self.verify_pauli_op(pauli_rotation.paulis(), resource_table, 0)?;
             }
-            PauliMeasure(pauli_measure) => {
+            MirOp::PauliMeasure(pauli_measure) => {
                 self.verify_pauli_op(pauli_measure.paulis(), resource_table, 1)?;
+            }
+            MirOp::PauliProjection(proj) => {
+                self.verify_pauli_op(proj.paulis(), resource_table, 0)?;
             }
             MirOp::CustomOperation(custom_op) => {
                 self.verify_custom_op(custom_op.as_ref(), resource_table, symbol_table)?;
             }
-            BoolNot => {
+            MirOp::BoolNot => {
                 self.verify_bool_not(symbol_table)?;
             }
         }
         Ok(())
     }
 
-    /// Perform verification on the
-    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) and
-    /// [PauliRotation](crate::ops::pbc::PauliRotation) operations.
+    /// Perform verification on the Pauli-like operations.
     ///
-    /// For [PauliMeasure](crate::ops::pbc::PauliMeasure) and
-    /// [PauliRotation](crate::ops::pbc::PauliRotation) operations, the width of
-    /// the [`Qid`]s on the instruction must match the number of
-    /// [Pauli](crate::ops::pbc::Pauli)s in the provided [`PauliString`] on the
-    /// operation. This also prevents any [`Qid`] from having an
-    /// [`BitLayout::Abstract`] layout (i.e., the [`Qid`] must have a known
-    /// width).
+    /// All qids must have a bitwidth, and the sum of the bitwidths must be equal to the length of
+    /// the Pauli string.
     ///
-    /// Pauli operations must have no arguments.
-    /// [PauliRotation](crate::ops::pbc::PauliRotation) must have no returns, while
-    /// [PauliMeasure](crate::ops::pbc::PauliMeasure) must have exactly one return.
+    /// Only measurements have a return, which is a `Bool`.  Nothing has arguments.
     fn verify_pauli_op(
         &self,
         paulis: &PauliString,
@@ -315,7 +305,9 @@ impl MirInstructionIndex {
 mod tests {
     use super::*;
     use crate::mir::Mir;
-    use crate::ops::pbc::{AngleType, Pauli, PauliMeasure, PauliRotation, PauliString};
+    use crate::ops::pbc::{
+        AngleType, Pauli, PauliMeasure, PauliProjection, PauliRotation, PauliString,
+    };
     use crate::qid::{BitLayout, Qid, QidInfo, QidSpace};
     use crate::symbol_table::{Symbol, SymbolTable, SymbolType};
 
@@ -648,6 +640,7 @@ mod tests {
             .unwrap();
         let rotation = create_pauli_rotation_op(Pauli::X, 1, 0.5);
         let measure = MirOp::PauliMeasure(PauliMeasure::new(PauliString::new(vec![Pauli::Z])));
+        let proj = MirOp::PauliProjection(PauliProjection::new(PauliString::new(vec![Pauli::Z])));
 
         for (op, args, returns) in [
             (&rotation, 1, 0),
@@ -655,6 +648,8 @@ mod tests {
             (&measure, 1, 1),
             (&measure, 0, 2),
             (&measure, 0, 0),
+            (&proj, 0, 1),
+            (&proj, 1, 0),
         ] {
             let instr = MirInstruction {
                 op: op.clone(),
