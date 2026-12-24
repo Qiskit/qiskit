@@ -298,7 +298,7 @@ pub mod circuit {
         dag_circuit::{PyBitLocations, PyDAGCircuit},
         dag_node::{DAGInNode, DAGNode, DAGOpNode, DAGOutNode},
         duration::Duration,
-        operations::{ControlFlowType, StandardGate, StandardInstructionType},
+        operations::{ControlFlowType, PyCustomOperation, StandardGate, StandardInstructionType},
         parameter::parameter_expression::{
             OPReplay, OpCode, PyParameter, PyParameterExpression, PyParameterVector,
             PyParameterVectorElement,

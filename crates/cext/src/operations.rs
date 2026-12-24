@@ -611,6 +611,11 @@ pub unsafe extern "C" fn qk_custom_operation_free(data: *mut BoxedCustomOperatio
 /// | ``clone``            | `const void *`                 | `void *`      | ``QkCustomOpSlot_Clone``           |    No    |     pointer alias   |
 /// | ``delete``           | `void *`                       | `void`        | ``QkCustomOpSlot_Delete``          |    No    |       no-op         |
 ///
+/// A unitary operation must have a matrix, but the C API has no slot for a matrix yet.
+/// A custom operation whose ``is_unitary`` slot returns ``true`` (the default) therefore
+/// has no matrix, and any request for its matrix fails. Until matrix support is added, give
+/// each unitary operation a ``definition`` slot so that the transpiler can synthesize it.
+///
 /// Each function will be seen as a `void` pointer to Rust and will be transmuted
 /// to a function pointer of the correct signature.
 ///
