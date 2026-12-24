@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed a bug in :class:`.DAGCircuit` and ``CircuitData`` that caused empty
+    copies to retain block reference counts. After a pass such as
+    :class:`.ElidePermutations` rebuilt the circuit, :meth:`.DAGCircuit.num_blocks`
+    could still count a block after the last operation that referenced it was removed.
