@@ -15,10 +15,12 @@
 from qiskit.circuit import Delay, Duration
 from qiskit.circuit.classical import expr
 from qiskit.circuit.duration import duration_in_dt
+from qiskit.converters import circuit_to_dag
 from qiskit.dagcircuit import DAGCircuit
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.exceptions import TranspilerError
 from qiskit.transpiler.instruction_durations import InstructionDurations
+from qiskit.transpiler.passes.utils import control_flow
 from qiskit.transpiler.target import Target
 from qiskit.utils import apply_prefix
 
@@ -73,52 +75,14 @@ class TimeUnitConversion(TransformationPass):
         if self._durations_provided:
             inst_durations.update(self.inst_durations, getattr(self.inst_durations, "dt", None))
 
-        # The float-value converted units for delay expressions, either all in 'dt'
-        # or all in seconds.
-        expression_durations = {}
-
-        # Choose unit
-        has_dt = False
-        has_si = False
-
-        # We _always_ need to traverse duration expressions to convert them to
-        # a float. But we also use the opportunity to note if they intermix cycles
-        # and wall-time, in case we don't have a `dt` to use to unify all instruction
-        # durations.
-        for node in dag.op_nodes(op=Delay):
-            if isinstance(node.op.duration, expr.Expr):
-                if any(
-                    isinstance(x, expr.Stretch) for x in expr.iter_identifiers(node.op.duration)
-                ):
-                    # If any of the delays use a stretch expression, we can't run scheduling
-                    # passes anyway, so we bail out. In theory, we _could_ still traverse
-                    # through the stretch expression and replace any Duration value nodes it may
-                    # contain with ones of the same units, but it'd be complex and probably useless.
-                    self.property_set["time_unit"] = "stretch"
-                    return dag
-
-                visitor = _EvalDurationImpl(inst_durations.dt)
-                duration = node.op.duration.accept(visitor)
-                if visitor.in_cycles():
-                    has_dt = True
-                    # We need to round in case the expression evaluated to a non-integral 'dt'.
-                    duration = duration_in_dt(duration, 1.0)
-                else:
-                    has_si = True
-                if duration < 0:
-                    raise TranspilerError(
-                        f"Expression '{node.op.duration}' resolves to a negative duration!"
-                    )
-                expression_durations[node._node_id] = duration
-            elif node.op.unit == "dt":
-                has_dt = True
-            else:
-                has_si = True
-            if inst_durations.dt is None and has_dt and has_si:
-                raise TranspilerError(
-                    "Fail to unify time units in delays. SI units "
-                    "and dt unit must not be mixed when dt is not supplied."
-                )
+        has_stretch, has_dt, has_si = self._inspect_delays(dag, inst_durations.dt)
+        if has_stretch:
+            # If any of the delays use a stretch expression, we can't run scheduling
+            # passes anyway, so we bail out. In theory, we _could_ still traverse
+            # through the stretch expression and replace any Duration value nodes it may
+            # contain with ones of the same units, but it'd be complex and probably useless.
+            self.property_set["time_unit"] = "stretch"
+            return dag
 
         if inst_durations.dt is None:
             # Check what units are used in other instructions: dt or SI or mixed
@@ -140,17 +104,87 @@ class TimeUnitConversion(TransformationPass):
         else:
             time_unit = "dt"
 
-        # Make instructions with local durations consistent.
+        self._convert_delays(dag, inst_durations, time_unit)
+
+        self.property_set["time_unit"] = time_unit
+        return dag
+
+    def _inspect_delays(self, dag: DAGCircuit, dt: float | None) -> tuple[bool, bool, bool]:
+        """Inspect delays in ``dag`` and nested control-flow blocks to classify time units."""
+        has_dt = False
+        has_si = False
+
+        # We _always_ need to traverse duration expressions to validate them and note if they
+        # intermix cycles and wall-time, in case we don't have a `dt` to unify durations.
+        for node in dag.op_nodes(op=Delay):
+            if isinstance(node.op.duration, expr.Expr):
+                if any(
+                    isinstance(x, expr.Stretch) for x in expr.iter_identifiers(node.op.duration)
+                ):
+                    return True, has_dt, has_si
+
+                visitor = _EvalDurationImpl(dt)
+                duration = node.op.duration.accept(visitor)
+                if visitor.in_cycles():
+                    has_dt = True
+                else:
+                    has_si = True
+                if duration < 0:
+                    raise TranspilerError(
+                        f"Expression '{node.op.duration}' resolves to a negative duration!"
+                    )
+            elif node.op.unit == "dt":
+                has_dt = True
+            else:
+                has_si = True
+            if dt is None and has_dt and has_si:
+                raise TranspilerError(
+                    "Fail to unify time units in delays. SI units "
+                    "and dt unit must not be mixed when dt is not supplied."
+                )
+
+        for node in dag.control_flow_op_nodes():
+            for block in node.op.blocks:
+                block_stretch, block_dt, block_si = self._inspect_delays(circuit_to_dag(block), dt)
+                has_dt = has_dt or block_dt
+                has_si = has_si or block_si
+                if block_stretch:
+                    return True, has_dt, has_si
+                if dt is None and has_dt and has_si:
+                    raise TranspilerError(
+                        "Fail to unify time units in delays. SI units "
+                        "and dt unit must not be mixed when dt is not supplied."
+                    )
+
+        return False, has_dt, has_si
+
+    def _convert_delays(
+        self, dag: DAGCircuit, inst_durations: InstructionDurations, time_unit: str
+    ) -> DAGCircuit:
+        """Convert delays in ``dag`` and recursively inside its control-flow blocks."""
         for node in dag.op_nodes(Delay):
             op = node.op.to_mutable()
-            if node._node_id in expression_durations:
-                op.duration = expression_durations[node._node_id]
+            if isinstance(op.duration, expr.Expr):
+                visitor = _EvalDurationImpl(inst_durations.dt)
+                duration = op.duration.accept(visitor)
+                if visitor.in_cycles():
+                    # Round in case the expression evaluated to a non-integral 'dt'.
+                    duration = duration_in_dt(duration, 1.0)
+                op.duration = duration
             else:
                 op.duration = inst_durations._convert_unit(op.duration, op.unit, time_unit)
             op.unit = time_unit
             dag.substitute_node(node, op)
 
-        self.property_set["time_unit"] = time_unit
+        for node in dag.control_flow_op_nodes():
+            dag.substitute_node(
+                node,
+                control_flow.map_blocks(
+                    lambda block: self._convert_delays(block, inst_durations, time_unit),
+                    node.op,
+                ),
+            )
+
         return dag
 
     @staticmethod

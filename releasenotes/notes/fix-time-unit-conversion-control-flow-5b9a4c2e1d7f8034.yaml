@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :class:`.TimeUnitConversion` so delays (including duration expressions,
+    ``Stretch`` identifiers, and mixed ``dt``/SI unit validation) inside
+    control-flow blocks such as :class:`.IfElseOp`, :class:`.ForLoopOp`,
+    :class:`.SwitchCaseOp`, :class:`.WhileLoopOp`, and :class:`.BoxOp` are
+    inspected and converted recursively.
+    Fixes `#17812 <https://github.com/Qiskit/qiskit/issues/17812>`__.
