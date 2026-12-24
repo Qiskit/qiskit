@@ -1488,6 +1488,24 @@ class TestSparsePauliOpMethods(QiskitTestCase):
         with self.subTest(msg="after partial binding"):
             self.assertEqual(ParameterView([x]), op.parameters)
 
+    def test_parameter_order(self):
+        """Test that parameter order matches the same order as in QuantumCircuit."""
+        vector = ParameterVector("x", 12)
+        parameters = [Parameter("x_2"), vector[10], Parameter("x"), vector[2], Parameter("x_10")]
+        op = SparsePauliOp(["X"] * len(parameters), coeffs=parameters)
+
+        # QuantumCircuit sorts parameters by (name, vector_index, uuid)
+        # The SparsePauliOp convention should be the same
+        circuit = QuantumCircuit(1)
+        for parameter in parameters:
+            circuit.rx(parameter, 0)
+
+        expected = [parameters[2], vector[2], vector[10], parameters[4], parameters[0]]
+        self.assertEqual(list(circuit.parameters), expected)
+        self.assertEqual(list(op.parameters), expected)
+        bound = op.assign_parameters([1, 2, 3, 4, 5])
+        np.testing.assert_allclose(bound.coeffs, [5, 3, 1, 2, 4])
+
     def test_assign_parameters(self):
         """Test assign parameters."""
         x, y = Parameter("x"), Parameter("y")
