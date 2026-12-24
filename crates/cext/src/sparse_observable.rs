@@ -30,19 +30,22 @@ use qiskit_quantum_info::sparse_observable::{
 ///
 /// # Safety
 ///
-/// * ``bit_terms`` must be a non-null, aligned pointer to ``len`` elements of type ``QkBitTerm``.
-/// * ``indices`` must be a non-null, aligned pointer to ``len`` elements of type ``uint32_t``.
+/// If ``len`` is nonzero, each non-null, aligned pointer must be valid for reads of
+/// ``len`` initialized elements of the corresponding type.
+/// All elements of ``bit_terms`` must be valid ``QkBitTerm`` values.
+///
+/// If ``len`` is zero, neither pointer is dereferenced.
 #[repr(C)]
 pub struct CSparseTerm {
     /// The coefficient of the observable term.
     coeff: Complex64,
     /// Length of the ``bit_terms`` and ``indices`` arrays.
     len: usize,
-    /// An aligned pointer to ``len`` elements of type ``QkBitTerm``.  This can be ``NULL`` if and
-    /// only if ``len`` is 0.
+    /// A pointer to ``len`` elements of type ``QkBitTerm``.
+    /// This pointer may be ``NULL`` if ``len`` is zero.
     bit_terms: *mut BitTerm,
-    /// An aligned pointer to ``len`` elements of type ``uint32_t``.  This can be ``NULL`` if and
-    /// only if ``len`` is 0.
+    /// A pointer to ``len`` elements of type ``uint32_t``.
+    /// This pointer may be ``NULL`` if ``len`` is zero.
     indices: *mut u32,
     /// The number of qubits the observable term is defined on.
     num_qubits: u32,
@@ -140,7 +143,6 @@ pub extern "C" fn qk_obs_with_capacity(
 
     SparseObservable::with_capacity(num_qubits, num_terms, num_bit_terms).into_leaked()
 }
-
 
 /// @ingroup QkObs
 /// Construct a new observable from raw data.
@@ -1166,7 +1168,7 @@ pub unsafe extern "C" fn qk_str_free(string: *mut c_char) {
 ///
 /// @return A pointer to a nul-terminated char array of the string representation for ``term``.
 ///     Returns ``NULL`` if ``len`` is nonzero and either ``bit_terms`` or ``indices``
-///     is null or incorrectly aligned.`
+///     is null or incorrectly aligned.
 ///
 /// # Example
 /// ```c
