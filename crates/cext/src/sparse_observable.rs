@@ -119,8 +119,26 @@ pub extern "C" fn qk_obs_with_capacity(
     num_terms: usize,
     num_bit_terms: usize,
 ) -> *mut SparseObservable {
+    let Some(num_boundaries) = num_terms.checked_add(1) else {
+        return std::ptr::null_mut();
+    };
+
+    let max_coeffs = isize::MAX as usize / core::mem::size_of::<Complex64>();
+    let max_bit_terms = isize::MAX as usize / core::mem::size_of::<BitTerm>();
+    let max_indices = isize::MAX as usize / core::mem::size_of::<u32>();
+    let max_boundaries = isize::MAX as usize / core::mem::size_of::<usize>();
+
+    if num_terms > max_coeffs
+        || num_bit_terms > max_bit_terms
+        || num_bit_terms > max_indices
+        || num_boundaries > max_boundaries
+    {
+        return std::ptr::null_mut();
+    }
+
     SparseObservable::with_capacity(num_qubits, num_terms, num_bit_terms).into_leaked()
 }
+
 
 /// @ingroup QkObs
 /// Construct a new observable from raw data.
