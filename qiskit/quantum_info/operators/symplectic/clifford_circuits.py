@@ -273,7 +273,7 @@ def _prepend_operation(clifford, operation, qargs=None):
     from qiskit.quantum_info import Clifford
 
     if isinstance(gate, Clifford):
-        composed_clifford = clifford.dot(gate, qargs=qargs, front=False)
+        composed_clifford = clifford.dot(gate, qargs=qargs)
         clifford.tableau = composed_clifford.tableau
         return clifford
 
@@ -281,7 +281,7 @@ def _prepend_operation(clifford, operation, qargs=None):
 
     if isinstance(gate, LinearFunction):
         gate_as_clifford = Clifford.from_linear_function(gate)
-        composed_clifford = clifford.dot(gate_as_clifford, qargs=qargs, front=False)
+        composed_clifford = clifford.dot(gate_as_clifford, qargs=qargs)
         clifford.tableau = composed_clifford.tableau
         return clifford
 
@@ -289,7 +289,7 @@ def _prepend_operation(clifford, operation, qargs=None):
 
     if isinstance(gate, PermutationGate):
         gate_as_clifford = Clifford.from_permutation(gate)
-        composed_clifford = clifford.dot(gate_as_clifford, qargs=qargs, front=False)
+        composed_clifford = clifford.dot(gate_as_clifford, qargs=qargs)
         clifford.tableau = composed_clifford.tableau
         return clifford
 

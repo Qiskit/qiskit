@@ -5,3 +5,7 @@ fixes:
     return a wrong result for a :class:`.QuantumCircuit` that contains a composite gate, or for a
     gate whose definition contains one. The gates inside the composite gate were applied in the
     reverse order.
+  - |
+    Fixed :meth:`.Clifford.compose` with ``front=True`` and :meth:`.Clifford.dot` raising an error
+    for a :class:`.QuantumCircuit` that contains a :class:`.Clifford`, a :class:`.LinearFunction`
+    or a :class:`.PermutationGate`.

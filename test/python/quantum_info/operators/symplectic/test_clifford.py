@@ -893,6 +893,25 @@ class TestCliffordOperators(QiskitTestCase):
                     self.assertEqual(cliff.dot(data), value)
             self.assertEqual(circuit, original)
 
+    def test_compose_front_clifford_operations(self):
+        """Test compose with front=True with circuits that contain a Clifford, a LinearFunction
+        or a PermutationGate"""
+        cliff = random_clifford(3, seed=1234)
+        operations = [
+            random_clifford(2, seed=5678),
+            LinearFunction([[1, 1], [0, 1]]),
+            PermutationGate([1, 0]),
+        ]
+        for operation in operations:
+            with self.subTest(name=operation.name):
+                circuit = QuantumCircuit(3)
+                circuit.h(0)
+                circuit.append(operation, [2, 0])
+                circuit.s(2)
+                target = cliff.to_matrix() @ Operator(circuit).data
+                value = cliff.compose(circuit, front=True)
+                self.assertTrue(matrix_equal(value.to_matrix(), target, ignore_phase=True))
+
     @combine(num_qubits=[2, 3])
     def test_compose_front_random_composite_gates(self, num_qubits):
         """Test compose with front=True with random circuits made of composite gates"""
