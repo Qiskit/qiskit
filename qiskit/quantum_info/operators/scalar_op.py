@@ -141,7 +141,9 @@ class ScalarOp(LinearOp):
             ScalarOp: the ``coeff ** n`` ScalarOp.
         """
         ret = self.copy()
-        ret._coeff = self.coeff**n
+        # Use Python scalar power semantics for negative real coefficients.
+        coeff = self.coeff.item() if isinstance(self.coeff, np.generic) else self.coeff
+        ret._coeff = coeff**n
         return ret
 
     def tensor(self, other: ScalarOp) -> ScalarOp:
