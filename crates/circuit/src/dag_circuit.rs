@@ -1965,6 +1965,9 @@ impl PyDAGCircuit {
                 (OperationRef::PyCustom(left), OperationRef::PyCustom(right)) => {
                     Python::attach(|py| left.ob.bind(py).eq(&right.ob))
                 }
+                (OperationRef::CustomOperation(left), OperationRef::CustomOperation(right)) => {
+                    Ok(left == right)
+                }
                 _ => Ok(false),
             }
         };
@@ -8680,6 +8683,21 @@ fn eq_inner(
                         ] => Ok((op_a == op_b) && check_args()),
                         [OperationRef::Store(store_a), OperationRef::Store(store_b)] => {
                             Ok(store_a == store_b)
+                        }
+                        [
+                            OperationRef::CustomOperation(op1),
+                            OperationRef::CustomOperation(op2),
+                        ] => {
+                            let (params1, params2) = (inst1.params_view(), inst2.params_view());
+                            if op1 != op2 || params1.len() != params2.len() || !check_args() {
+                                return Ok(false);
+                            }
+                            for (a, b) in params1.iter().zip(params2) {
+                                if !a.is_close(b, 1e-10)? {
+                                    return Ok(false);
+                                }
+                            }
+                            Ok(true)
                         }
                         _ => Ok(false),
                     }
