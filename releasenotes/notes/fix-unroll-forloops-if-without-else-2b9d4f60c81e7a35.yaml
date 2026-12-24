@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :class:`.UnrollForLoops` raising an ``AttributeError`` when the body of a
+    :meth:`.QuantumCircuit.for_loop` contains an :meth:`.QuantumCircuit.if_test` with no ``else``
+    branch.
+
+    Fixed `#17875 <https://github.com/Qiskit/qiskit/issues/17875>`__.
