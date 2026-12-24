@@ -42,6 +42,9 @@ static int test_identity(void) {
     return (num_terms != 1 || num_qubits != 100) ? EqualityError : Ok;
 }
 
+/**
+ * Test observable construction with invalid null pointers.
+ */
 static int test_obs_new_null_pointers(void) {
     uint32_t num_qubits = 2;
     uint64_t num_terms = 1;
@@ -83,6 +86,9 @@ static int test_obs_new_null_pointers(void) {
     return Ok;
 }
 
+/**
+ * Test observable construction with an out-of-bounds boundary.
+ */
 static int test_obs_new_boundary_exceeds_num_bits(void) {
     uint32_t num_qubits = 2;
     uint64_t num_terms = 2;
@@ -300,6 +306,9 @@ static int test_compose_map(void) {
     return Ok;
 }
 
+/**
+ * Test composition with a null qubit mapping.
+ */
 static int test_compose_map_null_qargs(void) {
     uint32_t num_qubits = 2;
     QkObs *first = qk_obs_identity(num_qubits);
@@ -615,6 +624,9 @@ static int test_term(void) {
     return result;
 }
 
+/**
+ * Test accessing an observable term with an out-of-bounds index.
+ */
 static int test_term_out_of_bounds(void) {
     uint32_t num_qubits = 100;
     QkObs *obs = qk_obs_identity(num_qubits);
@@ -960,6 +972,9 @@ static int test_obsterm_str(void) {
     return result;
 }
 
+/**
+ * Test converting observable terms with null pointers to strings.
+ */
 static int test_obsterm_str_null_pointers(void) {
     QkBitTerm dummy_bits[1] = {QkBitTerm_Zero};
     uint32_t dummy_indices[1] = {0};
