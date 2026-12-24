@@ -24,9 +24,12 @@ from qiskit.circuit import (
     Parameter,
     Gate,
     Measure,
+    ForLoopOp,
+    IfElseOp,
 )
 from qiskit.circuit.library.generalized_gates import UnitaryGate
 from qiskit.circuit.library.standard_gates import (
+    CXGate,
     UGate,
     SXGate,
     PhaseGate,
@@ -788,6 +791,67 @@ class TestOptimize1qGatesDecomposition(QiskitTestCase):
         passmanager.append(Optimize1qGatesDecomposition(basis))
         result = passmanager.run(test)
         self.assertEqual(result, expected)
+
+    @staticmethod
+    def _heterogeneous_target():
+        """A target where qubit 0 only has ``u`` and qubit 1 only has ``rz`` and ``ry``."""
+        target = Target(num_qubits=2)
+        params = [Parameter(name) for name in "abc"]
+        target.add_instruction(UGate(*params), {(0,): None})
+        target.add_instruction(RZGate(params[0]), {(1,): None})
+        target.add_instruction(RYGate(params[0]), {(1,): None})
+        target.add_instruction(CXGate())
+        target.add_instruction(Measure())
+        target.add_instruction(IfElseOp, name="if_else")
+        target.add_instruction(ForLoopOp, name="for_loop")
+        return target
+
+    def test_control_flow_uses_physical_qubits(self):
+        """Test that gates in nested, reordered blocks are checked on their physical qubits."""
+        inner = QuantumCircuit(1)
+        inner.rz(0.3, 0)
+        middle = QuantumCircuit(2)
+        middle.ry(0.4, 0)
+        middle.u(0.1, 0.2, 0.3, 1)
+        middle.for_loop(range(2), None, inner, [0], [])
+        qc = QuantumCircuit(2)
+        qc.for_loop(range(2), None, middle, [1, 0], [])
+
+        self.assertEqual(Optimize1qGatesDecomposition(target=self._heterogeneous_target())(qc), qc)
+
+    def test_control_flow_optimizes_for_physical_qubits(self):
+        """Test that runs in a block are still optimized, using the gates of the physical qubit."""
+        body = QuantumCircuit(2)
+        body.h([0, 1])
+        qc = QuantumCircuit(2)
+        qc.for_loop(range(2), None, body, [1, 0], [])
+
+        result = Optimize1qGatesDecomposition(target=self._heterogeneous_target())(qc)
+        new_body = result.data[0].operation.blocks[0]
+        names = [set(), set()]
+        for inst in new_body.data:
+            names[new_body.find_bit(inst.qubits[0]).index].add(inst.operation.name)
+        self.assertLessEqual(names[0], {"rz", "ry"})
+        self.assertEqual(names[1], {"u"})
+        self.assertEqual(Operator(new_body), Operator(body))
+
+    @ddt.data(0, 1, 2, 3)
+    def test_transpile_if_test_heterogeneous_target(self, optimization_level):
+        """Test that a native gate inside ``if_test`` stays native on its qubit.
+
+        Regression test of https://github.com/Qiskit/qiskit/issues/17888."""
+        target = self._heterogeneous_target()
+        qc = QuantumCircuit(2, 1)
+        qc.u(np.pi / 2, 0, np.pi, 0)
+        qc.measure(0, 0)
+        with qc.if_test((qc.clbits[0], 1)):
+            qc.rz(0.3, 1)
+
+        result = transpile(
+            qc, target=target, initial_layout=[0, 1], optimization_level=optimization_level
+        )
+        block = result.get_instructions("if_else")[0].operation.blocks[0]
+        self.assertEqual(block.count_ops(), {"rz": 1})
 
     def test_prefer_no_substitution_if_all_ideal(self):
         """Test that gates are not substituted if all our ideal gates in basis."""

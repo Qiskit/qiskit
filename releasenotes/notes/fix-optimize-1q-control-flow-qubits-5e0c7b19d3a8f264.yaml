@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :class:`.Optimize1qGatesDecomposition` using the wrong qubits of the :class:`.Target`
+    for gates inside control-flow blocks. This could make :func:`.transpile` fail on targets whose
+    qubits support different gates.
+    Fixed `#17888 <https://github.com/Qiskit/qiskit/issues/17888>`__.
