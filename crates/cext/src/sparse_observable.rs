@@ -13,7 +13,7 @@
 use std::ffi::{CString, c_char};
 
 use crate::exit_codes::{CInputError, ExitCode};
-use crate::pointers::{ExposesOwnedPointers, expose_by_box, slice_from_ptr, try_slice_from_ptr};
+use crate::pointers::{ExposesOwnedPointers, expose_by_box, try_slice_from_ptr};
 use crate::util;
 use num_complex::Complex64;
 
@@ -30,19 +30,22 @@ use qiskit_quantum_info::sparse_observable::{
 ///
 /// # Safety
 ///
-/// * ``bit_terms`` must be a non-null, aligned pointer to ``len`` elements of type ``QkBitTerm``.
-/// * ``indices`` must be a non-null, aligned pointer to ``len`` elements of type ``uint32_t``.
+/// If ``len`` is nonzero, each non-null, aligned pointer must be valid for reads of
+/// ``len`` initialized elements of the corresponding type.
+/// All elements of ``bit_terms`` must be valid ``QkBitTerm`` values.
+///
+/// If ``len`` is zero, neither pointer is dereferenced.
 #[repr(C)]
 pub struct CSparseTerm {
     /// The coefficient of the observable term.
     coeff: Complex64,
     /// Length of the ``bit_terms`` and ``indices`` arrays.
     len: usize,
-    /// An aligned pointer to ``len`` elements of type ``QkBitTerm``.  This can be ``NULL`` if and
-    /// only if ``len`` is 0.
+    /// A pointer to ``len`` elements of type ``QkBitTerm``.
+    /// This pointer may be ``NULL`` if ``len`` is zero.
     bit_terms: *mut BitTerm,
-    /// An aligned pointer to ``len`` elements of type ``uint32_t``.  This can be ``NULL`` if and
-    /// only if ``len`` is 0.
+    /// A pointer to ``len`` elements of type ``uint32_t``.
+    /// This pointer may be ``NULL`` if ``len`` is zero.
     indices: *mut u32,
     /// The number of qubits the observable term is defined on.
     num_qubits: u32,
@@ -107,7 +110,9 @@ pub extern "C" fn qk_obs_identity(num_qubits: u32) -> *mut SparseObservable {
 /// @param num_terms The number of terms for which to pre-allocate capacity.
 /// @param num_bit_terms The number of bit terms for which to pre-allocate capacity.
 ///
-/// @return A pointer to the created observable.
+/// @return A pointer to the created observable, or ``NULL`` if ``num_terms + 1`` overflows
+///     or the requested capacity of any underlying array exceeds the maximum representable
+///     allocation size.
 ///
 /// # Example
 /// ```c
@@ -119,13 +124,30 @@ pub extern "C" fn qk_obs_with_capacity(
     num_terms: usize,
     num_bit_terms: usize,
 ) -> *mut SparseObservable {
+    let Some(num_boundaries) = num_terms.checked_add(1) else {
+        return std::ptr::null_mut();
+    };
+
+    let max_coeffs = isize::MAX as usize / core::mem::size_of::<Complex64>();
+    let max_bit_terms = isize::MAX as usize / core::mem::size_of::<BitTerm>();
+    let max_indices = isize::MAX as usize / core::mem::size_of::<u32>();
+    let max_boundaries = isize::MAX as usize / core::mem::size_of::<usize>();
+
+    if num_terms > max_coeffs
+        || num_bit_terms > max_bit_terms
+        || num_bit_terms > max_indices
+        || num_boundaries > max_boundaries
+    {
+        return std::ptr::null_mut();
+    }
+
     SparseObservable::with_capacity(num_qubits, num_terms, num_bit_terms).into_leaked()
 }
 
 /// @ingroup QkObs
 /// Construct a new observable from raw data.
 ///
-/// Any of the pointer arguments may be ``NULL`` if and only if their corresponding length is zero.
+/// Arrays of length zero may be represented by ``NULL`` pointers.
 ///
 /// @param num_qubits The number of qubits the observable is defined on.
 /// @param num_terms The number of terms.
@@ -139,8 +161,9 @@ pub extern "C" fn qk_obs_with_capacity(
 /// @param boundaries A pointer to the first element of the boundaries array, which has length
 ///     ``num_terms + 1``.
 ///
-/// @return If the input data was coherent and the construction successful, the result is a pointer
-///     to the observable. Otherwise a null pointer is returned.
+/// @return A pointer to the created observable, or ``NULL`` if the input data is incoherent,
+///     the array lengths cannot be represented as ``size_t``, or a pointer to a non-empty
+///     array is null or incorrectly aligned.
 ///
 /// # Example
 /// ```c
@@ -161,15 +184,9 @@ pub extern "C" fn qk_obs_with_capacity(
 ///
 /// # Safety
 ///
-/// Behavior is undefined if any of the following conditions are violated:
-///
-///   * ``coeffs`` is a pointer to a ``QkComplex64`` array of length ``num_terms``
-///   * ``bit_terms`` is a pointer to an array of valid ``QkBitTerm`` elements of length ``num_bits``
-///   * ``indices`` is a pointer to a ``uint32_t`` array of length ``num_bits``, which is
-///     term-wise sorted in strict ascending order, and every element is smaller than ``num_qubits``
-///   * ``boundaries`` is a pointer to a ``size_t`` array of length ``num_terms + 1``, which is
-///     sorted in ascending order, the first element is 0 and the last element is
-///     smaller than ``num_terms``
+/// Each non-null, aligned pointer to a non-empty array must be valid for reads of the
+/// specified number of initialized elements of the corresponding type.
+/// All elements of ``bit_terms`` must be valid ``QkBitTerm`` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_obs_new(
     num_qubits: u32,
@@ -180,18 +197,40 @@ pub unsafe extern "C" fn qk_obs_new(
     indices: *mut u32,
     boundaries: *mut usize,
 ) -> *mut SparseObservable {
-    let num_terms = num_terms as usize;
-    let num_bits = num_bits as usize;
-    SparseObservable::new(
-        num_qubits,
-        // SAFETY: per documentation, each pointer is valid for the given number of reads.
-        unsafe { slice_from_ptr(coeffs, num_terms) }.to_vec(),
-        unsafe { slice_from_ptr(bit_terms, num_bits) }.to_vec(),
-        unsafe { slice_from_ptr(indices, num_bits) }.to_vec(),
-        unsafe { slice_from_ptr(boundaries, num_terms + 1) }.to_vec(),
-    )
-    .map(SparseObservable::into_leaked)
-    .unwrap_or(::std::ptr::null_mut())
+    let Ok(num_terms) = usize::try_from(num_terms) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(num_bits) = usize::try_from(num_bits) else {
+        return std::ptr::null_mut();
+    };
+    let num_boundaries = match num_terms.checked_add(1) {
+        Some(n) => n,
+        None => return std::ptr::null_mut(),
+    };
+
+    let slices = (|| -> Result<_, CInputError> {
+        // SAFETY: Caller guarantees pointers are valid for the given lengths when Ok is returned.
+        unsafe {
+            Ok((
+                try_slice_from_ptr(coeffs, num_terms)?.to_vec(),
+                try_slice_from_ptr(bit_terms, num_bits)?.to_vec(),
+                try_slice_from_ptr(indices, num_bits)?.to_vec(),
+                try_slice_from_ptr(boundaries, num_boundaries)?.to_vec(),
+            ))
+        }
+    })();
+
+    let Ok((coeffs, bit_terms, indices, boundaries)) = slices else {
+        return std::ptr::null_mut();
+    };
+
+    if boundaries.iter().any(|&boundary| boundary > num_bits) {
+        return std::ptr::null_mut();
+    }
+
+    SparseObservable::new(num_qubits, coeffs, bit_terms, indices, boundaries)
+        .map(SparseObservable::into_leaked)
+        .unwrap_or(::std::ptr::null_mut())
 }
 
 /// @ingroup QkObs
@@ -274,7 +313,8 @@ pub unsafe extern "C" fn qk_obs_add_term(
 /// @param index The index of the term to get.
 /// @param out A pointer to a ``QkObsTerm`` used to return the observable term.
 ///
-/// @return An exit code.
+/// @return ``QkExitCode_Success`` on success, or ``QkExitCode_IndexError`` if ``index``
+///     is out of bounds or overflows.
 ///
 /// # Example
 /// ```c
@@ -300,8 +340,10 @@ pub unsafe extern "C" fn qk_obs_term(
     let out = unsafe { &mut *out };
     let obs = unsafe { &mut *obs };
 
-    let index = index as usize;
-    if index > obs.num_terms() {
+    let Ok(index) = usize::try_from(index) else {
+        return ExitCode::IndexError;
+    };
+    if index >= obs.num_terms() {
         return ExitCode::IndexError;
     }
 
@@ -618,6 +660,7 @@ pub unsafe extern "C" fn qk_obs_multiply_inplace(
 /// @param right A pointer to the right observable.
 ///
 /// @return A pointer to the result ``left + right``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -639,11 +682,16 @@ pub unsafe extern "C" fn qk_obs_add(
     let left = unsafe { &*left };
     let right = unsafe { &*right };
 
+    if left.num_qubits() != right.num_qubits() {
+        return std::ptr::null_mut();
+    }
+
     (left + right).into_leaked()
 }
 
 /// @ingroup QkObs
 /// Add an observable to an existing one.
+/// No-op if the observables have different numbers of qubits.
 ///
 /// @param left A pointer to the left observable.
 /// @param right A pointer to the right observable.
@@ -668,6 +716,10 @@ pub unsafe extern "C" fn qk_obs_add_inplace(
     let left = unsafe { &mut *left };
     let right = unsafe { &*right };
 
+    if left.num_qubits() != right.num_qubits() {
+        return;
+    }
+
     *left += right;
 }
 
@@ -679,6 +731,7 @@ pub unsafe extern "C" fn qk_obs_add_inplace(
 /// @param factor The factor to multiply the coefficients with.
 ///
 /// @return An owned pointer to the result ``left + factor * right``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -703,11 +756,16 @@ pub unsafe extern "C" fn qk_obs_scaled_add(
     let right = unsafe { &*right };
     let factor = unsafe { &*factor };
 
+    if left.num_qubits() != right.num_qubits() {
+        return std::ptr::null_mut();
+    }
+
     left.scaled_add(right, *factor).into_leaked()
 }
 
 /// @ingroup QkObs
 /// Add a scaled observable to an existing one.
+/// No-op if the observables have different numbers of qubits.
 ///
 /// @param left A pointer to the left observable.
 /// @param right A pointer to the right observable.
@@ -736,6 +794,10 @@ pub unsafe extern "C" fn qk_obs_scaled_add_inplace(
     let right = unsafe { &*right };
     let factor = unsafe { &*factor };
 
+    if left.num_qubits() != right.num_qubits() {
+        return;
+    }
+
     left.scaled_add_inplace(right, *factor);
 }
 
@@ -747,6 +809,7 @@ pub unsafe extern "C" fn qk_obs_scaled_add_inplace(
 ///
 /// @return ``first.compose(second)`` which equals the observable ``result = second @ first``,
 ///     in terms of the matrix multiplication ``@``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -768,6 +831,10 @@ pub unsafe extern "C" fn qk_obs_compose(
     let first = unsafe { &*first };
     let second = unsafe { &*second };
 
+    if first.num_qubits() != second.num_qubits() {
+        return std::ptr::null_mut();
+    }
+
     first.compose(second).into_leaked()
 }
 
@@ -783,6 +850,9 @@ pub unsafe extern "C" fn qk_obs_compose(
 ///
 /// @return ``first.compose(second)`` which equals the observable ``result = second @ first``,
 ///     in terms of the matrix multiplication ``@``.
+///     Returns ``NULL`` if ``second`` has more qubits than ``first``, if ``qargs``
+///     contains duplicate or out-of-bounds indices, or if ``qargs`` is null or
+///     incorrectly aligned when ``second`` has a nonzero number of qubits.
 ///
 /// # Example
 /// ```c
@@ -796,8 +866,8 @@ pub unsafe extern "C" fn qk_obs_compose(
 /// To call this function safely
 ///
 ///   * ``first`` and ``second`` must be valid, non-null pointers to ``QkObs``\ s
-///   * ``qargs`` must point to an array of ``uint32_t``, readable for ``qk_obs_num_qubits(second)``
-///     elements (meaning the number of qubits in ``second``)
+///   * If non-null and aligned, ``qargs`` must be valid for reads of
+///     ``qk_obs_num_qubits(second)`` initialized ``uint32_t`` elements.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_obs_compose_map(
     first: *const SparseObservable,
@@ -808,10 +878,26 @@ pub unsafe extern "C" fn qk_obs_compose_map(
     let first = unsafe { &*first };
     let second = unsafe { &*second };
 
-    // SAFETY: per documentation, `qargs` is valid for `second.num_qubits()` reads.
-    let qargs = unsafe { slice_from_ptr(qargs, second.num_qubits() as usize) };
-    let qargs_map = |index: u32| qargs[index as usize];
+    if second.num_qubits() > first.num_qubits() {
+        return std::ptr::null_mut();
+    }
 
+    // SAFETY: per documentation, `qargs` is valid for `second.num_qubits()` reads.
+    let Ok(qargs) = (unsafe { try_slice_from_ptr(qargs, second.num_qubits() as usize) }) else {
+        return std::ptr::null_mut();
+    };
+
+    if qargs.iter().any(|&q| q >= first.num_qubits()) {
+        return std::ptr::null_mut();
+    }
+
+    let mut seen = qargs.to_vec();
+    seen.sort_unstable();
+    if seen.windows(2).any(|w| w[0] == w[1]) {
+        return std::ptr::null_mut();
+    }
+
+    let qargs_map = |index: u32| qargs[index as usize];
     first.compose_map(second, qargs_map).into_leaked()
 }
 
@@ -1071,9 +1157,6 @@ pub unsafe extern "C" fn qk_obs_str(obs: *const SparseObservable) -> *mut c_char
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_str_free(string: *mut c_char) {
     if !string.is_null() {
-        if !string.is_aligned() {
-            panic!("Attempted to free a non-aligned pointer.")
-        }
         // SAFETY: Per docstring the pointer is obtained by Qiskit functions, which are
         // returning strings from CString::into_raw.
         unsafe {
@@ -1087,7 +1170,9 @@ pub unsafe extern "C" fn qk_str_free(string: *mut c_char) {
 ///
 /// @param term A pointer to the term.
 ///
-/// @return A pointer to a nul-terminated char array of the string representation for ``term``
+/// @return A pointer to a nul-terminated char array of the string representation for ``term``.
+///     Returns ``NULL`` if ``len`` is nonzero and either ``bit_terms`` or ``indices``
+///     is null or incorrectly aligned.
 ///
 /// # Example
 /// ```c
@@ -1113,7 +1198,9 @@ pub unsafe extern "C" fn qk_obsterm_str(term: *const CSparseTerm) -> *mut c_char
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let term = unsafe { &*term };
 
-    let view: SparseTermView = term.try_into().unwrap();
+    let Ok(view) = SparseTermView::try_from(term) else {
+        return std::ptr::null_mut();
+    };
 
     let string: String = format!(
         "<QkObsTerm on {} qubit{}: {}>",

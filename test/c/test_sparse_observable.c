@@ -43,6 +43,73 @@ static int test_identity(void) {
 }
 
 /**
+ * Test observable construction with invalid null pointers.
+ */
+static int test_obs_new_null_pointers(void) {
+    uint32_t num_qubits = 2;
+    uint64_t num_terms = 1;
+    uint64_t num_bits = 1;
+
+    QkComplex64 coeffs[1] = {{1.0, 0.0}};
+    QkBitTerm bit_terms[1] = {QkBitTerm_Zero};
+    uint32_t indices[1] = {0};
+    size_t boundaries[2] = {0, 1};
+
+    // Case 1: coeffs is NULL with num_terms > 0 -> NULL
+    QkObs *obs = qk_obs_new(num_qubits, num_terms, num_bits, NULL, bit_terms, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 2: bit_terms is NULL with num_bits > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, NULL, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 3: indices is NULL with num_bits > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, NULL, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    // Case 4: boundaries is NULL with num_terms > 0 -> NULL
+    obs = qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, NULL);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    return Ok;
+}
+
+/**
+ * Test observable construction with an out-of-bounds boundary.
+ */
+static int test_obs_new_boundary_exceeds_num_bits(void) {
+    uint32_t num_qubits = 2;
+    uint64_t num_terms = 2;
+    uint64_t num_bits = 1;
+
+    QkComplex64 coeffs[2] = {{1.0, 0.0}, {1.0, 0.0}};
+    QkBitTerm bit_terms[1] = {QkBitTerm_X};
+    uint32_t indices[1] = {0};
+    size_t boundaries[3] = {0, 2, 1};
+
+    QkObs *obs =
+        qk_obs_new(num_qubits, num_terms, num_bits, coeffs, bit_terms, indices, boundaries);
+    if (obs != NULL) {
+        qk_obs_free(obs);
+        return EqualityError;
+    }
+
+    return Ok;
+}
+
+/**
  * Test the with_capacity constructor.
  */
 static int test_with_capacity(void) {
@@ -237,6 +304,28 @@ static int test_compose_map(void) {
     if (!is_equal) {
         return EqualityError;
     }
+    return Ok;
+}
+
+/**
+ * Test composition with a null qubit mapping.
+ */
+static int test_compose_map_null_qargs(void) {
+    uint32_t num_qubits = 2;
+    QkObs *first = qk_obs_identity(num_qubits);
+    QkObs *second = qk_obs_identity(num_qubits);
+
+    // NULL qargs with non-zero-qubit `second` should return NULL, not panic.
+    QkObs *composed = qk_obs_compose_map(first, second, NULL);
+
+    qk_obs_free(first);
+    qk_obs_free(second);
+
+    if (composed != NULL) {
+        qk_obs_free(composed);
+        return EqualityError;
+    }
+
     return Ok;
 }
 
@@ -534,6 +623,25 @@ static int test_term(void) {
     }
 
     return result;
+}
+
+/**
+ * Test accessing an observable term with an out-of-bounds index.
+ */
+static int test_term_out_of_bounds(void) {
+    uint32_t num_qubits = 100;
+    QkObs *obs = qk_obs_identity(num_qubits);
+
+    QkObsTerm view = {0};
+    QkExitCode status = qk_obs_term(obs, 1, &view);
+
+    qk_obs_free(obs);
+
+    if (status != QkExitCode_IndexError) {
+        return EqualityError;
+    }
+
+    return Ok;
 }
 
 /**
@@ -866,6 +974,62 @@ static int test_obsterm_str(void) {
 }
 
 /**
+ * Test converting observable terms with null pointers to strings.
+ */
+static int test_obsterm_str_null_pointers(void) {
+    QkBitTerm dummy_bits[1] = {QkBitTerm_Zero};
+    uint32_t dummy_indices[1] = {0};
+
+    // Case 1: len == 1, bit_terms == NULL, indices valid -> NULL
+    QkObsTerm bad_bits = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 1,
+        .bit_terms = NULL,
+        .indices = dummy_indices,
+    };
+    char *str = qk_obsterm_str(&bad_bits);
+    if (str != NULL) {
+        qk_str_free(str);
+        return EqualityError;
+    }
+
+    // Case 2: len == 1, bit_terms valid, indices == NULL -> NULL
+    QkObsTerm bad_indices = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 1,
+        .bit_terms = dummy_bits,
+        .indices = NULL,
+    };
+    str = qk_obsterm_str(&bad_indices);
+    if (str != NULL) {
+        qk_str_free(str);
+        return EqualityError;
+    }
+
+    // Case 3: len == 0, bit_terms == NULL, indices == NULL -> valid string
+    QkObsTerm identity_term = {
+        .coeff = {1.0, 0.0},
+        .num_qubits = 1,
+        .len = 0,
+        .bit_terms = NULL,
+        .indices = NULL,
+    };
+    str = qk_obsterm_str(&identity_term);
+    if (str == NULL) {
+        return EqualityError;
+    }
+    if (str[0] == '\0') {
+        qk_str_free(str);
+        return EqualityError;
+    }
+    qk_str_free(str);
+
+    return Ok;
+}
+
+/**
  * Test accessing identity observable term.
  */
 static int test_obsterm_id(void) {
@@ -989,6 +1153,8 @@ int test_sparse_observable(void) {
     int num_failed = 0;
     num_failed += RUN_TEST(test_zero);
     num_failed += RUN_TEST(test_identity);
+    num_failed += RUN_TEST(test_obs_new_null_pointers);
+    num_failed += RUN_TEST(test_obs_new_boundary_exceeds_num_bits);
     num_failed += RUN_TEST(test_with_capacity);
     num_failed += RUN_TEST(test_add);
     num_failed += RUN_TEST(test_add_inplace);
@@ -996,6 +1162,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_scaled_add_inplace);
     num_failed += RUN_TEST(test_compose);
     num_failed += RUN_TEST(test_compose_map);
+    num_failed += RUN_TEST(test_compose_map_null_qargs);
     num_failed += RUN_TEST(test_compose_scalar);
     num_failed += RUN_TEST(test_mult);
     num_failed += RUN_TEST(test_mult_inplace);
@@ -1006,6 +1173,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_custom_build);
     num_failed += RUN_TEST(test_custom_build_zero);
     num_failed += RUN_TEST(test_term);
+    num_failed += RUN_TEST(test_term_out_of_bounds);
     num_failed += RUN_TEST(test_copy_term);
     num_failed += RUN_TEST(test_bitterm_label);
     num_failed += RUN_TEST(test_coeffs);
@@ -1016,6 +1184,7 @@ int test_sparse_observable(void) {
     num_failed += RUN_TEST(test_direct_fail);
     num_failed += RUN_TEST(test_obs_str);
     num_failed += RUN_TEST(test_obsterm_str);
+    num_failed += RUN_TEST(test_obsterm_str_null_pointers);
     num_failed += RUN_TEST(test_obsterm_id);
     num_failed += RUN_TEST(test_apply_layout);
     num_failed += RUN_TEST(test_apply_layout_too_small);
