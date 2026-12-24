@@ -16,6 +16,7 @@ import math
 import unittest
 
 from qiskit.circuit import QuantumCircuit, Parameter, QuantumRegister, ClassicalRegister
+from qiskit.circuit.classical import expr, types
 from qiskit.transpiler import PassManager
 from qiskit.transpiler.passes.utils.unroll_forloops import UnrollForLoops
 from test import QiskitTestCase
@@ -164,6 +165,22 @@ class TestUnrollForLoops(QiskitTestCase):
         result = passmanager.run(qc)
 
         self.assertEqual(result, qc)
+
+    def test_skip_var_loop_variable(self):
+        """Unrolling should not be done when the loop variable is a ``Var``."""
+        var = expr.Var.new("i", types.Uint(8))
+        used_body = QuantumCircuit(1, inputs=[var])
+        with used_body.switch(var) as case:
+            with case(1):
+                used_body.x(0)
+        unused_body = QuantumCircuit(1, inputs=[var])
+        unused_body.x(0)
+
+        for name, body in (("used", used_body), ("unused", unused_body)):
+            with self.subTest(name):
+                circuit = QuantumCircuit(1)
+                circuit.for_loop(range(3), var, body, [0], [])
+                self.assertEqual(UnrollForLoops()(circuit), circuit)
 
     def test_max_target_depth(self):
         """Unrolling should not be done when results over `max_target_depth`"""

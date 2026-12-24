@@ -16,6 +16,7 @@ from qiskit.circuit import ForLoopOp, ContinueLoopOp, BreakLoopOp, IfElseOp
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.passes.utils import control_flow
 from qiskit.converters import circuit_to_dag
+from qiskit.circuit.classical import expr
 
 
 class UnrollForLoops(TransformationPass):
@@ -48,6 +49,10 @@ class UnrollForLoops(TransformationPass):
         """
         for forloop_op in dag.op_nodes(ForLoopOp):
             (indexset, loop_param, body) = forloop_op.op.params
+
+            # skip unrolling if the loop variable is a runtime variable, which cannot be bound
+            if isinstance(loop_param, expr.Var):
+                continue
 
             # skip unrolling if it results in bigger than max_target_depth
             if 0 < self.max_target_depth < len(indexset) * body.depth():

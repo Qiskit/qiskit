@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed :class:`.UnrollForLoops` raising a :exc:`.CircuitError` on a
+    :meth:`.QuantumCircuit.for_loop` whose loop variable is an :class:`.expr.Var`. The pass cannot
+    unroll such loops, so it now leaves them as they are.
