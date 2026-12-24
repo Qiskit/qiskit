@@ -33,7 +33,8 @@ use super::common::{
 };
 use crate::TranspilerError;
 use num_complex::Complex64;
-use qiskit_quantum_info::clifford::{Clifford, Pauli1q};
+use qiskit_quantum_info::clifford::Pauli1q;
+use qiskit_quantum_info::pauli_frame::PauliFrame;
 use qiskit_quantum_info::sparse_observable::{BitTerm, SparseObservable};
 
 use smallvec::smallvec;
@@ -149,7 +150,7 @@ struct LitinskiTransformationState {
     clifford_ops: Vec<PackedInstruction>,
 
     // Clifford operator corresponding to `clifford_ops`.
-    clifford: Clifford,
+    inverse_frame: PauliFrame,
 
     // Used when combining rotations: for each (hashed) Pauli and qubits, we store the number of
     // non-removed Pauli product rotations in `pauli_based_ops` with this Pauli and qubits.
@@ -167,7 +168,7 @@ impl LitinskiTransformationState {
             global_phase_update: Param::Float(0.),
             pauli_based_ops: Vec::with_capacity(non_clifford_handled_count),
             clifford_ops: Vec::with_capacity(clifford_count),
-            clifford: Clifford::identity(num_qubits),
+            inverse_frame: PauliFrame::identity(num_qubits),
             ppr_counts: HashMap::new(),
             ppr_hasher: DefaultHashBuilder::default(),
         }
@@ -323,96 +324,96 @@ pub fn run_litinski_transformation(
                 OperationRef::StandardGate(StandardGate::I) => is_clifford = true,
                 OperationRef::StandardGate(StandardGate::X) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_x(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::Y) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_y(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::Z) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_z(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::H) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_h(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::S) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_s(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::Sdg) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_sdg(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::SX) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_sx(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::SXdg) => {
                     state
-                        .clifford
+                        .inverse_frame
                         .append_sxdg(dag.get_qargs(inst.qubits)[0].index());
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::CX) => {
-                    state.clifford.append_cx(
+                    state.inverse_frame.append_cx(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::CZ) => {
-                    state.clifford.append_cz(
+                    state.inverse_frame.append_cz(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::CY) => {
-                    state.clifford.append_cy(
+                    state.inverse_frame.append_cy(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::Swap) => {
-                    state.clifford.append_swap(
+                    state.inverse_frame.append_swap(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::ISwap) => {
-                    state.clifford.append_iswap(
+                    state.inverse_frame.append_iswap(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::ECR) => {
-                    state.clifford.append_ecr(
+                    state.inverse_frame.append_ecr(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
                     is_clifford = true
                 }
                 OperationRef::StandardGate(StandardGate::DCX) => {
-                    state.clifford.append_dcx(
+                    state.inverse_frame.append_dcx(
                         dag.get_qargs(inst.qubits)[0].index(),
                         dag.get_qargs(inst.qubits)[1].index(),
                     );
@@ -439,10 +440,10 @@ pub fn run_litinski_transformation(
                             is_clifford = true;
                             match gate {
                                 StandardGate::RZ | StandardGate::Phase | StandardGate::U1 => {
-                                    state.clifford.append_rz(qubit, multiple)
+                                    state.inverse_frame.append_rz(qubit, multiple)
                                 }
-                                StandardGate::RX => state.clifford.append_rx(qubit, multiple),
-                                StandardGate::RY => state.clifford.append_ry(qubit, multiple),
+                                StandardGate::RX => state.inverse_frame.append_rx(qubit, multiple),
+                                StandardGate::RY => state.inverse_frame.append_ry(qubit, multiple),
                                 _ => unreachable!(
                                     "We cannot have gates other than RZ/RX/RY/P/U1 at this point."
                                 ),
@@ -494,7 +495,7 @@ pub fn run_litinski_transformation(
                         // Evolving the single qubit pauli (X, Y or Z) by the Clifford.
                         // Returns the evolved Pauli in the sparse format: (sign, pauli z, pauli x, indices),
                         // where signs `true` and `false` correspond to coefficients `-1` and `+1` respectively.
-                        let (sign, z, x, indices) = state.clifford.evolve_single_qubit_pauli(
+                        let (sign, z, x, indices) = state.inverse_frame.evolve_single_qubit_pauli(
                             pauli,
                             dag.get_qargs(inst.qubits)[0].index(),
                         );
@@ -535,14 +536,16 @@ pub fn run_litinski_transformation(
                             is_ppr_angle_close_to_multiple_of_pi2(in_z, in_x, *angle, opts.tol)
                         {
                             is_clifford = true;
-                            state.clifford.append_ppr(in_z, in_x, indices_in, multiple)
+                            state
+                                .inverse_frame
+                                .append_ppr(in_z, in_x, indices_in, multiple)
                         }
                     }
                     if !is_clifford {
                         // PPR is not clifford
                         // Evolve PPR by the clifford
                         let (sign, z, x, indices) =
-                            state.clifford.evolve_pauli(in_z, in_x, indices_in);
+                            state.inverse_frame.evolve_pauli(in_z, in_x, indices_in);
 
                         if indices.is_empty() {
                             // An all-identity PPR (with a parameterized angle, as otherwise it is
@@ -571,7 +574,7 @@ pub fn run_litinski_transformation(
                     // Evolve a measurement in the Z-basis by a Clifford.
                     // Returns the evolved Pauli in the sparse format: (sign, pauli z, pauli x, indices),
                     // where signs `true` and `false` correspond to coefficients `-1` and `+1` respectively.
-                    let (sign, z, x, indices) = state.clifford.evolve_single_qubit_pauli(
+                    let (sign, z, x, indices) = state.inverse_frame.evolve_single_qubit_pauli(
                         Pauli1q::Z,
                         dag.get_qargs(inst.qubits)[0].index(),
                     );
@@ -591,7 +594,8 @@ pub fn run_litinski_transformation(
 
                     let indices_in: &[u32] = bytemuck::cast_slice(dag.get_qargs(inst.qubits));
 
-                    let (sign, z, x, indices) = state.clifford.evolve_pauli(in_z, in_x, indices_in);
+                    let (sign, z, x, indices) =
+                        state.inverse_frame.evolve_pauli(in_z, in_x, indices_in);
                     let ppm = PauliProductMeasurement {
                         z,
                         x,
@@ -779,7 +783,7 @@ fn add_ppr(
                 let (orig_z, orig_x, orig_indices) = orig_pauli;
                 let orig_multiple = if sign { (4 - multiple) % 4 } else { multiple };
                 state
-                    .clifford
+                    .inverse_frame
                     .append_ppr(orig_z, orig_x, orig_indices, orig_multiple);
                 if opts.fix_clifford {
                     let orig_angle = Param::Float(if sign { -angle } else { angle });
