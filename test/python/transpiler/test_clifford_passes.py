@@ -15,7 +15,7 @@
 import unittest
 import numpy as np
 
-from qiskit.circuit import QuantumCircuit, Gate
+from qiskit.circuit import AnnotatedOperation, Gate, InverseModifier, Operation, QuantumCircuit
 from qiskit.circuit.library import LinearFunction, PauliGate
 from qiskit.converters import dag_to_circuit, circuit_to_dag
 from qiskit.dagcircuit import DAGOpNode
@@ -52,6 +52,7 @@ from qiskit.circuit.library import (
     SXGate,
     SXdgGate,
     SwapGate,
+    TGate,
     UGate,
     XGate,
     XXMinusYYGate,
@@ -830,6 +831,48 @@ class TestCliffordPasses(QiskitTestCase):
 
         qct = PassManager(CollectCliffords(matrix_based=True)).run(qc)
         self.assertEqual(qct.count_ops()["clifford"], 1)
+
+    def test_collect_cliffords_matrix_based_skips_non_instructions(self):
+        """Assert that operations that are not instructions are left out of the collected blocks."""
+
+        class CustomOperation(Operation):
+            """An operation that is not an instruction."""
+
+            name = "custom"
+            num_qubits = 1
+            num_clbits = 0
+
+        operations = [
+            AnnotatedOperation(SXGate(), InverseModifier()),
+            AnnotatedOperation(TGate(), InverseModifier()),
+            CustomOperation(),
+        ]
+        for operation in operations:
+            with self.subTest(operation=operation):
+                qc = QuantumCircuit(1)
+                qc.h(0)
+                qc.rx(np.pi / 2, 0)
+                qc.append(operation, [0])
+                qc.s(0)
+                qc.h(0)
+
+                qct = CollectCliffords(matrix_based=True)(qc)
+
+                self.assertEqual(
+                    [instruction.operation.name for instruction in qct],
+                    ["clifford", operation.name, "clifford"],
+                )
+
+    def test_collect_cliffords_matrix_based_keeps_clifford_objects(self):
+        """Assert that ``Clifford`` objects, which are not instructions, are still collected."""
+        qc = QuantumCircuit(2)
+        qc.append(random_clifford(2, seed=1234), [0, 1])
+        qc.rx(np.pi / 2, 0)
+
+        qct = CollectCliffords(matrix_based=True)(qc)
+
+        self.assertEqual(qct.count_ops(), {"clifford": 1})
+        self.assertEqual(Clifford(qct), Clifford(qc))
 
     def test_plugin_unfortunate_name(self):
         """Test the synthesis is not triggered for a custom gate with the same name."""

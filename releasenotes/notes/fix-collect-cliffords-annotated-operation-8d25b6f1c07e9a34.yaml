@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :class:`.CollectCliffords` raising a ``TypeError`` when run with ``matrix_based=True`` on
+    a circuit that contains an :class:`.AnnotatedOperation`, or any other :class:`.Operation` that
+    is not an :class:`~.circuit.Instruction`. Such operations are now left out of the collected
+    blocks.
+
+    Fixed `#17877 <https://github.com/Qiskit/qiskit/issues/17877>`__.
