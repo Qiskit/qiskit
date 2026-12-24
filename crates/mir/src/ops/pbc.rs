@@ -12,7 +12,7 @@
 
 //! This module contains operations that are used in Pauli-Based Computations.
 
-use std::{f64, fmt};
+use std::{f64, fmt, ops};
 
 ///  Basic Pauli enum
 ///
@@ -177,6 +177,13 @@ impl AngleType {
     /// `pi`.
     pub const fn as_rad(&self) -> f64 {
         self.0 * f64::consts::PI
+    }
+}
+impl ops::Neg for AngleType {
+    type Output = Self;
+
+    fn neg(self) -> Self {
+        Self(-self.0)
     }
 }
 
