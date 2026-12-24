@@ -574,6 +574,11 @@ class _LazyTwoQubitCXDecomposer(TwoQubitBasisDecomposer):
     def _load(self):
         if self._inner is None:
             self._inner = TwoQubitBasisDecomposer(CXGate())
+        return self._inner
+
+    @property
+    def _inner_decomposer(self):
+        return self._load()._inner_decomposer
 
     def __call__(self, *args, **kwargs) -> QuantumCircuit:
         self._load()
