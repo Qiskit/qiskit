@@ -1302,11 +1302,17 @@ static int test_circuit_draw(void) {
 
     char *circ_str = qk_circuit_draw(circuit, &config);
 
+    int result = Ok;
+    if (circ_str == NULL) {
+        fprintf(stderr, "Circuit drawer failed\n");
+        result = RuntimeError;
+    }
+
     qk_str_free(circ_str);
     qk_param_free(angle);
     qk_circuit_free(circuit);
 
-    return Ok;
+    return result;
 }
 
 static int test_circuit_draw_empty(void) {
@@ -1332,15 +1338,24 @@ static int test_circuit_draw_reverse_bits(void) {
     QkCircuitDrawerConfig config = {false, false, 80, 0, true, true, NULL, NULL};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
+
+    int result = Ok;
+    if (circ_str == NULL) {
+        fprintf(stderr, "Circuit drawer failed\n");
+        result = RuntimeError;
+        goto cleanup;
+    }
+
     char *q2 = strstr(circ_str, "q_2:");
     char *q1 = strstr(circ_str, "q_1:");
     char *q0 = strstr(circ_str, "q_0:");
-    int result = Ok;
+
     if (q2 == NULL || q1 == NULL || q0 == NULL || !(q2 < q1 && q1 < q0)) {
         fprintf(stderr, "Circuit drawer did not reverse the qubit wires:\n%s", circ_str);
         result = EqualityError;
     }
 
+cleanup:
     qk_str_free(circ_str);
     qk_circuit_free(circuit);
     return result;
@@ -1351,39 +1366,44 @@ static int test_circuit_draw_wire_order(void) {
     qk_circuit_gate(circuit, QkGate_X, (uint32_t[]){0}, NULL);
     uint32_t qubit_wire_order[] = {2, 0, 1};
     uint32_t clbit_wire_order[] = {1, 0};
-    QkCircuitDrawerConfig config = {
-        false, false, 80, 0, true, false, qubit_wire_order, clbit_wire_order};
+    QkCircuitDrawerConfig config = {false,           false, 80, 0, true, false, qubit_wire_order,
+                                    clbit_wire_order};
+
+    int result = Ok;
 
     char *circ_str = qk_circuit_draw(circuit, &config);
     if (circ_str == NULL) {
         fprintf(stderr, "Circuit drawer rejected valid wire orders\n");
-        qk_circuit_free(circuit);
-        return RuntimeError;
+        result = RuntimeError;
+        goto cleanup;
     }
+
     char *q2 = strstr(circ_str, "q_2:");
     char *q0 = strstr(circ_str, "q_0:");
     char *q1 = strstr(circ_str, "q_1:");
     char *c1 = strstr(circ_str, "c_1:");
     char *c0 = strstr(circ_str, "c_0:");
-    int result = Ok;
+
     if (q2 == NULL || q0 == NULL || q1 == NULL || c1 == NULL || c0 == NULL ||
         !(q2 < q0 && q0 < q1 && q1 < c1 && c1 < c0)) {
         fprintf(stderr, "Circuit drawer did not apply the wire order:\n%s", circ_str);
         result = EqualityError;
+        goto cleanup;
     }
-
-    qk_str_free(circ_str);
 
     uint32_t invalid_qubit_wire_order[] = {0, 0, 1};
     config.qubit_wire_order = invalid_qubit_wire_order;
+    qk_str_free(circ_str);
     circ_str = qk_circuit_draw(circuit, &config);
     if (circ_str != NULL) {
         fprintf(stderr, "Circuit drawer accepted an invalid qubit wire order:\n%s", circ_str);
-        qk_str_free(circ_str);
         result = EqualityError;
     }
 
+cleanup:
+    qk_str_free(circ_str);
     qk_circuit_free(circuit);
+
     return result;
 }
 
