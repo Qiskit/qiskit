@@ -16,7 +16,7 @@ Tests for uniformly controlled single-qubit unitaries.
 """
 
 import unittest
-from ddt import ddt
+from ddt import ddt, data
 from test import combine
 import numpy as np
 from scipy.linalg import block_diag
@@ -103,6 +103,13 @@ class TestUCGate(QiskitTestCase):
         unitary_desired = _get_ucg_matrix(gates)
 
         self.assertTrue(np.allclose(unitary_desired, unitary))
+
+    @data(411, 811, 991)
+    def test_rounded_unitaries(self, seed):
+        """Test gates that are only unitary up to the tolerance of the constructor."""
+        gates = [random_unitary(2, seed=s).data.round(10) for s in [seed, seed + 100000]]
+        actual = Operator(UCGate(gates).definition).data
+        np.testing.assert_allclose(actual, _get_ucg_matrix(gates), atol=1e-8)
 
     def test_inverse_ucg(self):
         """Test inverse function of uniformly controlled gates"""
