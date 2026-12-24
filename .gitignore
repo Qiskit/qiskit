@@ -29,6 +29,7 @@ __pycache__/
 /test/qpy_compat/venvs/
 /test/qpy_compat/wheels/
 /test/qpy_compat/qpy_cache/
+/test/qpy_compat/test_qpy
 
 # Distribution / packaging
 /build/
