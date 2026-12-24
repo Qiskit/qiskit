@@ -107,7 +107,9 @@ pub extern "C" fn qk_obs_identity(num_qubits: u32) -> *mut SparseObservable {
 /// @param num_terms The number of terms for which to pre-allocate capacity.
 /// @param num_bit_terms The number of bit terms for which to pre-allocate capacity.
 ///
-/// @return A pointer to the created observable.
+/// @return A pointer to the created observable, or ``NULL`` if ``num_terms + 1`` overflows
+///     or the requested capacity of any underlying array exceeds the maximum representable
+///     allocation size.
 ///
 /// # Example
 /// ```c
@@ -143,7 +145,7 @@ pub extern "C" fn qk_obs_with_capacity(
 /// @ingroup QkObs
 /// Construct a new observable from raw data.
 ///
-/// Any of the pointer arguments may be ``NULL`` if and only if their corresponding length is zero.
+/// Arrays of length zero may be represented by ``NULL`` pointers.
 ///
 /// @param num_qubits The number of qubits the observable is defined on.
 /// @param num_terms The number of terms.
@@ -157,8 +159,9 @@ pub extern "C" fn qk_obs_with_capacity(
 /// @param boundaries A pointer to the first element of the boundaries array, which has length
 ///     ``num_terms + 1``.
 ///
-/// @return If the input data was coherent and the construction successful, the result is a pointer
-///     to the observable. Otherwise a null pointer is returned.
+/// @return A pointer to the created observable, or ``NULL`` if the input data is incoherent,
+///     the array lengths cannot be represented as ``size_t``, or a pointer to a non-empty
+///     array is null or incorrectly aligned.
 ///
 /// # Example
 /// ```c
@@ -179,15 +182,9 @@ pub extern "C" fn qk_obs_with_capacity(
 ///
 /// # Safety
 ///
-/// Behavior is undefined if any of the following conditions are violated:
-///
-///   * ``coeffs`` is a pointer to a ``QkComplex64`` array of length ``num_terms``
-///   * ``bit_terms`` is a pointer to an array of valid ``QkBitTerm`` elements of length ``num_bits``
-///   * ``indices`` is a pointer to a ``uint32_t`` array of length ``num_bits``, which is
-///     term-wise sorted in strict ascending order, and every element is smaller than ``num_qubits``
-///   * ``boundaries`` is a pointer to a ``size_t`` array of length ``num_terms + 1``, which is
-///     sorted in ascending order, the first element is 0 and the last element is
-///     smaller than ``num_terms``
+/// Each non-null, aligned pointer to a non-empty array must be valid for reads of the
+/// specified number of initialized elements of the corresponding type.
+/// All elements of ``bit_terms`` must be valid ``QkBitTerm`` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_obs_new(
     num_qubits: u32,
@@ -198,7 +195,6 @@ pub unsafe extern "C" fn qk_obs_new(
     indices: *mut u32,
     boundaries: *mut usize,
 ) -> *mut SparseObservable {
-    // Question for maintainers: Is this a bit verbose? Or is this level of safety appreciated?
     let Ok(num_terms) = usize::try_from(num_terms) else {
         return std::ptr::null_mut();
     };
@@ -311,7 +307,8 @@ pub unsafe extern "C" fn qk_obs_add_term(
 /// @param index The index of the term to get.
 /// @param out A pointer to a ``QkObsTerm`` used to return the observable term.
 ///
-/// @return An exit code.
+/// @return ``QkExitCode_Success`` on success, or ``QkExitCode_IndexError`` if ``index``
+///     is out of bounds.
 ///
 /// # Example
 /// ```c
@@ -655,6 +652,7 @@ pub unsafe extern "C" fn qk_obs_multiply_inplace(
 /// @param right A pointer to the right observable.
 ///
 /// @return A pointer to the result ``left + right``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -685,6 +683,7 @@ pub unsafe extern "C" fn qk_obs_add(
 
 /// @ingroup QkObs
 /// Add an observable to an existing one.
+/// No-op if the observables have different numbers of qubits.
 ///
 /// @param left A pointer to the left observable.
 /// @param right A pointer to the right observable.
@@ -724,6 +723,7 @@ pub unsafe extern "C" fn qk_obs_add_inplace(
 /// @param factor The factor to multiply the coefficients with.
 ///
 /// @return An owned pointer to the result ``left + factor * right``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -757,6 +757,7 @@ pub unsafe extern "C" fn qk_obs_scaled_add(
 
 /// @ingroup QkObs
 /// Add a scaled observable to an existing one.
+/// No-op if the observables have different numbers of qubits.
 ///
 /// @param left A pointer to the left observable.
 /// @param right A pointer to the right observable.
@@ -800,6 +801,7 @@ pub unsafe extern "C" fn qk_obs_scaled_add_inplace(
 ///
 /// @return ``first.compose(second)`` which equals the observable ``result = second @ first``,
 ///     in terms of the matrix multiplication ``@``.
+///     Returns ``NULL`` if the observables have different numbers of qubits.
 ///
 /// # Example
 /// ```c
@@ -840,6 +842,9 @@ pub unsafe extern "C" fn qk_obs_compose(
 ///
 /// @return ``first.compose(second)`` which equals the observable ``result = second @ first``,
 ///     in terms of the matrix multiplication ``@``.
+///     Returns ``NULL`` if ``second`` has more qubits than ``first``, if ``qargs``
+///     contains duplicate or out-of-bounds indices, or if ``qargs`` is null or
+///     incorrectly aligned when ``second`` has a nonzero number of qubits.
 ///
 /// # Example
 /// ```c
@@ -853,8 +858,8 @@ pub unsafe extern "C" fn qk_obs_compose(
 /// To call this function safely
 ///
 ///   * ``first`` and ``second`` must be valid, non-null pointers to ``QkObs``\ s
-///   * ``qargs`` must point to an array of ``uint32_t``, readable for ``qk_obs_num_qubits(second)``
-///     elements (meaning the number of qubits in ``second``)
+///   * If non-null and aligned, ``qargs`` must be valid for reads of
+///     ``qk_obs_num_qubits(second)`` initialized ``uint32_t`` elements.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_obs_compose_map(
     first: *const SparseObservable,
@@ -1157,7 +1162,9 @@ pub unsafe extern "C" fn qk_str_free(string: *mut c_char) {
 ///
 /// @param term A pointer to the term.
 ///
-/// @return A pointer to a nul-terminated char array of the string representation for ``term``
+/// @return A pointer to a nul-terminated char array of the string representation for ``term``.
+///     Returns ``NULL`` if ``len`` is nonzero and either ``bit_terms`` or ``indices``
+///     is null or incorrectly aligned.`
 ///
 /// # Example
 /// ```c
