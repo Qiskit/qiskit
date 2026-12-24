@@ -293,6 +293,49 @@ impl ops::Index<Qid> for ResourceTable {
     }
 }
 
+// The `mem_dbg` traits cannot be derived for `ResourceTable`,
+// because petgraph's `Graph` does not implement them.
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::MemSize for ResourceTable {
+    fn mem_size_rec(
+        &self,
+        flags: mem_dbg::SizeFlags,
+        refs: &mut mem_dbg::HashMap<usize, usize>,
+    ) -> usize {
+        use rustworkx_core::petgraph::graph::{Edge, Node};
+
+        // The graph stores a `Node` for each qid and an `Edge` for each relation.
+        // `CAPACITY` also counts the space that is reserved for more of them.
+        let (num_nodes, num_edges) = if flags.contains(mem_dbg::SizeFlags::CAPACITY) {
+            self.qids.capacity()
+        } else {
+            (self.qids.node_count(), self.qids.edge_count())
+        };
+        // Each `QidInfo` is stored inside a `Node`. Subtract its size to avoid counting it twice.
+        let layout_bytes = self
+            .qids
+            .node_weights()
+            .map(|info| info.mem_size_rec(flags, refs) - size_of::<QidInfo>())
+            .sum::<usize>();
+        size_of::<Self>() // the struct's `space` and the two `Vec`s of the graph `qids`
+            + num_nodes * size_of::<Node<QidInfo>>()
+            + num_edges * size_of::<Edge<()>>()
+            + layout_bytes
+    }
+}
+
+// This trait prints a row for each field of a type. The empty impl prints no rows,
+// so the output shows only the total size of the table.
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::MemDbgImpl for ResourceTable {}
+
+// A flat type has no heap memory, so `mem_dbg` can use `size_of` for its size. `ResourceTable` has
+// heap memory, so `mem_dbg` must call `mem_size_rec`.
+#[cfg(feature = "mem_dbg")]
+impl mem_dbg::FlatType for ResourceTable {
+    type Flat = mem_dbg::False;
+}
+
 // This is just for legibility purposes in describing the `OverlapChecker`.
 type QidGraph<'a> = &'a Graph<QidInfo, ()>;
 

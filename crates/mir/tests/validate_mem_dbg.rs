@@ -10,37 +10,62 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Validate memory analysis of Mir structs using mem_dbg feature works.   
+//! Validate the memory analysis of MIR structs with the `mem_dbg` feature.
 
 use mem_dbg::{DbgFlags, MemDbg, MemSize, SizeFlags};
-use qiskit_mir::line_graph::LineGraph;
 use qiskit_mir::ops::pbc::{AngleType, Pauli, PauliRotation, PauliString};
 use qiskit_mir::prelude::*;
+use qiskit_mir::qid::BitLayout;
 
 #[test]
-fn validate_mem_dbg() {
-    let qids = QidList::new(vec![Qid::virt(0), Qid::virt(1)]);
+fn mir_mem_dbg() {
+    let mut mir = Mir::new();
+    let empty = mir.mem_size(SizeFlags::default());
 
-    let instr = MirInstruction::new(
+    let qids = (0..2)
+        .map(|_| mir.resource_table_mut().add_qid(QidInfo::base(1)).unwrap())
+        .collect();
+    let with_qids = mir.mem_size(SizeFlags::default());
+    assert!(with_qids > empty, "qids should be counted");
+
+    mir.instructions_mut().push_back(MirInstruction::new(
         MirOp::PauliRotation(PauliRotation::new(
             PauliString::new(vec![Pauli::X; 2]),
             AngleType::new(0.5),
         )),
-        qids,
+        QidList::new(qids),
         SymbolIdList::default(),
         SymbolIdList::default(),
+    ));
+    let with_instruction = mir.mem_size(SizeFlags::default());
+    assert!(
+        with_instruction > with_qids,
+        "instructions should be counted"
     );
 
-    let mut graph = LineGraph::new();
-    graph.push_back(instr);
+    // Check that the memory tree can be rendered.
+    mir.mem_dbg_on(&mut String::new(), DbgFlags::default())
+        .unwrap();
+}
 
-    // Verify mem_size
-    let used = graph.mem_size(SizeFlags::default());
-    assert!(used > 0, "Expected positive memory allocation");
+/// A full table uses the space it reserved, plus the heap memory of its alias layouts.
+#[test]
+fn resource_table_mem_size() {
+    let mut table = ResourceTable::with_capacity(QidSpace::Virtual, 2, 1);
+    let reserved = table.mem_size(SizeFlags::CAPACITY);
+    let without_relation = ResourceTable::with_capacity(QidSpace::Virtual, 2, 0);
+    assert!(
+        reserved > without_relation.mem_size(SizeFlags::CAPACITY),
+        "reserved relations should be counted"
+    );
 
-    // Verify mem_dbg. Write into a buffer insteaf of stdout.
-    let mut buffer = String::new();
-    graph
-        .mem_dbg_on(&mut buffer, DbgFlags::default())
-        .expect("failed to render mem_dbg tree");
+    // Fill the reserved space. Adding the alias also adds its relation to `base`.
+    let base = table.add_qid(QidInfo::base(1)).unwrap();
+    let layout = [Some(base.bit(0)), None, None];
+    table
+        .add_qid(QidInfo::new(BitLayout::Alias(layout.into())))
+        .unwrap();
+    let full = reserved + size_of_val(&layout);
+    assert_eq!(table.mem_size(SizeFlags::default()), full);
+    assert_eq!(table.mem_size(SizeFlags::CAPACITY), full);
 }
