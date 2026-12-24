@@ -1,0 +1,6 @@
+fixes:
+  - |
+    Fixed :class:`.UnrollForLoops` unrolling a loop whose body has a ``break`` or ``continue`` inside
+    a :class:`.SwitchCaseOp` or :class:`.BoxOp`, which moved the jump out of its loop. Such loops are
+    now left as they are.
+    Fixed `#16863 <https://github.com/Qiskit/qiskit/issues/16863>`__.

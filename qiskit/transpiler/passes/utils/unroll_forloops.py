@@ -12,7 +12,7 @@
 
 """UnrollForLoops transpilation pass"""
 
-from qiskit.circuit import ForLoopOp, ContinueLoopOp, BreakLoopOp, IfElseOp
+from qiskit.circuit import BreakLoopOp, ContinueLoopOp, ControlFlowOp, ForLoopOp, WhileLoopOp
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.passes.utils import control_flow
 from qiskit.converters import circuit_to_dag
@@ -70,13 +70,16 @@ class UnrollForLoops(TransformationPass):
 
 
 def _body_contains_continue_or_break(circuit):
-    """Checks if a circuit contains ``continue``s or ``break``s. Conditional bodies are inspected."""
+    """Checks if a circuit contains ``continue``s or ``break``s that act on the enclosing loop.
+    Nested blocks are inspected, except for inner loops, which own their jumps."""
     for inst in circuit.data:
         operation = inst.operation
         if isinstance(operation, (ContinueLoopOp, BreakLoopOp)):
             return True
-        if isinstance(operation, IfElseOp):
-            for block in operation.params:
+        if isinstance(operation, ControlFlowOp) and not isinstance(
+            operation, (ForLoopOp, WhileLoopOp)
+        ):
+            for block in operation.blocks:
                 if _body_contains_continue_or_break(block):
                     return True
     return False
