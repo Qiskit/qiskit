@@ -30,6 +30,7 @@ from qiskit._accelerate.synthesis.multi_controlled import (
     synth_mcx_noaux_sp22 as synth_mcx_noaux_sp22_rs,
     synth_mcx_1_kg24 as synth_mcx_1_kg24_rs,
     synth_mcx_2_kg24 as synth_mcx_2_kg24_rs,
+    synth_mcx_1_nzs24 as synth_mcx_1_nzs24_rs,
 )
 from .gray_code import gray_code_chain
 from qiskit.synthesis.multi_controlled.mcp_synthesis import (
@@ -543,6 +544,71 @@ def synth_mcx_2_dirty_kg24(num_ctrl_qubits: int) -> QuantumCircuit:
 
     return QuantumCircuit._from_circuit_data(
         synth_mcx_2_kg24_rs(num_ctrl_qubits, False), legacy_qubits=True
+    )
+
+
+def synth_mcx_1_dirty_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
+    r"""
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` total depth, :math:`O(k)` total size, and with a single dirty ancilla.
+    The depth is roughly double of :func:`~qiskit.synthesis.synth_mcx_1_clean_nzs24`.
+
+    For :math:`k = 3,4` the function calls :func:`~qiskit.synthesis.synth_mcx_n_dirty_m15`.
+    For :math:`k = 1,2` the function falls back to the explicit CX and CCX gates, respectively.
+
+    The construction is described in theorem 1 and corollary 3 in [1].
+
+    Args:
+        num_ctrl_qubits: The number of control qubits.
+
+    Returns:
+        The synthesized quantum circuit.
+
+    Raises:
+        QiskitError: If ``num_ctrl_qubits`` is negative.
+
+    References:
+        1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
+        `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
+    """
+    if num_ctrl_qubits < 0:
+        raise QiskitError(
+            "synth_mcx_1_dirty_nzs24 cannot be called with a negative number of control qubits."
+        )
+
+    return QuantumCircuit._from_circuit_data(
+        synth_mcx_1_nzs24_rs(num_ctrl_qubits, False), legacy_qubits=True
+    )
+
+
+def synth_mcx_1_clean_nzs24(num_ctrl_qubits: int) -> QuantumCircuit:
+    r"""
+    Synthesize a multi-controlled X-Gate with :math:`k > 4` controls in :math:`O(\log k)` total depth, :math:`O(k)` total size, and with a single clean ancilla.
+    For :math:`k = 3,4` the function calls :func:`~qiskit.synthesis.synth_mcx_n_clean_m15`.
+    For :math:`k = 1,2` the function falls back to the explicit CX and CCX gates, respectively.
+
+    The construction is described in theorem 1 in [1].
+
+    Args:
+        num_ctrl_qubits: The number of control qubits.
+
+    Returns:
+        The synthesized quantum circuit.
+
+    Raises:
+        QiskitError: If ``num_ctrl_qubits`` is negative.
+
+    References:
+        1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*
+        `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__
+    """
+
+    if num_ctrl_qubits < 0:
+        raise QiskitError(
+            "synth_mcx_1_clean_nzs24 cannot be called with a negative number of control qubits."
+        )
+
+    return QuantumCircuit._from_circuit_data(
+        synth_mcx_1_nzs24_rs(num_ctrl_qubits, True), legacy_qubits=True
     )
 
 

@@ -1,0 +1,19 @@
+features_transpiler:
+  - |
+    Added high-level-synthesis plugins for synthesizing an :class:`.MCXGate`:
+
+    * :class:`.MCXSynthesis1CleanNZS24`, based on :func:`.synth_mcx_1_clean_nzs24`.
+    * :class:`.MCXSynthesis1DirtyNZS24`, based on :func:`.synth_mcx_1_dirty_nzs24`.
+
+
+features_synthesis:
+  - |
+    Added functions for synthesizing an :class:`.MCXGate`:
+
+    * :func:`.synth_mcx_1_clean_nzs24` - a synthesis using one clean ancilla.
+    * :func:`.synth_mcx_1_dirty_nzs24` - a synthesis using one dirty ancilla.
+
+    Both functions have :math:`O(\log k)` total depth and :math:`O(k)` size with :math:`k` being the number of control qubits.
+
+
+    The circuits are based on `arXiv:2402.05053 <https://arxiv.org/abs/2402.05053>`__.

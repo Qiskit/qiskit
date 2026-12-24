@@ -13,9 +13,9 @@
 #[cfg(feature = "py")]
 pub use mcx::{
     c3x, c4x, synth_mcp_noaux_sp22, synth_mcp_noaux_v24, synth_mcrx_noaux, synth_mcry_noaux,
-    synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_2_kg24, synth_mcx_explicit,
-    synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15, synth_mcx_n_dirty_m15, synth_mcx_noaux_hp24,
-    synth_mcx_noaux_sp22,
+    synth_mcx_1_clean_b95, synth_mcx_1_kg24, synth_mcx_1_nzs24, synth_mcx_2_kg24,
+    synth_mcx_explicit, synth_mcx_n_clean_m15, synth_mcx_n_dirty_i15, synth_mcx_n_dirty_m15,
+    synth_mcx_noaux_hp24, synth_mcx_noaux_sp22,
 };
 pub use mcx::{synth_mcp_noaux_default, synth_mcrz_noaux};
 #[cfg(feature = "py")]
@@ -59,6 +59,14 @@ fn py_synth_mcx_1_kg24(num_controls: usize, clean: bool) -> PyResult<PyCircuitDa
 fn py_synth_mcx_2_kg24(num_controls: usize, clean: bool) -> PyResult<PyCircuitData> {
     Ok(synth_mcx_2_kg24(num_controls, clean)?.into())
 }
+
+#[cfg(feature = "py")]
+#[pyfunction]
+#[pyo3(name="synth_mcx_1_nzs24", signature = (num_controls, clean))]
+fn py_synth_mcx_1_nzs24(num_controls: usize, clean: bool) -> PyResult<PyCircuitData> {
+    Ok(synth_mcx_1_nzs24(num_controls, clean)?.into())
+}
+
 #[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name="synth_mcx_n_clean_m15", signature = (num_controls))]
@@ -181,8 +189,8 @@ pub mod multi_controlled {
     use super::{
         mcmt::mcmt_v_chain, py_c3x, py_c4x, py_synth_mcp_noaux_default, py_synth_mcp_noaux_sp22,
         py_synth_mcp_noaux_v24, py_synth_mcrx_noaux, py_synth_mcry_noaux, py_synth_mcrz_noaux,
-        py_synth_mcx_1_clean_b95, py_synth_mcx_1_kg24, py_synth_mcx_2_kg24, py_synth_mcx_explicit,
-        py_synth_mcx_n_clean_m15, py_synth_mcx_n_dirty_i15, py_synth_mcx_n_dirty_m15,
-        py_synth_mcx_noaux_hp24, py_synth_mcx_noaux_sp22,
+        py_synth_mcx_1_clean_b95, py_synth_mcx_1_kg24, py_synth_mcx_1_nzs24, py_synth_mcx_2_kg24,
+        py_synth_mcx_explicit, py_synth_mcx_n_clean_m15, py_synth_mcx_n_dirty_i15,
+        py_synth_mcx_n_dirty_m15, py_synth_mcx_noaux_hp24, py_synth_mcx_noaux_sp22,
     };
 }

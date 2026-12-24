@@ -134,6 +134,8 @@ Multi Controlled Synthesis
 .. autofunction:: synth_mcx_1_dirty_kg24
 .. autofunction:: synth_mcx_2_clean_kg24
 .. autofunction:: synth_mcx_2_dirty_kg24
+.. autofunction:: synth_mcx_1_clean_nzs24
+.. autofunction:: synth_mcx_1_dirty_nzs24
 .. autofunction:: synth_mcx_n_dirty_i15
 .. autofunction:: synth_mcx_n_dirty_m15
 .. autofunction:: synth_mcx_n_clean_m15
