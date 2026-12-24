@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :class:`.CollectCliffords` removing delays from the circuit when run with
+    ``matrix_based=True``. They are now kept, as they are with ``matrix_based=False``.
+
+    See `#17913 <https://github.com/Qiskit/qiskit/issues/17913>`__.

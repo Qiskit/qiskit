@@ -784,6 +784,32 @@ class TestCliffordPasses(QiskitTestCase):
         op2 = Operator(qct)
         self.assertTrue(op1.equiv(op2))
 
+    def test_collect_cliffords_matrix_based_keeps_delays(self):
+        """Assert that delays are kept, and that nothing is collected across them."""
+        qc = QuantumCircuit(1)
+        for _ in range(2):
+            qc.h(0)
+            qc.rx(np.pi / 2, 0)
+            qc.delay(100, 0)
+
+        qct = CollectCliffords(matrix_based=True)(qc)
+
+        self.assertEqual(
+            [instruction.operation.name for instruction in qct],
+            ["clifford", "delay", "clifford", "delay"],
+        )
+
+    def test_collect_cliffords_matrix_based_ignores_barriers(self):
+        """Assert that gates are collected across barriers."""
+        qc = QuantumCircuit(1)
+        qc.h(0)
+        qc.barrier(0)
+        qc.rx(np.pi / 2, 0)
+
+        qct = CollectCliffords(matrix_based=True)(qc)
+
+        self.assertEqual([instruction.operation.name for instruction in qct], ["clifford"])
+
     def test_collect_all_clifford_gates(self):
         """Assert that CollectClifford collects all basis gates
         (including certain rotation gates with pi/2 angles)"""
