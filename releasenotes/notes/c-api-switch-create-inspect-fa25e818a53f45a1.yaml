@@ -1,0 +1,12 @@
+---
+features_c:
+  - |
+    Added :c:func:`qk_circuit_switch_bit`, :c:func:`qk_circuit_switch_reg` and
+    :c:func:`qk_circuit_switch_expr` for appending a switch control-flow instruction to a
+    ``QkCircuit``, with a clbit, a classical register or an expression as the target. Each case is
+    described by a :c:struct:`QkSwitchCaseEntry`.
+  - |
+    Added :c:func:`qk_control_flow_switch_case_labels` for retrieving all the labels of a case in a
+    switch instruction. Labels that do not fit in a ``uint64_t`` are returned in a
+    :c:struct:`QkSwitchCaseBigLabels` as ``QkBigUint`` values, which you free with
+    :c:func:`qk_control_flow_switch_case_big_labels_clear`.

@@ -203,18 +203,44 @@ impl From<Option<&BoxDuration>> for CBoxDurationKind {
     }
 }
 
-/// Contains the labels for a Switch case.
+/// Contains the labels for a Switch case that fit in a ``uint64_t``.
 ///
 /// This struct holds an array of label values that a Switch case matches against.
 /// For example, a case like ``case(1, 2, 3)`` would have three labels: 1, 2, and 3.
-/// The memory for the labels array is allocated by `qk_control_flow_switch_case_labels_uint`
-/// and must be freed using `qk_control_flow_switch_case_labels_clear`.
+///
+/// The struct is used both for creating and for inspecting a Switch case:
+///
+/// * **Creating:** set the ``labels`` and ``num_labels`` fields of ``QkSwitchCaseEntry.labels``
+///   to an array that you own, and pass the entry to the Switch instruction constructors.
+/// * **Inspecting:** the struct is populated by `qk_control_flow_switch_case_labels_uint` or
+///   `qk_control_flow_switch_case_labels`. These functions allocate the labels array, which must
+///   be freed using `qk_control_flow_switch_case_labels_clear`.
 #[repr(C)]
 pub struct CSwitchCaseLabels {
     /// Pointer to an array of label values
-    labels: *const u64,
+    pub labels: *const u64,
     /// Number of labels in the array
-    num_labels: usize,
+    pub num_labels: usize,
+}
+
+/// Contains the labels of a Switch case that do not fit in a ``uint64_t``.
+///
+/// This struct holds an array of ``QkBigUint`` label values. It is the counterpart of
+/// `QkSwitchCaseLabels`, which holds the labels that fit in a ``uint64_t``. Like it,
+/// it is used both for creating and for inspecting a Switch case.
+///
+/// * **Creating:** set the ``labels`` and ``num_labels`` fields of
+///   ``QkSwitchCaseEntry.big_labels`` to an array that you own. The array is only borrowed for the
+///   duration of the call, so you keep ownership of it.
+/// * **Inspecting:** the struct is populated by `qk_control_flow_switch_case_labels`, which
+///   allocates the array and every label in it. They must be freed using
+///   `qk_control_flow_switch_case_big_labels_clear`.
+#[repr(C)]
+pub struct CSwitchCaseBigLabels {
+    /// Pointer to an array of label values
+    pub labels: *const CBigUint,
+    /// Number of labels in the array
+    pub num_labels: usize,
 }
 
 /// The kind of loop parameter in a ForLoop control flow instruction.
@@ -1621,6 +1647,101 @@ pub unsafe extern "C" fn qk_control_flow_switch_case_labels_uint(
 }
 
 /// @ingroup QkControlFlow
+/// Get all the labels for a specific case in a Switch statement, without loss of information.
+///
+/// Labels that fit in a ``uint64_t`` are written to ``out_labels`` and the other labels are written
+/// to ``out_big_labels``. Each label appears in exactly one of the two. The order of the labels
+/// has not special meaning.
+///
+/// An output with no labels has ``num_labels = 0`` and ``labels = NULL``. If ``cf_inst`` is not a
+/// Switch instruction, both outputs are empty.
+///
+/// @param cf_inst A pointer to the control flow instruction.
+///     The control flow instruction must be of a Switch kind.
+/// @param case_idx The index of the case whose labels to retrieve. Use
+///     `qk_control_flow_switch_num_cases` to query the number of cases.
+/// @param out_labels A pointer to a `QkSwitchCaseLabels` struct to write the labels that fit in a
+///     ``uint64_t`` to. If ``num_labels > 0``, call `qk_control_flow_switch_case_labels_clear` to free it.
+/// @param out_big_labels A pointer to a `QkSwitchCaseBigLabels` struct to write the other labels
+///     to. If ``num_labels > 0``, call `qk_control_flow_switch_case_big_labels_clear` to free it.
+///
+/// # Example
+/// ```c
+/// // Assuming cf_inst is a Switch control flow instruction
+/// QkSwitchCaseLabels labels;
+/// QkSwitchCaseBigLabels big_labels;
+/// qk_control_flow_switch_case_labels(cf_inst, 0, &labels, &big_labels);
+/// for (size_t i = 0; i < labels.num_labels; i++) {
+///     printf("Label: %lu\n", labels.labels[i]);
+/// }
+/// for (size_t i = 0; i < big_labels.num_labels; i++) {
+///     // Use big_labels.labels[i], a QkBigUint
+/// }
+/// qk_control_flow_switch_case_labels_clear(&labels);
+/// qk_control_flow_switch_case_big_labels_clear(&big_labels);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``cf_inst`` is not a valid pointer to a ``QkControlFlowInstruction``,
+/// if ``out_labels`` is not a valid, aligned pointer to writable memory for a
+/// `QkSwitchCaseLabels`, if ``out_big_labels`` is not one for a `QkSwitchCaseBigLabels`, or if
+/// ``case_idx`` is out of bounds for a Switch instruction.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_control_flow_switch_case_labels(
+    cf_inst: *const CControlFlowInstruction,
+    case_idx: usize,
+    out_labels: *mut CSwitchCaseLabels,
+    out_big_labels: *mut CSwitchCaseBigLabels,
+) {
+    // SAFETY: Per documentation, cf_inst is a valid pointer to a CControlFlowInstruction.
+    let cf_inst = unsafe { &*cf_inst };
+
+    let mut switch_labels = CSwitchCaseLabels {
+        labels: std::ptr::null(),
+        num_labels: 0,
+    };
+    let mut switch_big_labels = CSwitchCaseBigLabels {
+        labels: std::ptr::null(),
+        num_labels: 0,
+    };
+
+    if let ControlFlow::Switch { label_spec, .. } = &cf_inst.control_flow_inst().control_flow {
+        let mut labels = Vec::new();
+        let mut big_labels = Vec::new();
+
+        let case_labels = &label_spec[case_idx];
+        for spec in case_labels {
+            if let CaseSpecifier::Uint(label) = spec {
+                if let Some(u64_label) = label.to_u64() {
+                    labels.push(u64_label);
+                } else {
+                    big_labels.push(CBigUint::from_biguint(label));
+                }
+            }
+        }
+
+        if !labels.is_empty() {
+            switch_labels.num_labels = labels.len();
+            switch_labels.labels = Box::into_raw(labels.into_boxed_slice()) as *const u64;
+        }
+
+        if !big_labels.is_empty() {
+            switch_big_labels.num_labels = big_labels.len();
+            switch_big_labels.labels =
+                Box::into_raw(big_labels.into_boxed_slice()) as *const CBigUint;
+        }
+    }
+
+    // SAFETY: Per documentation, out_labels is a valid, aligned pointer to writable memory. The
+    // write does not drop the previous contents, which can be uninitialized.
+    unsafe { out_labels.write(switch_labels) }
+    // SAFETY: Per documentation, out_big_labels is a valid, aligned pointer to writable memory. The
+    // write does not drop the previous contents, which can be uninitialized.
+    unsafe { out_big_labels.write(switch_big_labels) }
+}
+
+/// @ingroup QkControlFlow
 /// Clear a `QkSwitchCaseLabels` struct.
 ///
 /// This function must be called to free the memory allocated by
@@ -1660,6 +1781,59 @@ pub unsafe extern "C" fn qk_control_flow_switch_case_labels_clear(labels: *mut C
         labels.labels = std::ptr::null();
         labels.num_labels = 0;
     }
+}
+
+/// @ingroup QkControlFlow
+/// Clear a `QkSwitchCaseBigLabels` struct.
+///
+/// This function must be called to free the memory allocated by
+/// `qk_control_flow_switch_case_labels`. After calling this function, the labels
+/// pointer in the struct will be set to null and the count will be set to zero.
+///
+/// @param labels A pointer to the `QkSwitchCaseBigLabels` struct to clear.
+///     The struct must have been previously populated by `qk_control_flow_switch_case_labels`.
+///
+/// # Example
+/// ```c
+/// // Assuming cf_inst is a Switch control flow instruction
+/// QkSwitchCaseLabels labels;
+/// QkSwitchCaseBigLabels big_labels;
+/// qk_control_flow_switch_case_labels(cf_inst, 0, &labels, &big_labels);
+/// // Use the labels...
+/// qk_control_flow_switch_case_labels_clear(&labels);
+/// qk_control_flow_switch_case_big_labels_clear(&big_labels);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``labels`` is not a valid pointer to a `QkSwitchCaseBigLabels` that
+/// was populated by `qk_control_flow_switch_case_labels` or already cleared by this function.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_control_flow_switch_case_big_labels_clear(
+    labels: *mut CSwitchCaseBigLabels,
+) {
+    // SAFETY: Per documentation, labels is a valid pointer to a CSwitchCaseBigLabels.
+    let labels = unsafe { &mut *labels };
+
+    if !labels.labels.is_null() && labels.num_labels > 0 {
+        // SAFETY: Per documentation, a non-null labels pointer was allocated by
+        // qk_control_flow_switch_case_labels as a boxed slice of num_labels elements.
+        let labels = unsafe {
+            Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                labels.labels as *mut CBigUint,
+                labels.num_labels,
+            ))
+        };
+
+        for label in labels {
+            // SAFETY: Each label's limbs were allocated by CBigUint::from_biguint, and the label
+            // is freed once because the boxed slice owns it.
+            unsafe { label.free() }
+        }
+    }
+
+    labels.labels = std::ptr::null();
+    labels.num_labels = 0;
 }
 
 //////////////////////////////////////////////////////////////////
@@ -2355,6 +2529,8 @@ pub unsafe extern "C" fn inner_test_add_input_var(
 
 #[cfg(test)]
 mod test {
+    use std::mem::MaybeUninit;
+
     use super::*;
 
     #[test]
@@ -2372,18 +2548,22 @@ mod test {
         let case_block = CircuitData::new(None, None, Param::Float(0.0)).unwrap();
         let case_block_id = circuit.add_block(case_block);
 
-        // Create a classical register for the switch target
+        // Add the classical register for the switch target
+        let _ = circuit.add_creg(creg.clone(), true);
 
         // Create a switch instruction with one case and labels (1, 2, 3)
         let switch_op = PackedOperation::from(ControlFlowInstruction {
             control_flow: ControlFlow::Switch {
                 target: SwitchTarget::Register(creg),
-                cases: 1,
-                label_spec: vec![vec![
-                    CaseSpecifier::Uint(BigUint::from(1u32)),
-                    CaseSpecifier::Uint(BigUint::from(2u32)),
-                    CaseSpecifier::Uint(BigUint::from(3u32)),
-                ]],
+                cases: 2,
+                label_spec: vec![
+                    vec![
+                        CaseSpecifier::Uint(BigUint::from(1u32)),
+                        CaseSpecifier::Uint(BigUint::from(2u32)),
+                        CaseSpecifier::Uint(BigUint::from(u128::MAX)),
+                    ],
+                    vec![CaseSpecifier::Default],
+                ],
             },
             num_qubits: 1,
             num_clbits: 2,
@@ -2408,13 +2588,11 @@ mod test {
             "Labels pointer should not be null"
         );
 
-        unsafe {
-            let labels_slice =
-                std::slice::from_raw_parts(case_labels.labels, case_labels.num_labels);
-            assert_eq!(labels_slice[0], 1, "First label should be 1");
-            assert_eq!(labels_slice[1], 2, "Second label should be 2");
-            assert_eq!(labels_slice[2], 3, "Third label should be 3");
-        }
+        let labels_slice =
+            unsafe { std::slice::from_raw_parts(case_labels.labels, case_labels.num_labels) };
+        assert_eq!(labels_slice[0], 1, "First label should be 1");
+        assert_eq!(labels_slice[1], 2, "Second label should be 2");
+        assert_eq!(labels_slice[2], u64::MAX, "Third label should be u64::MAX");
 
         unsafe {
             qk_control_flow_switch_case_labels_clear(&mut case_labels);
@@ -2428,5 +2606,58 @@ mod test {
             case_labels.labels.is_null(),
             "labels pointer should be null after clear"
         );
+
+        let mut labels = MaybeUninit::<CSwitchCaseLabels>::uninit();
+        let mut big_labels = MaybeUninit::<CSwitchCaseBigLabels>::uninit();
+        unsafe {
+            qk_control_flow_switch_case_labels(
+                &cf_inst,
+                1,
+                labels.as_mut_ptr(),
+                big_labels.as_mut_ptr(),
+            );
+
+            let labels = labels.assume_init();
+            assert!(labels.labels.is_null(), "labels.labels should be null");
+            assert_eq!(labels.num_labels, 0, "labels.num_labels should be 0");
+
+            let big_labels = big_labels.assume_init();
+            assert!(
+                big_labels.labels.is_null(),
+                "big_labels.labels should be null"
+            );
+            assert_eq!(
+                big_labels.num_labels, 0,
+                "big_labels.num_labels should be 0"
+            );
+        }
+
+        let mut labels = MaybeUninit::<CSwitchCaseLabels>::uninit();
+        let mut big_labels = MaybeUninit::<CSwitchCaseBigLabels>::uninit();
+        unsafe {
+            qk_control_flow_switch_case_labels(
+                &cf_inst,
+                0,
+                labels.as_mut_ptr(),
+                big_labels.as_mut_ptr(),
+            );
+
+            let mut labels = labels.assume_init();
+            assert!(!labels.labels.is_null(), "labels.labels should not be null");
+            assert_eq!(labels.num_labels, 2, "labels.num_labels should be 2");
+
+            let mut big_labels = big_labels.assume_init();
+            assert!(
+                !big_labels.labels.is_null(),
+                "big_labels.labels should not be null"
+            );
+            assert_eq!(
+                big_labels.num_labels, 1,
+                "big_labels.num_labels should be 1"
+            );
+
+            qk_control_flow_switch_case_labels_clear(&mut labels);
+            qk_control_flow_switch_case_big_labels_clear(&mut big_labels);
+        }
     }
 }
