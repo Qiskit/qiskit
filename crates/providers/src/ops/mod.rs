@@ -36,7 +36,7 @@ pub use constant::Constant;
 pub use dot_general::{DotDims, DotGeneral};
 pub use error::MathOpError;
 pub use euler_angles::EulerAnglesZYZ;
-pub use program_op::{BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKIT};
+pub use program_op::{BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKIT, StoredOp};
 pub use random::{CounterUnit, Entropy, RandomOpError, Split, Uniform, UniformInt};
 
 pub use reduction::{Mean, Std, Variance};

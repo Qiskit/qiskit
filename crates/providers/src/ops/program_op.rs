@@ -12,6 +12,7 @@
 
 //! Defines the contract of atomic units within a quantum program.
 
+use crate::ops;
 use crate::tensor::{Tensor, TensorType};
 use dyn_clone::DynClone;
 use std::fmt::Debug;
@@ -174,6 +175,170 @@ impl ToOwned for dyn ErasedProgramOp {
 
     fn to_owned(&self) -> Self::Owned {
         dyn_clone::clone_box(self)
+    }
+}
+
+// An enum for statically defined ops and a custom op variant.
+#[derive(Debug, Clone)]
+pub enum StoredOp {
+    ShotLoop(Box<ops::ShotLoop>),
+    Constant(Box<ops::Constant>),
+    Cast(Box<ops::Cast>),
+    BroadcastTo(Box<ops::BroadcastTo>),
+    Add(Box<ops::Add>),
+    Subtract(Box<ops::Subtract>),
+    Multiply(Box<ops::Multiply>),
+    Divide(Box<ops::Divide>),
+    Remainder(Box<ops::Remainder>),
+    Power(Box<ops::Power>),
+    BindParameters(Box<ops::BindParameters>),
+    BitwiseAnd(Box<ops::BitwiseAnd>),
+    BitwiseNot(Box<ops::BitwiseNot>),
+    BitwiseOr(Box<ops::BitwiseOr>),
+    BitwiseXor(Box<ops::BitwiseXor>),
+    Parity(Box<ops::Parity>),
+    DotGeneral(Box<ops::DotGeneral>),
+    EulerAnglesZYZ(Box<ops::EulerAnglesZYZ>),
+    Entropy(Box<ops::Entropy>),
+    Split(Box<ops::Split>),
+    Uniform(Box<ops::Uniform>),
+    UniformInt(Box<ops::UniformInt>),
+    Mean(Box<ops::Mean>),
+    Std(Box<ops::Std>),
+    Variance(Box<ops::Variance>),
+    Custom(BoxedProgramOp),
+}
+
+macro_rules! impl_stored_op_from {
+    ($($op:ident),+ $(,)?) => {
+        $(
+            impl From<ops::$op> for StoredOp {
+                fn from(op: ops::$op) -> Self {
+                    Self::$op(Box::new(op))
+                }
+            }
+        )+
+    };
+}
+
+impl_stored_op_from!(
+    ShotLoop,
+    Constant,
+    Cast,
+    BroadcastTo,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    Power,
+    BindParameters,
+    BitwiseAnd,
+    BitwiseNot,
+    BitwiseOr,
+    BitwiseXor,
+    Parity,
+    DotGeneral,
+    EulerAnglesZYZ,
+    Entropy,
+    Split,
+    Uniform,
+    UniformInt,
+    Mean,
+    Std,
+    Variance,
+);
+
+impl StoredOp {
+    pub fn as_erased_op(&self) -> &dyn ErasedProgramOp {
+        match self {
+            Self::ShotLoop(op) => op.as_ref(),
+            Self::Constant(op) => op.as_ref(),
+            Self::Cast(op) => op.as_ref(),
+            Self::BroadcastTo(op) => op.as_ref(),
+            Self::Add(op) => op.as_ref(),
+            Self::Subtract(op) => op.as_ref(),
+            Self::Multiply(op) => op.as_ref(),
+            Self::Divide(op) => op.as_ref(),
+            Self::Remainder(op) => op.as_ref(),
+            Self::Power(op) => op.as_ref(),
+            Self::BindParameters(op) => op.as_ref(),
+            Self::BitwiseAnd(op) => op.as_ref(),
+            Self::BitwiseNot(op) => op.as_ref(),
+            Self::BitwiseOr(op) => op.as_ref(),
+            Self::BitwiseXor(op) => op.as_ref(),
+            Self::Parity(op) => op.as_ref(),
+            Self::DotGeneral(op) => op.as_ref(),
+            Self::EulerAnglesZYZ(op) => op.as_ref(),
+            Self::Entropy(op) => op.as_ref(),
+            Self::Split(op) => op.as_ref(),
+            Self::Uniform(op) => op.as_ref(),
+            Self::UniformInt(op) => op.as_ref(),
+            Self::Mean(op) => op.as_ref(),
+            Self::Std(op) => op.as_ref(),
+            Self::Variance(op) => op.as_ref(),
+            Self::Custom(op) => op.as_ref(),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        self.as_erased_op().name()
+    }
+
+    /// Return the namespace this op belongs to.
+    pub fn namespace(&self) -> &str {
+        self.as_erased_op().namespace()
+    }
+
+    /// Return the namespace and name as one string.
+    pub fn full_name(&self) -> String {
+        self.as_erased_op().full_name()
+    }
+
+    /// Return a short summary of the content of this op, `axis=0` for instance.
+    pub fn describe(&self) -> Option<String> {
+        self.as_erased_op().describe()
+    }
+
+    /// Return the number of operand tensors this op consumes.
+    pub fn arity(&self) -> usize {
+        self.as_erased_op().arity()
+    }
+
+    /// Return whether [`Self::eval`] contains an implementation.
+    pub fn has_builtin_eval(&self) -> bool {
+        self.as_erased_op().has_builtin_eval()
+    }
+
+    /// Infer the types of this op's results from the types of its operands.
+    ///
+    /// This runs when the op is added to a program function, so that every program and every
+    /// function it owns is well-defined at all times. The types returned here are the ones later
+    /// ops are checked against.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `inputs.len()` is not [`Self::arity`].
+    pub fn infer_output_types(
+        &self,
+        inputs: &[TensorType],
+    ) -> Result<Vec<TensorType>, BoxedOpError> {
+        self.as_erased_op().infer_output_types(inputs)
+    }
+
+    /// Evaluate this op on `args`, returning one tensor per result.
+    ///
+    /// The returned tensors match, in count and type, what [`Self::infer_output_types`] returns
+    /// the corresponding operand types. An error is a last resort: for example, a division op returns non-finite
+    /// values for a zero divisor rather than failing, so that the rest of the program's data stays
+    /// usable. An op whose [`Self::has_builtin_eval`] is false always returns an error.
+    ///
+    /// # Panics
+    ///
+    /// May panic if `args` does not correspond with a non-erroring input to
+    /// [`Self::infer_output_types`].
+    pub fn eval(&self, args: &[Tensor]) -> Result<Vec<Tensor>, BoxedOpError> {
+        self.as_erased_op().eval(args)
     }
 }
 
