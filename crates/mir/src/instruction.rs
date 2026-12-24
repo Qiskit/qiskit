@@ -18,7 +18,7 @@ use crate::ops::{
     MirOp::{BoolNot, PauliMeasure, PauliRotation},
     pbc::PauliString,
 };
-use crate::qid::{Qid, QidList, table::ResourceTable};
+use crate::qid::{OverlapChecker, Qid, QidList, table::ResourceTable};
 use crate::symbol_table::{SymbolId, SymbolIdList, SymbolTable, SymbolType};
 use std::fmt;
 use thiserror::Error;
@@ -96,6 +96,16 @@ impl MirInstruction {
         resource_table: &ResourceTable,
         symbol_table: &SymbolTable,
     ) -> Result<(), InstructionVerificationError> {
+        let mut overlap_checker = OverlapChecker::new(resource_table);
+        self.verify_with_checker(resource_table, symbol_table, &mut overlap_checker)
+    }
+    /// Run [`verify`](Self::verify) with a reusable [`OverlapChecker`].
+    pub(crate) fn verify_with_checker(
+        &self,
+        resource_table: &ResourceTable,
+        symbol_table: &SymbolTable,
+        overlap_checker: &mut OverlapChecker,
+    ) -> Result<(), InstructionVerificationError> {
         // Verify all Qids exist in the ResourceTable
         for &q in self.qids().inner().iter() {
             if resource_table.info(q).is_none() {
@@ -104,7 +114,7 @@ impl MirInstruction {
         }
 
         // Verify none of the Qids are aliased to each other
-        if resource_table.overlap(self.qids().inner().iter().copied()) {
+        if overlap_checker.overlap(self.qids().inner().iter().copied()) {
             return Err(InstructionVerificationError::AliasedQids);
         }
 
