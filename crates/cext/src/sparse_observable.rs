@@ -308,7 +308,7 @@ pub unsafe extern "C" fn qk_obs_add_term(
 /// @param out A pointer to a ``QkObsTerm`` used to return the observable term.
 ///
 /// @return ``QkExitCode_Success`` on success, or ``QkExitCode_IndexError`` if ``index``
-///     is out of bounds.
+///     is out of bounds or overflows.
 ///
 /// # Example
 /// ```c
@@ -334,7 +334,9 @@ pub unsafe extern "C" fn qk_obs_term(
     let out = unsafe { &mut *out };
     let obs = unsafe { &mut *obs };
 
-    let index = index as usize;
+    let Ok(index) = usize::try_from(index) else {
+        return ExitCode::IndexError;
+    };
     if index >= obs.num_terms() {
         return ExitCode::IndexError;
     }
