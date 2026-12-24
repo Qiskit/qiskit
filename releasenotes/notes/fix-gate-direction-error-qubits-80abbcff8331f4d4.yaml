@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed the error messages of :class:`.GateDirection` for a two-qubit gate inside a control-flow
+    block.  The messages named the qubits of the block instead of the qubits of the circuit.
+    See `#17694 <https://github.com/Qiskit/qiskit/issues/17694>`__.

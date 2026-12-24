@@ -1,0 +1,13 @@
+features_c:
+  - |
+    Added the ``qubit_wire_order`` and ``clbit_wire_order`` fields to
+    :c:struct:`QkCircuitDrawerConfig`. These fields accept permutations of the
+    circuit's qubit and classical-bit indices, respectively, allowing callers
+    to customize the displayed wire order in text circuit drawings produced by
+    :c:func:`qk_circuit_draw`.
+
+upgrade_c:
+  - |
+    :c:func:`qk_circuit_draw` now returns ``NULL`` if either ``qubit_wire_order``
+    or ``clbit_wire_order`` is not a valid permutation of qubits or clbits. 
+    Check the return value before using the string. 

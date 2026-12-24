@@ -66,6 +66,16 @@ impl PauliTensor {
             z: self.z.broadcast_to(shape)?,
         })
     }
+
+    /// Return a tensor over the bits `x` and `z`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `x` and `z` have different shapes.
+    pub(crate) fn new(x: BitTensor, z: BitTensor) -> Self {
+        assert_eq!(x.shape(), z.shape(), "the x and z bits have one shape");
+        Self { x, z }
+    }
 }
 
 #[cfg(test)]

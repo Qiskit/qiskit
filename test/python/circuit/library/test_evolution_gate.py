@@ -623,6 +623,31 @@ class TestEvolutionGate(QiskitTestCase):
                 ),
             )
 
+    @data(
+        (LieTrotter, {"reps": 2}),
+        (SuzukiTrotter, {"order": 2, "reps": 2}),
+        (SuzukiTrotter, {"order": 4, "reps": 1}),
+        (QDrift, {"reps": 4, "seed": 2}),
+    )
+    @unpack
+    def test_atomic_evolution_time(self, synthesis_class, kwargs):
+        """Test a custom atomic_evolution evolves for the correct time, see #17631."""
+        op = SparsePauliOp(["XX", "YZ", "ZI"], [0.3, -0.2, 0.5])
+        time = 0.7
+
+        default = PauliEvolutionGate(op, time, synthesis=synthesis_class(**kwargs))
+        custom = PauliEvolutionGate(
+            op,
+            time,
+            synthesis=synthesis_class(
+                atomic_evolution=observable_supporting_evolution,
+                atomic_evolution_sparse_observable=True,
+                **kwargs,
+            ),
+        )
+
+        self.assertEqual(Operator(custom.definition), Operator(default.definition))
+
     def test_invalid_atomic_evolution(self):
         """Test a lying about the support of SparseObservable."""
         op = SparseObservable("IYXZ")
@@ -952,15 +977,12 @@ class TestEvolutionGate(QiskitTestCase):
 
 
 def exact_atomic_evolution(circuit, pauli, time):
-    """An exact atomic evolution for Suzuki-Trotter.
-
-    Note that the Pauli has a x2 coefficient already, hence we evolve for time/2.
-    """
+    """An exact atomic evolution for Suzuki-Trotter."""
     # workaround until SparseObservable does not natively implement to_matrix
     if isinstance(pauli, SparseObservable):
         pauli = SparsePauliOp.from_sparse_observable(pauli)
 
-    circuit.append(HamiltonianGate(pauli.to_matrix(), time / 2), circuit.qubits)
+    circuit.append(HamiltonianGate(pauli.to_matrix(), time), circuit.qubits)
 
 
 def diagonalizing_clifford(pauli: Pauli) -> QuantumCircuit:

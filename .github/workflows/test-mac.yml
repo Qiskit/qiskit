@@ -74,13 +74,21 @@ jobs:
           source test-job/bin/activate
           python -m pip install --no-build-isolation --no-deps test/capi_extension/qk_smoke
           python -P -m unittest discover -s test/capi_extension/qk_smoke/tests -v
+
+      # We put this into the environment so a) we can see it in the log and b) all `stestr` workers
+      # see the same value, which evens out any potential non-determinism in worker discovery.
+      - name: Fix Python hash seed
+        run: |
+          set -e
+          seed=$(python -S -c 'import random; print(random.randint(1, (1 << 32) - 1))')
+          echo "PYTHONHASHSEED=$seed"
+          echo "PYTHONHASHSEED=$seed" >> "$GITHUB_ENV"
+
       - name: "Run tests"
         run: |
           set -e
           source test-job/bin/activate
           python tools/report_numpy_state.py
-          export PYTHONHASHSEED=$(python -S -c "import random; print(random.randint(1, 4294967295))")
-          echo "PYTHONHASHSEED=$PYTHONHASHSEED"
           stestr run --slowest --abbreviate
         env:
           QISKIT_PARALLEL: FALSE

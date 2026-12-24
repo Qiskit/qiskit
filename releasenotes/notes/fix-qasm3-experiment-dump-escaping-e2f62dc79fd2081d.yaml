@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    The experimental OpenQASM 3 exporter (:func:`.qasm3.dumps_experimental`) now correctly escapes
+    non-ASCII number characters, and all initial numbers, in identifiers.  A similar bugfix was made
+    to the default exporter in Qiskit v2.3.1.
