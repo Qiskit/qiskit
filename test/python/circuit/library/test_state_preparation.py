@@ -153,6 +153,19 @@ class TestStatePreparation(QiskitTestCase):
 
         self.assertTrue(Statevector(qc).equiv(np.array([1, 1]) / np.sqrt(2)))
 
+    def test_inverse_with_normalize(self):
+        """Test inverse of a StatePreparation created with normalize=True.
+
+        Regression test of #17844.
+        """
+        stateprep = StatePreparation([1, 1, 1, 1], normalize=True)
+        qc = QuantumCircuit(2)
+        qc.append(stateprep, [0, 1])
+        qc.append(stateprep.inverse(), [0, 1])
+        self.assertTrue(np.allclose(Operator(qc).data, np.identity(2**qc.num_qubits)))
+        # The double inverse must also keep working.
+        self.assertTrue(np.allclose(stateprep.inverse().inverse().params, stateprep.params))
+
 
 if __name__ == "__main__":
     unittest.main()
