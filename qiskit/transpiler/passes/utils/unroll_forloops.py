@@ -60,8 +60,11 @@ class UnrollForLoops(TransformationPass):
             unrolled_dag = circuit_to_dag(body).copy_empty_like()
             unrolled_dag.global_phase = 0
             for index_value in indexset:
+                # The loop parameter does not have to be used in the body.
                 bound_body = (
-                    body.assign_parameters({loop_param: index_value}) if loop_param else body
+                    body.assign_parameters({loop_param: index_value}, strict=False)
+                    if loop_param
+                    else body
                 )
                 unrolled_dag.compose(circuit_to_dag(bound_body), inplace=True)
             dag.substitute_node_with_dag(forloop_op, unrolled_dag)

@@ -69,6 +69,68 @@ class TestUnrollForLoops(QiskitTestCase):
 
         self.assertEqual(result, expected)
 
+    def test_unused_loop_parameter(self):
+        """Check that a loop whose parameter is not used in the body is still unrolled."""
+        body = QuantumCircuit(1)
+        body.h(0)
+        circuit = QuantumCircuit(1)
+        circuit.for_loop(range(3), Parameter("i"), body, [0], [])
+
+        expected = QuantumCircuit(1)
+        for _ in range(3):
+            expected.h(0)
+
+        self.assertEqual(UnrollForLoops()(circuit), expected)
+
+    def test_unused_loop_parameter_keeps_other_parameters(self):
+        """Check that only the loop parameter is bound, not other parameters in the body."""
+        theta = Parameter("theta")
+        body = QuantumCircuit(1)
+        body.rx(theta, 0)
+        circuit = QuantumCircuit(1)
+        circuit.for_loop(range(3), Parameter("i"), body, [0], [])
+
+        expected = QuantumCircuit(1)
+        for _ in range(3):
+            expected.rx(theta, 0)
+
+        self.assertEqual(UnrollForLoops()(circuit), expected)
+
+    def test_loop_parameter_only_in_global_phase(self):
+        """Check that a loop parameter used only in the global phase is bound."""
+        parameter = Parameter("i")
+        body = QuantumCircuit(1, global_phase=parameter)
+        body.h(0)
+        circuit = QuantumCircuit(1)
+        circuit.for_loop(range(3), parameter, body, [0], [])
+
+        expected = QuantumCircuit(1, global_phase=0 + 1 + 2)
+        for _ in range(3):
+            expected.h(0)
+
+        self.assertEqual(UnrollForLoops()(circuit), expected)
+
+    def test_loop_parameter_only_in_nested_block(self):
+        """Check that a loop parameter used only inside a nested block is bound."""
+        parameter = Parameter("i")
+
+        def conditional(angle):
+            true_body = QuantumCircuit(1, 1)
+            true_body.rx(angle, 0)
+            false_body = QuantumCircuit(1, 1)
+            circuit = QuantumCircuit(1, 1)
+            circuit.if_else((circuit.clbits[0], 1), true_body, false_body, [0], [0])
+            return circuit
+
+        circuit = QuantumCircuit(1, 1)
+        circuit.for_loop(range(3), parameter, conditional(parameter), [0], [0])
+
+        expected = QuantumCircuit(1, 1)
+        for value in range(3):
+            expected.compose(conditional(value), inplace=True)
+
+        self.assertEqual(UnrollForLoops()(circuit), expected)
+
     def test_preserves_body_global_phase(self):
         """Check that body global phase is accumulated once per loop iteration."""
         indexset = range(3)

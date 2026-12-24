@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :class:`.UnrollForLoops` raising a :exc:`.CircuitError` when the loop parameter of a
+    :meth:`.QuantumCircuit.for_loop` is not used in the loop body. The loop is now unrolled as if
+    it had no loop parameter.
+
+    Fixed `#17893 <https://github.com/Qiskit/qiskit/issues/17893>`__.
