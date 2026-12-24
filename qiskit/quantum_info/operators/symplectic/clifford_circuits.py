@@ -67,8 +67,9 @@ def _prepend_circuit(clifford, circuit, qargs=None):
     if qargs is None:
         qargs = list(range(clifford.num_qubits))
 
-    # reverse the order of instructions when prepending a circuit
-    for instruction in circuit.reverse_ops():
+    # Prepend the instructions in reverse order.  Do not use `QuantumCircuit.reverse_ops`, which
+    # also reverses the definitions of the instructions.
+    for instruction in reversed(circuit.data):
         if instruction.clbits:
             raise QiskitError(
                 f"Cannot apply Instruction with classical bits: {instruction.operation.name}"

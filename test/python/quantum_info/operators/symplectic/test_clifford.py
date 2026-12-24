@@ -863,6 +863,50 @@ class TestCliffordOperators(QiskitTestCase):
             value_circ_composed = cliff1.dot(circ2)
             self.assertEqual(target, value_circ_composed)
 
+    def test_compose_front_composite_gate(self):
+        """Test compose with front=True and dot with circuits that contain composite gates"""
+        inner = QuantumCircuit(2, name="inner")
+        inner.h(0)
+        inner.s(0)
+        inner.cx(0, 1)
+        outer = QuantumCircuit(3, name="outer")
+        outer.append(inner.to_gate(), [2, 0])
+        outer.sdg(2)
+        outer.h(1)
+        outer.append(inner.to_gate(), [1, 2])
+
+        one_level = QuantumCircuit(3)
+        one_level.append(inner.to_gate(), [2, 1])
+        two_levels = QuantumCircuit(3)
+        two_levels.x(1)
+        two_levels.append(outer.to_gate(), [1, 2, 0])
+        two_levels.h(0)
+
+        cliff = random_clifford(3, seed=1234)
+        for name, circuit in [("one level", one_level), ("two levels", two_levels)]:
+            target = cliff.to_matrix() @ Operator(circuit).data
+            original = circuit.copy()
+            for data in [circuit, circuit.to_gate()]:
+                with self.subTest(name=name, type=type(data).__name__):
+                    value = cliff.compose(data, front=True)
+                    self.assertTrue(matrix_equal(value.to_matrix(), target, ignore_phase=True))
+                    self.assertEqual(cliff.dot(data), value)
+            self.assertEqual(circuit, original)
+
+    @combine(num_qubits=[2, 3])
+    def test_compose_front_random_composite_gates(self, num_qubits):
+        """Test compose with front=True with random circuits made of composite gates"""
+        rng = np.random.default_rng(1234)
+        for seed in range(10):
+            cliff = random_clifford(num_qubits, seed=seed)
+            circuit = QuantumCircuit(num_qubits)
+            for i in range(3):
+                block = random_clifford_circuit(num_qubits, 5, gates="all", seed=100 * seed + i)
+                circuit.append(block.to_gate(), rng.permutation(num_qubits).tolist())
+            target = cliff.to_matrix() @ Operator(circuit).data
+            value = cliff.compose(circuit, front=True)
+            self.assertTrue(matrix_equal(value.to_matrix(), target, ignore_phase=True))
+
     @combine(num_qubits_1=[1, 2, 3], num_qubits_2=[1, 2, 3])
     def test_tensor_method(self, num_qubits_1, num_qubits_2):
         """Test tensor method"""
