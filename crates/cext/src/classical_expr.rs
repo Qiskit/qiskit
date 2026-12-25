@@ -903,6 +903,75 @@ pub unsafe extern "C" fn qk_expr_as_value(expr: *const Expr) -> *const Value {
 }
 
 /// @ingroup QkClassicalExpressions
+/// Create a Boolean variable expression that wraps a classical bit of a circuit.
+///
+/// @param circuit The circuit containing the bit.
+/// @param bit_idx The index of the classical bit in the circuit.
+///
+/// @return An owned expression to free with `qk_expr_free`, or ``NULL`` if ``circuit`` is
+/// ``NULL`` or the index is out of range.
+///
+/// # Safety
+///
+/// If non-null, ``circuit`` must point to a valid ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_clbit(
+    circuit: *const CircuitData,
+    bit_idx: u32,
+) -> *mut Expr {
+    // SAFETY: Per documentation, a non-null pointer points to a valid circuit.
+    let Some(circuit) = (unsafe { circuit.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    let Some(bit) = circuit.clbits().get(Clbit(bit_idx)) else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(Expr::Var(Var::Bit { bit: bit.clone() })))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Create an unsigned integer variable expression that wraps a classical register.
+///
+/// The integer width is the number of bits in the register. The expression retains its own
+/// reference to the register, so the caller may free the original register handle.
+///
+/// @param reg The classical register to wrap.
+///
+/// @return An owned expression to free with `qk_expr_free`, or ``NULL`` if ``reg`` is ``NULL``.
+///
+/// # Safety
+///
+/// If non-null, ``reg`` must point to a valid ``QkClassicalRegister``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_register(reg: *const ClassicalRegister) -> *mut Expr {
+    // SAFETY: Per documentation, a non-null pointer points to a valid register.
+    let Some(reg) = (unsafe { reg.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(Expr::Var(Var::Register {
+        register: reg.clone(),
+        ty: Type::Uint(reg.len() as u32),
+    })))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Free an owned classical expression.
+///
+/// @param expr The owned expression to free. ``NULL`` is accepted.
+///
+/// # Safety
+///
+/// If non-null, ``expr`` must be an owned expression pointer returned by a C API
+/// expression constructor and must not have been freed already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_free(expr: *mut Expr) {
+    if !expr.is_null() {
+        // SAFETY: Per documentation, the pointer is owned and was allocated by a constructor.
+        drop(unsafe { Box::from_raw(expr) });
+    }
+}
+
+/// @ingroup QkClassicalExpressions
 /// Return a view into the underlying variable of the expression node.
 ///
 /// @param expr A pointer to a variable expression node.

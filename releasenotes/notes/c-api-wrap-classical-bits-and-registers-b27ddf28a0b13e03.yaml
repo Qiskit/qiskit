@@ -1,0 +1,7 @@
+---
+features_c:
+  - |
+    Added :c:func:`qk_expr_from_clbit` and :c:func:`qk_expr_from_register` to
+    build classical variable expressions from a circuit's classical bit or a
+    classical register. The returned expressions are owned by the caller and
+    can be released with :c:func:`qk_expr_free`.

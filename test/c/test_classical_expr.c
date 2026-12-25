@@ -1031,6 +1031,63 @@ static int test_value_new_biguint(void) {
     return result;
 }
 
+static int test_expr_from_clbit(void) {
+    QkCircuit *circuit = qk_circuit_new(0, 2);
+    QkExprNode *expr = qk_expr_from_clbit(circuit, 1);
+    const QkVar *var = expr == NULL ? NULL : qk_expr_as_var(expr);
+    int result = Ok;
+    if (var == NULL || qk_var_kind(var) != QkVarKind_Bit ||
+        qk_var_type_info(var).ty != QkExprType_Bool || qk_var_clbit(var, circuit) != 1) {
+        fprintf(stderr, "Expected a Bool variable wrapping circuit clbit 1\n");
+        result = EqualityError;
+    }
+
+    QkExprNode *invalid = qk_expr_from_clbit(circuit, 2);
+    if (invalid != NULL) {
+        fprintf(stderr, "Expected NULL for an out-of-range clbit index\n");
+        result = EqualityError;
+    }
+
+    qk_expr_free(invalid);
+    qk_expr_free(expr);
+    qk_circuit_free(circuit);
+    return result;
+}
+
+static int test_expr_from_register(void) {
+    QkCircuit *circuit = qk_circuit_new(0, 1);
+    QkClassicalRegister *reg = qk_classical_register_new(3, "flags");
+    qk_circuit_add_classical_register(circuit, reg);
+    QkExprNode *expr = qk_expr_from_register(reg);
+    qk_classical_register_free(reg);
+
+    const QkVar *var = expr == NULL ? NULL : qk_expr_as_var(expr);
+    int result = Ok;
+    if (var == NULL || qk_var_kind(var) != QkVarKind_Register) {
+        fprintf(stderr, "Expected a variable wrapping a classical register\n");
+        result = EqualityError;
+    } else {
+        QkExprTypeInfo type = qk_var_type_info(var);
+        const QkClassicalRegister *wrapped = qk_var_register(var);
+        uint32_t bits[3];
+        if (wrapped == NULL || type.ty != QkExprType_Uint || type.width != 3 ||
+            qk_classical_register_num_bits(wrapped) != 3) {
+            fprintf(stderr, "Expected a Uint(3) variable wrapping a three-bit register\n");
+            result = EqualityError;
+        } else {
+            qk_classical_register_circuit_bits(wrapped, circuit, bits);
+            if (bits[0] != 1 || bits[1] != 2 || bits[2] != 3) {
+                fprintf(stderr, "Wrapped register did not retain its circuit bits\n");
+                result = EqualityError;
+            }
+        }
+    }
+
+    qk_expr_free(expr);
+    qk_circuit_free(circuit);
+    return result;
+}
+
 int test_classical_expr(void) {
     int num_failed = 0;
 
@@ -1038,6 +1095,8 @@ int test_classical_expr(void) {
     num_failed += RUN_TEST(test_op_types_roundtrip);
     num_failed += RUN_TEST(test_expr_kind_and_type);
     num_failed += RUN_TEST(test_expr_var);
+    num_failed += RUN_TEST(test_expr_from_clbit);
+    num_failed += RUN_TEST(test_expr_from_register);
     num_failed += RUN_TEST(test_expr_stretch);
     num_failed += RUN_TEST(test_expr_value);
     num_failed += RUN_TEST(test_expr_value_biguint);
