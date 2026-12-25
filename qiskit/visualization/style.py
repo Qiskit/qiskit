@@ -67,7 +67,9 @@ class StyleDict(dict):
             else:
                 self[attr] = other[attr]
 
-        super().update((key, value) for key, value in other.items() if key not in self.NESTED_ATTRS)
+        for key, value in other.items():
+            if key not in self.NESTED_ATTRS:
+                self[key] = value
 
 
 class DefaultStyle:

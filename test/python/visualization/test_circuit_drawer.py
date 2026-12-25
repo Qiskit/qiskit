@@ -288,3 +288,19 @@ class TestCircuitDrawer(QiskitTestCase):
         circuit.draw("latex_source")
         if optionals.HAS_MATPLOTLIB and optionals.HAS_PYLATEX:
             circuit.draw("mpl")
+
+    def test_styledict_update_warns_on_unsupported_key(self):
+        """Verify StyleDict.update routes keys through __setitem__ and warns on unknown keys."""
+        from qiskit.visualization.style import StyleDict
+
+        class TestStyle(StyleDict):
+            VALID_FIELDS = {"dpi"}
+            ABBREVIATIONS = {"d": "dpi"}
+            NESTED_ATTRS = {"displaycolor"}
+
+        style = TestStyle({"displaycolor": {"x": "red"}})
+        with self.assertWarnsRegex(UserWarning, r"style option \(fontColor\) is not supported"):
+            style.update({"fontColor": "red", "d": 100, "displaycolor": {"y": "blue"}})
+
+        self.assertEqual(style["dpi"], 100)
+        self.assertEqual(style["displaycolor"], {"x": "red", "y": "blue"})
