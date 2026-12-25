@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed an issue in :class:`.HoareOptimizer` where pairs of controlled
+    unitary gates were incorrectly removed when their base gates cancelled
+    only up to a global phase. The optimizer now accounts for this phase
+    when comparing controlled unitaries, preventing unintended changes
+    to the quantum state.
