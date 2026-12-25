@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :class:`.UnrollForLoops` raising ``AttributeError`` when a loop body contains an
+    :class:`.IfElseOp` without an ``else`` branch (for example, created with
+    :meth:`.QuantumCircuit.if_test`). The helper checking for ``continue`` and ``break`` operations
+    now iterates over ``operation.blocks`` instead of ``operation.params``, skipping absent
+    ``None`` branches. Fixed `#17875 <https://github.com/Qiskit/qiskit/issues/17875>`__.

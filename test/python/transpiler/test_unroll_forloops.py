@@ -165,6 +165,33 @@ class TestUnrollForLoops(QiskitTestCase):
 
         self.assertEqual(result, qc)
 
+    def test_if_without_else(self):
+        """Unrolling should succeed when an `if_test` without an `else` branch is in the body."""
+        qc = QuantumCircuit(1, 1)
+        with qc.for_loop(range(2)):
+            with qc.if_test((qc.clbits[0], 1)):
+                qc.x(0)
+
+        expected = QuantumCircuit(1, 1)
+        for _ in range(2):
+            with expected.if_test((expected.clbits[0], 1)):
+                expected.x(0)
+
+        result = UnrollForLoops()(qc)
+
+        self.assertEqual(result, expected)
+
+    def test_skip_break_in_if_without_else(self):
+        """Unrolling should be skipped when a `break` is inside an `if_test` without an `else`."""
+        qc = QuantumCircuit(1, 1)
+        with qc.for_loop(range(2)):
+            with qc.if_test((qc.clbits[0], 1)):
+                qc.break_loop()
+
+        result = UnrollForLoops()(qc)
+
+        self.assertEqual(result, qc)
+
     def test_max_target_depth(self):
         """Unrolling should not be done when results over `max_target_depth`"""
 
