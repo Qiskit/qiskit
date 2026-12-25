@@ -70,7 +70,8 @@ class QDrift(ProductFormula):
                 evolution to, the Pauli operator to evolve, and the evolution time. By default, a
                 single Pauli evolution is decomposed into a chain of ``CX`` gates and a single
                 ``RZ`` gate.
-            seed: An optional seed for reproducibility of the random sampling process.
+            seed: An optional seed for reproducible sampling. Each expansion starts from this
+                seed when supplied.
             wrap: Whether to wrap the atomic evolutions into custom gate objects. This only takes
                 effect when ``atomic_evolution is None``.
             preserve_order: If ``False``, allows reordering the terms of the operator to
@@ -93,6 +94,7 @@ class QDrift(ProductFormula):
             atomic_evolution_sparse_observable=atomic_evolution_sparse_observable,
         )
         self.sampled_ops = None
+        self._seed = seed
         self.rng = np.random.default_rng(seed)
 
     def expand(self, evolution: PauliEvolutionGate) -> list[tuple[str, tuple[int], float]]:
@@ -121,11 +123,10 @@ class QDrift(ProductFormula):
 
         num_gates = math.ceil(2 * (lambd**2) * (time**2) * self.reps)
 
+        rng = self.rng if self._seed is None else np.random.default_rng(self._seed)
         # The protocol calls for the removal of the individual coefficients,
         # and multiplication by a constant evolution time.
-        sampled = self.rng.choice(
-            np.array(paulis, dtype=object), size=(num_gates,), p=weights / lambd
-        )
+        sampled = rng.choice(np.array(paulis, dtype=object), size=(num_gates,), p=weights / lambd)
 
         rescaled_time = 2 * lambd / num_gates * time
         sampled_paulis = [
