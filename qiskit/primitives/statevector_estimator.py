@@ -35,7 +35,8 @@ class StatevectorEstimator(BaseEstimatorV2):
     This class is implemented via :class:`~.Statevector` which turns provided circuits into
     pure state vectors. These states are subsequently acted on by :class:`~.SparsePauliOp`,
     which implies that, at present, this implementation is only compatible with Pauli-based
-    observables.
+    observables. If an observable contains a projector, the job's ``result()`` method
+    raises :exc:`ValueError`.
 
     Each tuple of ``(circuit, observables, <optional> parameter values, <optional> precision)``,
     called an estimator primitive unified bloc (PUB), produces its own array-based result. The
@@ -151,6 +152,13 @@ class StatevectorEstimator(BaseEstimatorV2):
         rng = np.random.default_rng(self._seed)
         circuit = pub.circuit
         observables = pub.observables
+        # SparsePauliOp can interpret projector labels such as "+" and "-" as phases.
+        for observable in observables.sparse_observables_array().flat:
+            if observable.contains_projectors():
+                raise ValueError(
+                    "StatevectorEstimator only supports Pauli labels I, X, Y, and Z. "
+                    f"Found a projector in {observable}."
+                )
         parameter_values = pub.parameter_values
         precision = pub.precision
         bound_circuits = parameter_values.bind_all(circuit)
