@@ -304,6 +304,8 @@ class HoareOptimizer(TransformationPass):
         par1, par2 = gate1.params, gate2.params
         def1, def2 = gate1.definition, gate2.definition
 
+        # Global phase becomes relative for controlled gates.
+        ignore_phase = not (isinstance(gate1, ControlledGate) or isinstance(gate2, ControlledGate))
         if isinstance(gate1, ControlledGate):
             gate1 = gate1.base_gate
         gate1 = gate1.base_class
@@ -317,7 +319,7 @@ class HoareOptimizer(TransformationPass):
         if gate1 is Gate and gate2 is Gate:
             return def1 == def2 and def1 and def2
         elif gate1 is UnitaryGate and gate2 is UnitaryGate:
-            return matrix_equal(par1[0], par2[0], ignore_phase=True)
+            return matrix_equal(par1[0], par2[0], ignore_phase=ignore_phase)
 
         return gate1 == gate2 and par1 == par2
 
