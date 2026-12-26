@@ -76,7 +76,7 @@ def _body_contains_continue_or_break(circuit):
         if isinstance(operation, (ContinueLoopOp, BreakLoopOp)):
             return True
         if isinstance(operation, IfElseOp):
-            for block in operation.params:
+            for block in operation.blocks:
                 if _body_contains_continue_or_break(block):
                     return True
     return False
