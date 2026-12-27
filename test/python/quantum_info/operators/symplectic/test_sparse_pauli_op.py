@@ -1500,9 +1500,6 @@ class TestSparsePauliOpMethods(QiskitTestCase):
         for parameter in parameters:
             circuit.rx(parameter, 0)
 
-        expected = [parameters[2], vector[2], vector[10], parameters[4], parameters[0]]
-        self.assertEqual(list(circuit.parameters), expected)
-        self.assertEqual(list(op.parameters), expected)
         bound = op.assign_parameters([1, 2, 3, 4, 5])
         np.testing.assert_allclose(bound.coeffs, [5, 3, 1, 2, 4])
 

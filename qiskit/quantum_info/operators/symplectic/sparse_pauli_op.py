@@ -1207,12 +1207,7 @@ class SparsePauliOp(LinearOp):
             if isinstance(coeff, ParameterExpression):
                 ret |= coeff.parameters
 
-        def key(parameter):
-            if isinstance(parameter, ParameterVectorElement):
-                return (parameter.vector.name, parameter.index, parameter.uuid)
-            return (parameter.name, -1, parameter.uuid)
-
-        return ParameterView(sorted(ret, key=key))
+        return ParameterView(ret)
 
     def assign_parameters(
         self,
@@ -1244,7 +1239,11 @@ class SparsePauliOp(LinearOp):
 
         # turn the parameters to a dictionary
         if isinstance(parameters, Sequence):
-            free_parameters = bound.parameters
+            def key(parameter):
+                if isinstance(parameter, ParameterVectorElement):
+                    return (parameter.vector.name, parameter.index, parameter.uuid)
+                return (parameter.name, -1, parameter.uuid)
+            free_parameters = sorted(bound.parameters, key=key)
             if len(parameters) != len(free_parameters):
                 raise ValueError(
                     f"Mismatching number of values ({len(parameters)}) and parameters "
