@@ -1594,6 +1594,91 @@ pub unsafe extern "C" fn qk_expr_free(expr: *mut Expr) {
     drop(unsafe { Box::from_raw(expr) });
 }
 
+/// @ingroup QkClassicalExpressions
+/// Construct a variable expression node that wraps a classical bit of a circuit.
+///
+/// The expression has type ``QkExprType_Bool``. Use ``qk_expr_as_var`` to get a view
+/// of the underlying ``QkVar`` object.
+///
+/// @param circuit A pointer to the circuit that the bit belongs to.
+/// @param bit_idx The index of the classical bit in ``circuit``.
+///
+/// @return The new expression node, or ``NULL`` if ``bit_idx`` is not a valid classical bit index
+///     of ``circuit``. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkCircuit *qc = qk_circuit_new(0, 2);
+/// QkExprNode *expr = qk_expr_from_classical_bit(qc, 1);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_circuit_free(qc);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``circuit`` is not a valid, non-null pointer to a ``QkCircuit``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_classical_bit(
+    circuit: *const CircuitData,
+    bit_idx: u32,
+) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let circuit = unsafe { &*circuit };
+
+    let Some(clbit) = circuit.clbits().get(Clbit::from(bit_idx)) else {
+        return ptr::null_mut();
+    };
+
+    Box::into_raw(Box::new(Expr::Var(Var::Bit { bit: clbit.clone() })))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a variable expression node that wraps a classical register.
+///
+/// The type of the expression is inferred as ``QkExprType_Uint`` with a width equal to the number
+/// of bits in the register.  To use a different type, wrap the result with
+/// ``qk_expr_new_cast``.  The expression stores its own copy of ``creg``. Use ``qk_expr_as_var``
+/// to get a view of the underlying ``QkVar`` object.
+///
+/// @param creg A pointer to the register.
+///
+/// @return The new expression node, or ``NULL`` if the register has more than ``UINT32_MAX``
+///     bits.  Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkClassicalRegister *creg = qk_classical_register_new(3, "c");
+/// QkExprNode *expr = qk_expr_from_classical_register(creg);  // type: Uint with width 3
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_classical_register_free(creg);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``creg`` is not a valid, non-null pointer to a
+/// ``QkClassicalRegister``.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_classical_register(
+    creg: *const ClassicalRegister,
+) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+
+    // The width of Type::Uint is u32. Owning registers cannot have more than u32::MAX bits,
+    // but there is no bit limit for alias registers. Return NULL for an unrepresentable
+    // width instead of truncating it.
+    let Ok(width) = u32::try_from(creg.len()) else {
+        return ptr::null_mut();
+    };
+
+    Box::into_raw(Box::new(Expr::Var(Var::Register {
+        register: creg.clone(),
+        ty: Type::Uint(width),
+    })))
+}
+
 //////////////////////////////////////////////////////////////////
 // The functions below are used in the C testing, to generate   //
 // various objects for testing the C API. These functions       //

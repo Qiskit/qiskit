@@ -1151,6 +1151,113 @@ cleanup:
     return result;
 }
 
+/*
+ * Test creation and inspection of wrapping-variables.
+ */
+static int test_wrapping_variables(void) {
+    QkCircuit *circuit = qk_circuit_new(0, 1);
+    QkClassicalRegister *creg = qk_classical_register_new(2, "cr");
+    qk_circuit_add_classical_register(circuit, creg);
+
+    int result = Ok;
+    char *creg_name = NULL;
+    char *ref_name = NULL;
+
+    QkExprNode *valid_expr_var = qk_expr_from_classical_bit(circuit, 0);
+    if (valid_expr_var == NULL) {
+        fprintf(stderr,
+                "Expected qk_expr_from_classical_bit to succeed for a valid bit index, got NULL\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    const QkVar *var = qk_expr_as_var(valid_expr_var);
+    if (qk_var_kind(var) != QkVarKind_Bit) {
+        fprintf(stderr, "Expected a Bit variable for a circuit bit, got kind %d\n",
+                (int)qk_var_kind(var));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_var_clbit(var, circuit) != 0) {
+        fprintf(stderr, "Expected the variable to wrap clbit 0, got %u\n",
+                (unsigned)qk_var_clbit(var, circuit));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkExprTypeInfo var_type_info = qk_var_type_info(var);
+    if (var_type_info.ty != QkExprType_Bool) {
+        fprintf(stderr, "Expected a circuit bit variable to have type Bool, got %d\n",
+                (int)var_type_info.ty);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    QkExprNode *should_be_null =
+        qk_expr_from_classical_bit(circuit, qk_circuit_num_clbits(circuit));
+    if (should_be_null != NULL) {
+        fprintf(stderr, "Expected NULL for an out-of-range bit index, got a non-NULL expression\n");
+        result = EqualityError;
+        qk_expr_free(should_be_null);
+        goto cleanup;
+    }
+
+    qk_expr_free(valid_expr_var);
+    valid_expr_var = qk_expr_from_classical_register(creg);
+    if (valid_expr_var == NULL) {
+        fprintf(stderr, "Expected qk_expr_from_classical_register to succeed, got NULL\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    var = qk_expr_as_var(valid_expr_var);
+    if (qk_var_kind(var) != QkVarKind_Register) {
+        fprintf(stderr, "Expected a Register variable for a classical register, got kind %d\n",
+                (int)qk_var_kind(var));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    var_type_info = qk_var_type_info(var);
+    if (var_type_info.ty != QkExprType_Uint ||
+        var_type_info.width != qk_classical_register_num_bits(creg)) {
+        fprintf(stderr,
+                "Expected a register variable of type Uint with width %zu, got type %d with "
+                "width %" PRIu32 "\n",
+                qk_classical_register_num_bits(creg), (int)var_type_info.ty, var_type_info.width);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkClassicalRegister *reg_ref = qk_var_register(var);
+    creg_name = qk_classical_register_name(creg);
+    ref_name = qk_classical_register_name(reg_ref);
+
+    if (strcmp(creg_name, ref_name)) {
+        fprintf(stderr, "Expected the wrapped register to be named '%s', got '%s'\n", creg_name,
+                ref_name);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (qk_classical_register_num_bits(creg) != qk_classical_register_num_bits(reg_ref)) {
+        fprintf(stderr, "Expected the wrapped register to have %zu bits, got %zu\n",
+                qk_classical_register_num_bits(creg), qk_classical_register_num_bits(reg_ref));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    qk_circuit_free(circuit);
+    qk_expr_free(valid_expr_var);
+    qk_classical_register_free(creg);
+    qk_str_free(creg_name);
+    qk_str_free(ref_name);
+
+    return result;
+}
+
 int test_classical_expr(void) {
     int num_failed = 0;
 
@@ -1166,6 +1273,8 @@ int test_classical_expr(void) {
     num_failed += RUN_TEST(test_value_new);
     num_failed += RUN_TEST(test_value_new_biguint);
     num_failed += RUN_TEST(test_expr_from_terminals);
+    num_failed += RUN_TEST(test_wrapping_variables);
+
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);
 
