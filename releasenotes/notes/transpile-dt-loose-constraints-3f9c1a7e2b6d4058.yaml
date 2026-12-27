@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed :func:`.transpile` and :func:`.generate_preset_pass_manager` ignoring the
+    ``basis_gates`` and ``coupling_map`` arguments when ``backend`` and ``dt`` were also given.
+    See `#17937 <https://github.com/Qiskit/qiskit/issues/17937>`__.
