@@ -90,6 +90,7 @@ Optimizations
    OptimizeAnnotated
    OptimizeCliffordT
    OptimizeCliffords
+   OptimizeLinearBlocks
    OptimizeSwapBeforeMeasure
    RemoveDiagonalGatesBeforeMeasure
    RemoveFinalReset

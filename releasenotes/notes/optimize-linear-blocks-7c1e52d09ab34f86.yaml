@@ -1,0 +1,13 @@
+---
+features_transpiler:
+  - |
+    Added :class:`.OptimizeLinearBlocks`, a transpiler pass that resynthesizes blocks of
+    unlabeled CX gates on up to 256 qubits. It replaces a block only if the CX count
+    decreases, the count on each directed qubit pair does not increase, and neither the
+    depth nor the two-qubit depth of the circuit increases. For example, an isolated
+    eight-qubit CX layer in the ``entanglement="full"`` order of :func:`.n_local`
+    reduces from 28 to 7 CX gates.
+  - |
+    The default optimization stage at ``optimization_level=3`` now runs
+    :class:`.OptimizeLinearBlocks` after the optimization loop and any final layout
+    selection. The pass leaves circuits without CX gates unchanged.

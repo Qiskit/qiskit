@@ -455,6 +455,11 @@ pub fn optimization_stage(
                 Qubit(layout[&VirtualQubit(x.0)].0)
             });
         }
+        // This runs last because `vf2_layout_pass_exact` can find a worse layout, or none, for a
+        // circuit with fewer gates.
+        if let Some(out) = run_optimize_linear_blocks(dag)? {
+            *dag = out;
+        }
     }
     Ok(())
 }
@@ -1015,6 +1020,45 @@ mod tests {
                     transpiled.data().len()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_level_3_reduces_linear_blocks() {
+        let num_qubits = 6;
+        let mut target = Target::default();
+        target.num_qubits = Some(num_qubits);
+        let u_params = ["a", "b", "c"]
+            .map(|name| {
+                Param::ParameterExpression(Arc::new(ParameterExpression::from_symbol(
+                    Symbol::standalone(name.to_owned(), None),
+                )))
+            })
+            .into_iter()
+            .collect();
+        target
+            .add_instruction(
+                StandardGate::U.into(),
+                Some(Parameters::Params(u_params)),
+                None,
+                None,
+            )
+            .unwrap();
+        target
+            .add_instruction(StandardGate::CX.into(), None, None, None)
+            .unwrap();
+        let gates = (0..num_qubits).flat_map(|i| {
+            (i + 1..num_qubits)
+                .map(move |j| (StandardGate::CX, smallvec![], smallvec![Qubit(i), Qubit(j)]))
+        });
+        let circuit =
+            CircuitData::from_standard_gates(num_qubits, gates, Param::Float(0.0)).unwrap();
+        for (level, expected) in [
+            (OptimizationLevel::Level2, 15),
+            (OptimizationLevel::Level3, 5),
+        ] {
+            let (out, _) = transpile(&circuit, &target, level, Some(1.0), Some(0)).unwrap();
+            assert_eq!(out.count_ops().get("cx").copied(), Some(expected));
         }
     }
 }
