@@ -629,6 +629,11 @@ mod classical_expr {
             export_fn!(qk_var_kind),
             export_fn!(qk_var_clbit),
             export_fn!(qk_var_register),
+            export_fn!(qk_value_new_bool),
+            export_fn!(qk_expr_from_var),
+            export_fn!(qk_expr_from_stretch),
+            export_fn!(qk_expr_from_value),
+            export_fn!(qk_expr_free),
         ]
     });
 }

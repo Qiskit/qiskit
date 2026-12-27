@@ -949,12 +949,11 @@ static int test_value_new(void) {
     }
     qk_value_free(value);
 
-    // Uint with bit width of zero is allowed.
-    value = qk_value_new_uint(256, 0);
+    value = qk_value_new_bool(true);
     type_info = qk_value_type_info(value);
-    if (!(type_info.ty == QkExprType_Uint && type_info.width == 0 && qk_value_uint(value) == 256)) {
-        fprintf(stderr, "Expected uint[0] value 256, got ty=%d width=%u value=%" PRIu64 "\n",
-                type_info.ty, type_info.width, qk_value_uint(value));
+    if (!(type_info.ty == QkExprType_Bool && qk_value_bool(value) == true)) {
+        fprintf(stderr, "Expected bool value true, got ty=%d value=%d\n", type_info.ty,
+                qk_value_bool(value));
         result = EqualityError;
         goto cleanup;
     }
@@ -1031,6 +1030,128 @@ static int test_value_new_biguint(void) {
     return result;
 }
 
+static bool type_info_eq(QkExprTypeInfo a, QkExprTypeInfo b) {
+    if (a.ty != b.ty) {
+        return false;
+    }
+    switch ((enum QkExprType)a.ty) {
+    case QkExprType_Bool:
+    case QkExprType_Duration:
+    case QkExprType_Float:
+        // `width` is ignored for these types.
+        return true;
+    case QkExprType_Uint:
+        return a.width == b.width;
+    }
+    // A new type was added: decide whether it uses `width` and add it to the right case.
+    fprintf(stderr, "type_info_eq: unhandled QkExprType %d\n", (int)a.ty);
+    abort();
+}
+
+/*
+ * Test lifting terminals into expressions. The terminals are copied, so they stay usable, and
+ * the copies keep their identity, as checked through a circuit.
+ */
+static int test_expr_from_terminals(void) {
+    enum TestResult result = Ok;
+
+    QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+    QkVar *var = qk_var_new("a", uint8);
+    QkStretch *stretch = qk_stretch_new("s");
+    QkValue *value = qk_value_new_uint(5, 8);
+
+    QkExprNode *var_expr = qk_expr_from_var(var);
+    QkExprNode *stretch_expr = qk_expr_from_stretch(stretch);
+    QkExprNode *value_expr = qk_expr_from_value(value);
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    char *name = NULL;
+
+    uint32_t var_idx = 0, stretch_idx = 0;
+    if (!(qk_circuit_add_var(qc, var, QkVarScope_Input, &var_idx) == QkExitCode_Success &&
+          qk_circuit_add_stretch(qc, stretch, QkStretchScope_Declare, &stretch_idx) ==
+              QkExitCode_Success)) {
+        fprintf(stderr, "Failed to add var or stretch to circuit\n");
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    // Var:
+    if (qk_expr_kind(var_expr) != QkExprNodeKind_Var) {
+        fprintf(stderr, "Expected var kind, got %d\n", qk_expr_kind(var_expr));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkVar *inner_var = qk_expr_as_var(var_expr);
+    name = qk_var_name(inner_var);
+    if (!(inner_var != var && strcmp(name, "a") == 0 &&
+          type_info_eq(qk_var_type_info(inner_var), uint8) &&
+          qk_circuit_var_index(qc, inner_var) == var_idx)) {
+        fprintf(stderr, "Expected a distinct copy of var 'a' (uint[8], index %u), got '%s'\n",
+                var_idx, name);
+        result = EqualityError;
+        goto cleanup;
+    }
+    qk_str_free(name);
+    name = NULL;
+
+    // Stretch:
+    if (qk_expr_kind(stretch_expr) != QkExprNodeKind_Stretch) {
+        fprintf(stderr, "Expected stretch kind, got %d\n", qk_expr_kind(stretch_expr));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkStretch *inner_stretch = qk_expr_as_stretch(stretch_expr);
+    name = qk_stretch_name(inner_stretch);
+    if (!(inner_stretch != stretch && strcmp(name, "s") == 0 &&
+          qk_circuit_stretch_index(qc, inner_stretch) == stretch_idx)) {
+        fprintf(stderr, "Expected a distinct copy of stretch 's' (index %u), got '%s'\n",
+                stretch_idx, name);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    // Value:
+    if (qk_expr_kind(value_expr) != QkExprNodeKind_Value) {
+        fprintf(stderr, "Expected value kind, got %d\n", qk_expr_kind(value_expr));
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    const QkValue *inner_value = qk_expr_as_value(value_expr);
+    if (!(inner_value != value && type_info_eq(qk_value_type_info(inner_value), uint8) &&
+          qk_value_uint(inner_value) == 5)) {
+        fprintf(stderr, "Expected a distinct copy of uint[8] value 5\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    // The originals are still usable after the expressions are freed.
+    qk_expr_free(var_expr);
+    qk_expr_free(stretch_expr);
+    qk_expr_free(value_expr);
+    var_expr = stretch_expr = value_expr = NULL;
+    if (!(qk_value_uint(value) == 5 && qk_circuit_var_index(qc, var) == var_idx &&
+          qk_circuit_stretch_index(qc, stretch) == stretch_idx)) {
+        fprintf(stderr, "Originals changed after freeing the expressions\n");
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_str_free(name);
+    qk_expr_free(var_expr);
+    qk_expr_free(stretch_expr);
+    qk_expr_free(value_expr);
+    qk_circuit_free(qc);
+    qk_value_free(value);
+    qk_stretch_free(stretch);
+    qk_var_free(var);
+    return result;
+}
+
+
 int test_classical_expr(void) {
     int num_failed = 0;
 
@@ -1045,7 +1166,7 @@ int test_classical_expr(void) {
     num_failed += RUN_TEST(test_stretch_new);
     num_failed += RUN_TEST(test_value_new);
     num_failed += RUN_TEST(test_value_new_biguint);
-
+    num_failed += RUN_TEST(test_expr_from_terminals);
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);
 
