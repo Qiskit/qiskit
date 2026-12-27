@@ -1197,16 +1197,11 @@ class SparsePauliOp(LinearOp):
 
     @property
     def parameters(self) -> ParameterView:
-        r"""The free ``Parameter``\s in the coefficients, sorted by name.
-
-        Elements of a :class:`.ParameterVector` are sorted numerically by index,
-        as in :attr:`.QuantumCircuit.parameters`.
-        """
+        r"""Return the free ``Parameter``\s in the coefficients."""
         ret = set()
         for coeff in self.coeffs:
             if isinstance(coeff, ParameterExpression):
                 ret |= coeff.parameters
-
         return ParameterView(ret)
 
     def assign_parameters(
@@ -1239,10 +1234,12 @@ class SparsePauliOp(LinearOp):
 
         # turn the parameters to a dictionary
         if isinstance(parameters, Sequence):
+
             def key(parameter):
                 if isinstance(parameter, ParameterVectorElement):
                     return (parameter.vector.name, parameter.index, parameter.uuid)
                 return (parameter.name, -1, parameter.uuid)
+
             free_parameters = sorted(bound.parameters, key=key)
             if len(parameters) != len(free_parameters):
                 raise ValueError(
