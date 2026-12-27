@@ -875,13 +875,16 @@ impl State {
                 "gates must act on at least one qubit",
             )));
         }
-        bc.push(Some(InternalBytecode::DeclareOpaque {
-            name: name.clone(),
-            num_qubits,
-            num_params,
-        }));
-        self.define_gate(Some(&opaque_token), name, num_params, num_qubits)?;
-        Ok(1)
+        if self.define_gate(Some(&opaque_token), name.clone(), num_params, num_qubits)? {
+            bc.push(Some(InternalBytecode::DeclareOpaque {
+                name,
+                num_qubits,
+                num_params,
+            }));
+            Ok(1)
+        } else {
+            Ok(0)
+        }
     }
 
     /// Parse a gate application into the bytecode stream.  This resolves any broadcast over
@@ -1847,5 +1850,81 @@ impl State {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InternalBytecode, State};
+    use crate::ext::{ClassicalEvaluator, CustomInstruction};
+    use crate::lex::TokenStream;
+
+    fn parse_bytecode(
+        program: &str,
+        custom_instructions: &[CustomInstruction],
+    ) -> Vec<InternalBytecode> {
+        let tokens = TokenStream::from_string(program.to_owned(), false);
+        let mut state = State::new(tokens, vec![], custom_instructions, &[], false)
+            .expect("parser state should initialize");
+        let mut bc = Vec::new();
+        let mut out = Vec::new();
+        let evaluator = ClassicalEvaluator::detached();
+        while state
+            .parse_next(&mut bc, evaluator)
+            .expect("program should parse")
+            .is_some()
+        {
+            out.extend(bc.drain(..).flatten());
+        }
+        out
+    }
+
+    #[test]
+    fn opaque_custom_instruction_keeps_gate_ids_aligned() {
+        let program = concat!(
+            "OPENQASM 2.0;\n",
+            "opaque delay(t) q;\n",
+            "opaque other q;\n",
+            "gate foo a { U(0, 0, 0) a; }\n",
+            "gate bar a { U(pi, pi, pi) a; }\n",
+            "qreg q[1];\n",
+            "delay(1) q[0];\n",
+            "other q[0];\n",
+            "foo q[0];\n",
+            "bar q[0];\n",
+        );
+        for builtin in [false, true] {
+            let custom = [CustomInstruction {
+                name: "delay".to_owned(),
+                num_params: 1,
+                num_qubits: 1,
+                builtin,
+            }];
+            let bytecode = parse_bytecode(program, &custom);
+            let mut gates = vec!["delay".to_owned(), "U".to_owned(), "CX".to_owned()];
+            let mut called = Vec::new();
+            for op in bytecode {
+                match op {
+                    InternalBytecode::DeclareGate { name, .. }
+                    | InternalBytecode::DeclareOpaque { name, .. } => {
+                        gates.push(name);
+                    }
+                    InternalBytecode::Gate { id, .. } => {
+                        called.push(gates[id.0].clone());
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                gates,
+                vec!["delay", "U", "CX", "other", "foo", "bar"],
+                "builtin={builtin}"
+            );
+            assert_eq!(
+                called,
+                vec!["delay", "other", "foo", "bar"],
+                "builtin={builtin}"
+            );
+        }
     }
 }
