@@ -1679,6 +1679,297 @@ pub unsafe extern "C" fn qk_expr_from_classical_register(
     })))
 }
 
+/// @ingroup QkClassicalExpressions
+/// Construct a unary expression node.
+///
+/// No type checking is done: ``ty`` and ``constant`` are stored as given.
+///
+/// @param op The unary operator.
+/// @param operand The operand. Ownership is transferred to the new node.
+/// @param ty The result type of the expression.
+/// @param constant Whether the expression is constant.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo boolean = {QkExprType_Bool, 0};
+/// QkValue *value = qk_value_new_bool(true);
+/// QkExprNode *expr =
+///     qk_expr_new_unary(QkUnaryOpType_LogicNot, qk_expr_from_value(value), boolean, true);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_value_free(value);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``operand`` is not a valid, non-null pointer to a `QkExprNode`
+/// owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_new_unary(
+    op: CUnaryOpType,
+    operand: *mut Expr,
+    ty: CExprTypeInfo,
+    constant: bool,
+) -> *mut Expr {
+    // SAFETY: Per documentation, `operand` is a valid owned expression.
+    let operand = unsafe { *Box::from_raw(operand) };
+    Box::into_raw(Box::new(Expr::Unary(Box::new(Unary {
+        op: op.into(),
+        operand,
+        ty: ty.into(),
+        constant,
+    }))))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a binary expression node.
+///
+/// No type checking is done: ``ty`` and ``constant`` are stored as given.
+///
+/// Sub-expressions cannot be shared. To use an expression as a sub-expression in more than one
+/// place, make a copy with ``qk_expr_copy``.
+///
+/// @param op The binary operator.
+/// @param left The left operand. Ownership is transferred to the new node.
+/// @param right The right operand. Ownership is transferred to the new node.
+/// @param ty The result type of the expression.
+/// @param constant Whether the expression is constant.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+/// QkVar *var = qk_var_new("a", uint8);
+/// QkValue *five = qk_value_new_uint(5, 8);
+///
+/// // a + 5
+/// QkExprNode *expr = qk_expr_new_binary(QkBinaryOpType_Add, qk_expr_from_var(var),
+///                                       qk_expr_from_value(five), uint8, false);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_value_free(five);
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``left`` or ``right`` is not a valid, non-null pointer to a
+/// `QkExprNode` owned by the caller, or if ``left`` and ``right`` point to the same node.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_new_binary(
+    op: CBinaryOpType,
+    left: *mut Expr,
+    right: *mut Expr,
+    ty: CExprTypeInfo,
+    constant: bool,
+) -> *mut Expr {
+    // SAFETY: Per documentation, `left` and `right` are distinct, valid owned expressions.
+    let (left, right) = unsafe { (*Box::from_raw(left), *Box::from_raw(right)) };
+    Box::into_raw(Box::new(Expr::Binary(Box::new(Binary {
+        op: op.into(),
+        left,
+        right,
+        ty: ty.into(),
+        constant,
+    }))))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a cast expression node.
+///
+/// No type checking is done: ``ty``, ``constant`` and ``implicit`` are stored as given.
+///
+/// @param operand The expression to cast. Ownership is transferred to the new node.
+/// @param ty The type to cast to.
+/// @param constant Whether the expression is constant.
+/// @param implicit Whether the cast is implicit.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+/// QkExprTypeInfo boolean = {QkExprType_Bool, 0};
+/// QkVar *var = qk_var_new("a", uint8);
+/// QkExprNode *expr = qk_expr_new_cast(qk_expr_from_var(var), boolean, false, false);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``operand`` is not a valid, non-null pointer to a `QkExprNode`
+/// owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_new_cast(
+    operand: *mut Expr,
+    ty: CExprTypeInfo,
+    constant: bool,
+    implicit: bool,
+) -> *mut Expr {
+    // SAFETY: Per documentation, `operand` is a valid owned expression.
+    let operand = unsafe { *Box::from_raw(operand) };
+
+    Box::into_raw(Box::new(Expr::Cast(Box::new(Cast {
+        operand,
+        ty: ty.into(),
+        constant,
+        implicit,
+    }))))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct an index expression node.
+///
+/// No type checking is done: ``ty`` and ``constant`` are stored as given.
+///
+/// @param target The expression being indexed. Ownership is transferred to the new node.
+/// @param index The index expression. Ownership is transferred to the new node.
+/// @param ty The result type of the expression.
+/// @param constant Whether the expression is constant.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+/// QkExprTypeInfo boolean = {QkExprType_Bool, 0};
+/// QkVar *var = qk_var_new("a", uint8);
+/// QkValue *zero = qk_value_new_uint(0, 3);
+/// QkExprNode *expr =
+///     qk_expr_new_index(qk_expr_from_var(var), qk_expr_from_value(zero), boolean, false);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_value_free(zero);
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``target`` or ``index`` is not a valid, non-null pointer to a
+/// `QkExprNode` owned by the caller, or if ``target`` and ``index`` point to the same node.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_new_index(
+    target: *mut Expr,
+    index: *mut Expr,
+    ty: CExprTypeInfo,
+    constant: bool,
+) -> *mut Expr {
+    // SAFETY: Per documentation, `target` and `index` are distinct, valid owned expressions.
+    let (target, index) = unsafe { (*Box::from_raw(target), *Box::from_raw(index)) };
+    Box::into_raw(Box::new(Expr::Index(Box::new(Index {
+        target,
+        index,
+        ty: ty.into(),
+        constant,
+    }))))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Make a deep copy of an expression tree.
+///
+/// @param expr A pointer to the expression node to copy. It may be any node, including one
+///     borrowed from inside another expression, for example through ``qk_expr_binary_info``.
+///
+/// @return A new expression tree, independent of ``expr``. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+/// QkVar *var = qk_var_new("a", uint8);
+/// QkExprNode *a = qk_expr_from_var(var);
+///
+/// // a * a: the second operand must be a copy.
+/// QkExprNode *copy = qk_expr_copy(a);
+/// QkExprNode *expr = qk_expr_new_binary(QkBinaryOpType_Mul, a, copy, uint8, false);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``expr`` is not a valid, non-null pointer to a `QkExprNode`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_copy(expr: *const Expr) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let expr = unsafe { &*expr };
+    Box::into_raw(Box::new(expr.clone()))
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use qiskit_circuit::classical::{expr::Var, types::Type};
+    use std::ptr;
+    use uuid::Uuid;
+
+    #[test]
+    fn test_expression_ownership() {
+        // Let Miri test that the compound expression builders take ownership of
+        // their expression operands.
+
+        let var = Var::Standalone {
+            uuid: Uuid::new_v4().as_u128(),
+            name: "v".to_owned(),
+            ty: Type::Uint(1),
+        };
+        let value = Value::Uint {
+            raw: BigUint::from(0u32),
+            ty: Type::Uint(1),
+        };
+
+        let expr_root = unsafe {
+            let lhs = qk_expr_new_unary(
+                CUnaryOpType::LogicNot,
+                qk_expr_new_cast(
+                    qk_expr_from_var(ptr::from_ref(&var)),
+                    CExprTypeInfo {
+                        ty: CExprType::Bool,
+                        width: 0,
+                    },
+                    false,
+                    false,
+                ),
+                CExprTypeInfo {
+                    ty: CExprType::Bool,
+                    width: 0,
+                },
+                false,
+            );
+
+            let rhs = qk_expr_new_index(
+                qk_expr_from_var(ptr::from_ref(&var)),
+                qk_expr_from_value(ptr::from_ref(&value)),
+                CExprTypeInfo {
+                    ty: CExprType::Uint,
+                    width: 1,
+                },
+                false,
+            );
+
+            qk_expr_new_binary(
+                CBinaryOpType::Equal,
+                lhs,
+                rhs,
+                CExprTypeInfo {
+                    ty: CExprType::Uint,
+                    width: 1,
+                },
+                false,
+            )
+        };
+
+        unsafe {
+            qk_expr_free(expr_root);
+        }
+    }
+}
+
 //////////////////////////////////////////////////////////////////
 // The functions below are used in the C testing, to generate   //
 // various objects for testing the C API. These functions       //
