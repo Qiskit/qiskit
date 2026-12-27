@@ -28,7 +28,9 @@ def safe_arccos(numerator, denominator):
     """
     Computes arccos(n/d) with different (better?) numerical stability.
     """
-    threshold = 0.005
+    # Clamp only rounding errors. A larger excess means that there is no solution, and the caller
+    # detects that from the NaN.
+    threshold = 1e-5
 
     if abs(numerator) > abs(denominator) and abs(numerator - denominator) < threshold:
         return 0.0

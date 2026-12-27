@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :class:`.XXDecomposer` returning a circuit for a different unitary for some targets,
+    because a numerical tolerance accepted a Weyl reflection or shift that had no solution.
+    This also affected :func:`.transpile`, for example for a target with an ``RZXGate`` of a fixed
+    angle. See `#17938 <https://github.com/Qiskit/qiskit/issues/17938>`__.
