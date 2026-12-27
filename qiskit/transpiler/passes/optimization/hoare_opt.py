@@ -4,13 +4,14 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 
 """Pass for Hoare logic circuit optimization."""
+
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.circuit import QuantumRegister, ControlledGate, Gate
 from qiskit.dagcircuit import DAGCircuit
@@ -19,6 +20,7 @@ from qiskit.quantum_info.operators.predicates import matrix_equal
 from qiskit.circuit.exceptions import CircuitError
 from qiskit.circuit.library.standard_gates import CZGate, CU1Gate, MCU1Gate
 from qiskit.utils import optionals as _optionals
+from qiskit.utils.deprecation import deprecate_func
 
 
 @_optionals.HAS_Z3.require_in_instance
@@ -28,6 +30,14 @@ class HoareOptimizer(TransformationPass):
     https://arxiv.org/abs/1810.00375
     """
 
+    @deprecate_func(
+        since="2.7",
+        additional_msg=(
+            "There is no direct replacement; use the other optimization passes in "
+            "``qiskit.transpiler.passes.optimization`` instead."
+        ),
+        removal_timeline="in Qiskit 3.0",
+    )
     def __init__(self, size=10):
         """
         Args:
@@ -36,7 +46,7 @@ class HoareOptimizer(TransformationPass):
             MissingOptionalLibraryError: if unable to import z3 solver
         """
         # This module is just a script that adds several post conditions onto existing classes.
-        from . import _gate_extension
+        from . import _gate_extension  # noqa: F401
 
         super().__init__()
         self.solver = None
@@ -208,7 +218,7 @@ class HoareOptimizer(TransformationPass):
         nodes = list(dag.topological_op_nodes())
         for node in nodes:
             gate = node.op
-            _, ctrlvar, trgtqb, trgtvar = self._seperate_ctrl_trgt(node)
+            _, ctrlvar, trgtqb, trgtvar = self._separate_ctrl_trgt(node)
 
             ctrl_ones = z3.And(*ctrlvar)
 
@@ -221,7 +231,7 @@ class HoareOptimizer(TransformationPass):
                 mapped_nodes = dag.substitute_node_with_dag(node, new_dag)
                 node = next(iter(mapped_nodes.values()))
                 gate = node.op
-                _, ctrlvar, trgtqb, trgtvar = self._seperate_ctrl_trgt(node)
+                _, ctrlvar, trgtqb, trgtvar = self._separate_ctrl_trgt(node)
 
                 ctrl_ones = z3.And(*ctrlvar)
 
@@ -253,8 +263,8 @@ class HoareOptimizer(TransformationPass):
             append = True
             node1 = self.gatecache[qubit][i]
             node2 = self.gatecache[qubit][i + 1]
-            trgtqb1 = self._seperate_ctrl_trgt(node1)[2]
-            trgtqb2 = self._seperate_ctrl_trgt(node2)[2]
+            trgtqb1 = self._separate_ctrl_trgt(node1)[2]
+            trgtqb2 = self._separate_ctrl_trgt(node2)[2]
             i += 1
 
             if trgtqb1 != trgtqb2:
@@ -284,7 +294,8 @@ class HoareOptimizer(TransformationPass):
         Returns:
             bool: if gate sequence combines to identity
         """
-        assert len(sequence) == 2
+        if len(sequence) != 2:
+            raise ValueError("Invalid sequence length")
         # some Instructions (e.g measurements) may not have an inverse.
         try:
             gate1, gate2 = sequence[0].op, sequence[1].op.inverse()
@@ -322,9 +333,10 @@ class HoareOptimizer(TransformationPass):
         from z3 import Or, And, Not
         import z3
 
-        assert len(sequence) == 2
-        ctrlvar1 = self._seperate_ctrl_trgt(sequence[0])[1]
-        ctrlvar2 = self._seperate_ctrl_trgt(sequence[1])[1]
+        if len(sequence) != 2:
+            raise ValueError("Invalid sequence length")
+        ctrlvar1 = self._separate_ctrl_trgt(sequence[0])[1]
+        ctrlvar2 = self._separate_ctrl_trgt(sequence[1])[1]
 
         self.solver.push()
         self.solver.add(
@@ -373,7 +385,7 @@ class HoareOptimizer(TransformationPass):
         # truncate gatecache for this qubit to after above gate
         self.gatecache[qubit] = self.gatecache[qubit][max_idx + 1 :]
 
-    def _seperate_ctrl_trgt(self, node):
+    def _separate_ctrl_trgt(self, node):
         """Get the target qubits and control qubits if available,
         as well as their respective z3 variables.
         """

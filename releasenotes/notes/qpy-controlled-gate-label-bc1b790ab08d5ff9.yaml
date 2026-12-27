@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :func:`.qpy.load` raising a :exc:`TypeError` when loading a labelled standard controlled
+    gate with an open control, such as ``XGate().control(1, ctrl_state=0, label="my_cx")``.
+    See `#17785 <https://github.com/Qiskit/qiskit/issues/17785>`__.
+  - |
+    Fixed :func:`.qpy.load` discarding the label of a custom :class:`.ControlledGate`.
+    See `#17785 <https://github.com/Qiskit/qiskit/issues/17785>`__.

@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -16,7 +16,7 @@ Sampler Pub result class
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -25,7 +25,13 @@ from .pub_result import PubResult
 
 
 class SamplerPubResult(PubResult):
-    """Result of Sampler Pub."""
+    """Result of Sampler Pub.
+
+    This is a :class:`.SamplerV2`-specific subclass of :class:`.PubResult` that adds helper methods
+    to deal with the bit-array like :class:`.BitArray` data directly (implicitly going via the
+    :class:`.DataBin` in :attr:`data`).  See :class:`.PubResult` for more documentation on how to
+    use this class.
+    """
 
     def join_data(self, names: Iterable[str] | None = None) -> BitArray | np.ndarray:
         """Join data from many registers into one data container.
@@ -34,11 +40,16 @@ class SamplerPubResult(PubResult):
         to bitstring concatenation.
 
         Args:
-            names: Which registers to join. Their order is maintained, for example, given
-                ``["alpha", "beta"]``, the data from register ``alpha`` is placed to the left of the
-                data from register ``beta``. When ``None`` is given, this value is set to the
-                ordered list of register names, which will have been preserved from the input circuit
-                order.
+            names: Which registers to join. For :class:`~.BitArray` data, registers are joined in
+                the order supplied, with the first register containing the lowest-index bits.
+                Following Qiskit's :ref:`bitstring convention <circuit-conventions>`, in which bit
+                0 is displayed at the right in string representations.
+                For example, given ``["alpha", "beta"]`` the returned bitstrings
+                are formatted as the bits from ``beta`` given from right to left,
+                followed by the bits from ``alpha``. For NumPy array data, the arrays are
+                concatenated in the given order along the last axis.
+                When ``None`` is given, this value is set to the ordered list of register
+                names, which will have been preserved from the input circuit order.
 
         Returns:
             Joint data.

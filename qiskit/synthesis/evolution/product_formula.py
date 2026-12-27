@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -22,8 +22,9 @@ from itertools import combinations
 import typing
 import numpy as np
 import rustworkx as rx
-from qiskit.circuit.parameterexpression import ParameterExpression
-from qiskit.circuit.quantumcircuit import QuantumCircuit, ParameterValueType
+
+from qiskit.circuit import ParameterExpression, QuantumCircuit
+from qiskit.circuit.quantumcircuit import ParameterValueType
 from qiskit.quantum_info import SparsePauliOp, SparseObservable
 from qiskit._accelerate.circuit_library import pauli_evolution
 import qiskit.quantum_info
@@ -33,7 +34,9 @@ from .evolution_synthesis import EvolutionSynthesis
 if typing.TYPE_CHECKING:
     from qiskit.circuit.library import PauliEvolutionGate
 
-SparsePauliLabel = typing.Tuple[str, list[int], ParameterValueType]
+SparsePauliLabel = tuple[str, list[int], ParameterValueType]
+
+_CX_STRUCTURES = ("chain", "fountain", "cascade")
 
 
 class ProductFormula(EvolutionSynthesis):
@@ -64,8 +67,8 @@ class ProductFormula(EvolutionSynthesis):
             insert_barriers: Whether to insert barriers between the atomic evolutions.
             cx_structure: How to arrange the CX gates for the Pauli evolutions, can be
                 ``"chain"``, where next neighbor connections are used, or ``"fountain"``,
-                where all qubits are connected to one. This only takes effect when
-                ``atomic_evolution is None``.
+                where all qubits are connected to one, or ``"cascade"``, where log-depth
+                implementation is used. This only takes effect when ``atomic_evolution is None``.
             atomic_evolution: A function to apply the evolution of a single
                 :class:`~.quantum_info.Pauli`, or :class:`.SparsePauliOp` of only commuting terms,
                 to a circuit. The function takes in three arguments: the circuit to append the
@@ -93,7 +96,7 @@ class ProductFormula(EvolutionSynthesis):
         # user-provided atomic evolution, stored for serialization
         self._atomic_evolution = atomic_evolution
 
-        if cx_structure not in ["chain", "fountain"]:
+        if cx_structure not in _CX_STRUCTURES:
             raise ValueError(f"Unsupported CX structure: {cx_structure}")
 
         self._cx_structure = cx_structure
@@ -143,9 +146,13 @@ class ProductFormula(EvolutionSynthesis):
             circuit = self._custom_evolution(num_qubits, pauli_rotations)
         else:
             # this is the fast path, where the whole evolution is constructed Rust-side
-            cx_fountain = self._cx_structure == "fountain"
-            data = pauli_evolution(num_qubits, pauli_rotations, self.insert_barriers, cx_fountain)
-            circuit = QuantumCircuit._from_circuit_data(data, add_regs=True)
+            data = pauli_evolution(
+                num_qubits,
+                pauli_rotations,
+                self.insert_barriers,
+                self._cx_structure,
+            )
+            circuit = QuantumCircuit._from_circuit_data(data, legacy_qubits=True)
 
         return circuit
 
@@ -180,13 +187,17 @@ class ProductFormula(EvolutionSynthesis):
         of individual Paulis needs to be wrapped in gates.
         """
         circuit = QuantumCircuit(num_qubits)
-        cx_fountain = self._cx_structure == "fountain"
 
         num_paulis = len(pauli_rotations)
         for i, pauli_rotation in enumerate(pauli_rotations):
             if self._atomic_evolution is not None:
-                # use the user-provided evolution with a global operator
-                operator = SparseObservable.from_sparse_list([pauli_rotation], num_qubits)
+                # use the user-provided evolution with a global operator. The coefficient of the
+                # Pauli rotation is the RZ rotation angle, which is twice the evolution time
+                # times the operator coefficient, hence we divide by 2
+                pauli_string, qubits, coeff = pauli_rotation
+                operator = SparseObservable.from_sparse_list(
+                    [(pauli_string, qubits, coeff / 2)], num_qubits
+                )
                 self.atomic_evolution(circuit, operator, time=1)  # time is inside the Pauli coeff
 
             else:  # this means self._wrap is True
@@ -196,12 +207,7 @@ class ProductFormula(EvolutionSynthesis):
                 local_pauli = (pauli_string, list(range(len(qubits))), coeff)
 
                 # build the circuit Rust-side
-                data = pauli_evolution(
-                    len(qubits),
-                    [local_pauli],
-                    False,
-                    cx_fountain,
-                )
+                data = pauli_evolution(len(qubits), [local_pauli], False, self._cx_structure)
                 evo = QuantumCircuit._from_circuit_data(data)
 
                 # and append it to the circuit with the correct label

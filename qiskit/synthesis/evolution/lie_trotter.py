@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from qiskit.circuit.quantumcircuit import QuantumCircuit
-from qiskit.quantum_info.operators import SparsePauliOp
+
+from qiskit.circuit import QuantumCircuit
+from qiskit.quantum_info import SparsePauliOp
 import qiskit.quantum_info
 
 from .suzuki_trotter import SuzukiTrotter
@@ -70,8 +71,8 @@ class LieTrotter(SuzukiTrotter):
             insert_barriers: Whether to insert barriers between the atomic evolutions.
             cx_structure: How to arrange the CX gates for the Pauli evolutions, can be
                 ``"chain"``, where next neighbor connections are used, or ``"fountain"``,
-                where all qubits are connected to one. This only takes effect when
-                ``atomic_evolution is None``.
+                where all qubits are connected to one, or ``"cascade"``, where log-depth
+                implementation is used. This only takes effect when ``atomic_evolution is None``.
             atomic_evolution: A function to apply the evolution of a single
                 :class:`~.quantum_info.Pauli`, or :class:`.SparsePauliOp` of only commuting terms,
                 to a circuit. The function takes in three arguments: the circuit to append the

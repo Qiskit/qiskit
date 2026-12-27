@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -12,12 +12,11 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
 
 use hashbrown::HashSet;
 
 use qiskit_circuit::bit::{QuantumRegister, Register};
-use qiskit_circuit::dag_circuit::DAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
 use qiskit_circuit::nlayout::NLayout;
 use qiskit_circuit::{PhysicalQubit, Qubit, VirtualQubit};
 
@@ -41,7 +40,7 @@ pub fn apply_layout(
     num_physical_qubits: u32,
     mut layout_fn: impl FnMut(VirtualQubit) -> PhysicalQubit,
 ) {
-    if cur_layout.initial_layout(false).is_some() {
+    if cur_layout.initial_physical_layout(false).is_some() {
         panic!("cannot apply a layout when one is already set");
     }
 
@@ -97,6 +96,7 @@ pub fn apply_layout(
         final_permutation,
         virtual_qubits,
         cur_layout.num_input_qubits(),
+        cur_layout.input_registers().to_vec(),
     );
 }
 
@@ -148,13 +148,14 @@ fn unique_ancilla_register_name(qregs: &[QuantumRegister]) -> String {
 #[pyo3(name = "apply_layout")]
 fn py_apply_layout<'py>(
     py: Python<'py>,
-    dag: &mut DAGCircuit,
+    dag: &mut PyDAGCircuit,
     num_virtual_qubits: u32,
     num_physical_qubits: u32,
     physical_from_virtual: Vec<PhysicalQubit>,
     permutation: Option<Vec<Qubit>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let num_dag_qubits = dag.num_qubits() as u32;
+    let dag_mut = dag.try_write()?;
+    let num_dag_qubits = dag_mut.num_qubits() as u32;
     if num_dag_qubits > num_physical_qubits {
         return Err(PyValueError::new_err(format!(
             "More qubits in DAG ({num_dag_qubits}) than physical qubits ({num_physical_qubits})"
@@ -165,7 +166,7 @@ fn py_apply_layout<'py>(
             "More original input qubits ({num_virtual_qubits}) than in the DAG ({num_dag_qubits})"
         )));
     }
-    if physical_from_virtual.len() != dag.num_qubits() {
+    if physical_from_virtual.len() != dag_mut.num_qubits() {
         return Err(PyValueError::new_err(format!(
             "Layout has different number of qubits ({}) than the DAG ({})",
             physical_from_virtual.len(),
@@ -173,12 +174,14 @@ fn py_apply_layout<'py>(
         )));
     }
     match permutation.as_ref().map(Vec::len) {
-        Some(len) if len != dag.num_qubits() => return Err(PyValueError::new_err(format!(
-            "Given permutation has difference number of qubits ({len}) than the DAG ({num_dag_qubits})"
-        ))),
+        Some(len) if len != dag_mut.num_qubits() => {
+            return Err(PyValueError::new_err(format!(
+                "Given permutation has difference number of qubits ({len}) than the DAG ({num_dag_qubits})"
+            )));
+        }
         _ => (),
     }
-    if physical_from_virtual.len() != dag.num_qubits() {
+    if physical_from_virtual.len() != dag_mut.num_qubits() {
         return Err(PyValueError::new_err(format!(
             "Layout has different number of qubits ({}) than the DAG ({})",
             physical_from_virtual.len(),
@@ -202,41 +205,43 @@ fn py_apply_layout<'py>(
     }
 
     // TODO: while Rust-space and Python-space `TranspileLayout` are two different objects, Python
-    // gets the short end of the "unnecessary conversion" stick, and we have to make a new object ot
+    // gets the short end of the "unnecessary conversion" stick, and we have to make a new object to
     // return to Python.  We don't accept the Python-space object into this function because it
     // can't represent the state of "initial layout is not yet applied", so we may as well just make
     // it ourselves.
     let mut cur_layout = TranspileLayout::new(
         None,
         permutation,
-        dag.qubits().objects().to_vec(),
+        dag_mut.qubits().objects().to_vec(),
         // We had to take `num_virtual_qubits` by value because the DAG might already have been
         // expanded with ancillas in the legacy mode.
         num_virtual_qubits,
+        dag_mut.qregs().to_vec(),
     );
-    apply_layout(dag, &mut cur_layout, num_physical_qubits, |v| {
+    apply_layout(dag_mut, &mut cur_layout, num_physical_qubits, |v| {
         physical_from_virtual[v.index()]
     });
-    cur_layout.to_py_native(py, dag.qubits().objects())
+    cur_layout.to_py_native(py, dag_mut.qubits().objects())
 }
 
 #[pyfunction]
 #[pyo3(name = "update_layout")]
 fn py_update_layout<'py>(
-    dag: &mut DAGCircuit,
+    dag: &mut PyDAGCircuit,
     py_layout: &Bound<'py, PyAny>,
     reorder: Vec<Qubit>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    if reorder.len() != dag.num_qubits() {
+    let dag_mut = dag.try_write()?;
+    if reorder.len() != dag_mut.num_qubits() {
         return Err(PyValueError::new_err(format!(
             "Updated layout has different number of qubits ({}) to the DAG ({})",
             reorder.len(),
-            dag.num_qubits()
+            dag_mut.num_qubits()
         )));
     }
-    let mut seen = vec![false; dag.num_qubits()];
+    let mut seen = vec![false; dag_mut.num_qubits()];
     for qubit in reorder.iter() {
-        if qubit.index() >= dag.num_qubits() {
+        if qubit.index() >= dag_mut.num_qubits() {
             return Err(PyValueError::new_err(format!(
                 "Layout contains out-of-bounds qubit {}",
                 qubit.index()
@@ -251,12 +256,12 @@ fn py_update_layout<'py>(
     }
 
     let mut cur_layout = TranspileLayout::from_py_native(py_layout)?;
-    update_layout(dag, &mut cur_layout, |q| reorder[q.index()]);
-    cur_layout.to_py_native(py_layout.py(), dag.qubits().objects())
+    update_layout(dag_mut, &mut cur_layout, |q| reorder[q.index()]);
+    cur_layout.to_py_native(py_layout.py(), dag_mut.qubits().objects())
 }
 
-pub fn apply_layout_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_apply_layout))?;
-    m.add_wrapped(wrap_pyfunction!(py_update_layout))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "apply_layout")]
+pub mod apply_layout_mod {
+    #[pymodule_export]
+    use super::{py_apply_layout, py_update_layout};
 }

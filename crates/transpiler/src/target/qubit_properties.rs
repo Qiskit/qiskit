@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -14,8 +14,8 @@ use pyo3::{prelude::*, pyclass};
 /**
     A representation of a ``QubitProperties`` object.
 */
-#[pyclass(subclass, module = "qiskit._accelerate.target")]
-#[derive(Clone, Debug, PartialEq)]
+#[pyclass(subclass, module = "qiskit._accelerate.target", from_py_object)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct QubitProperties {
     #[pyo3(get, set)]
     pub t1: Option<f64>,

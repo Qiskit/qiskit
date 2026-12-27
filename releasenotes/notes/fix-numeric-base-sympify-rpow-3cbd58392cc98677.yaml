@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.ParameterExpression.sympify` returning ``NotImplemented`` for power
+    expressions with a numeric base, such as ``(2 ** Parameter("b")).sympify()``.

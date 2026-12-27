@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -15,36 +15,52 @@
 
 use hashbrown::HashMap;
 use num_complex::{Complex64, ComplexFloat};
-use smallvec::{smallvec, SmallVec};
+use smallvec::{SmallVec, smallvec};
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 use std::str::FromStr;
 
-use pyo3::exceptions::PyValueError;
-use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString};
-use pyo3::wrap_pyfunction;
+#[cfg(feature = "py")]
 use pyo3::IntoPyObjectExt;
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
+use pyo3::exceptions::PyValueError;
+#[cfg(feature = "py")]
+use pyo3::prelude::*;
+#[cfg(feature = "py")]
+use pyo3::types::{PyList, PyString};
 
 use ndarray::prelude::*;
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::pybacked::PyBackedStr;
 
-use qiskit_circuit::circuit_data::CircuitData;
+#[cfg(feature = "py")]
+use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
+#[cfg(feature = "py")]
 use qiskit_circuit::dag_node::DAGOpNode;
-use qiskit_circuit::operations::{Operation, Param, StandardGate};
-use qiskit_circuit::slice::{PySequenceIndex, SequenceIndex};
-use qiskit_circuit::util::c64;
-use qiskit_circuit::{impl_intopyobject_for_copy_pyclass, Qubit};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::Param;
+use qiskit_circuit::operations::{Operation, StandardGate};
+#[cfg(feature = "py")]
+use qiskit_circuit::{Qubit, impl_intopyobject_for_copy_pyclass};
+use qiskit_util::complex::c64;
+#[cfg(feature = "py")]
+use qiskit_util::py::{PySequenceIndex, SequenceIndex};
 
 pub const ANGLE_ZERO_EPSILON: f64 = 1e-12;
 
-#[pyclass(module = "qiskit._accelerate.euler_one_qubit_decomposer")]
+#[cfg_attr(
+    feature = "py",
+    pyclass(module = "qiskit._accelerate.euler_one_qubit_decomposer")
+)]
 pub struct OneQubitGateErrorMap {
     error_map: Vec<HashMap<String, f64>>,
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl OneQubitGateErrorMap {
     #[new]
@@ -72,17 +88,23 @@ impl OneQubitGateErrorMap {
 }
 
 #[derive(Debug)]
-#[pyclass(sequence)]
+#[cfg_attr(feature = "py", pyclass(sequence))]
 pub struct OneQubitGateSequence {
     pub gates: Vec<(StandardGate, SmallVec<[f64; 3]>)>,
-    #[pyo3(get)]
     pub global_phase: f64,
 }
 
+#[cfg(feature = "py")]
 type OneQubitGateSequenceState = (Vec<(StandardGate, SmallVec<[f64; 3]>)>, f64);
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl OneQubitGateSequence {
+    #[getter]
+    fn get_global_phase(&self) -> f64 {
+        self.global_phase
+    }
+
     #[new]
     fn new() -> Self {
         OneQubitGateSequence {
@@ -103,7 +125,7 @@ impl OneQubitGateSequence {
         Ok(self.gates.len())
     }
 
-    fn __getitem__(&self, py: Python, idx: PySequenceIndex) -> PyResult<PyObject> {
+    fn __getitem__(&self, py: Python, idx: PySequenceIndex) -> PyResult<Py<PyAny>> {
         match idx.with_len(self.gates.len())? {
             SequenceIndex::Int(idx) => Ok((&self.gates[idx]).into_py_any(py)?),
             indices => Ok(PyList::new(
@@ -195,9 +217,15 @@ fn circuit_u3(
         Some(atol) => atol,
         None => ANGLE_ZERO_EPSILON,
     };
-    let phi = mod_2pi(phi, atol);
-    let lam = mod_2pi(lam, atol);
-    if !simplify || theta.abs() > atol || phi.abs() > atol || lam.abs() > atol {
+    if simplify && theta.abs() < atol {
+        // At zero theta the gate is diagonal and only depends on `phi + lam`.
+        let tot = mod_2pi(phi + lam, atol);
+        if tot.abs() > atol {
+            circuit.push((StandardGate::U3, smallvec![0., 0., tot]));
+        }
+    } else {
+        let phi = mod_2pi(phi, atol);
+        let lam = mod_2pi(lam, atol);
         circuit.push((StandardGate::U3, smallvec![theta, phi, lam]));
     }
     OneQubitGateSequence {
@@ -260,9 +288,15 @@ fn circuit_u(
     if !simplify {
         atol = -1.0;
     }
-    let phi = mod_2pi(phi, atol);
-    let lam = mod_2pi(lam, atol);
-    if theta.abs() > atol || phi.abs() > atol || lam.abs() > atol {
+    if theta.abs() < atol {
+        // At zero theta the gate is diagonal and only depends on `phi + lam`.
+        let tot = mod_2pi(phi + lam, atol);
+        if tot.abs() > atol {
+            circuit.push((StandardGate::U, smallvec![0., 0., tot]));
+        }
+    } else {
+        let phi = mod_2pi(phi, atol);
+        let lam = mod_2pi(lam, atol);
         circuit.push((StandardGate::U, smallvec![theta, phi, lam]));
     }
     OneQubitGateSequence {
@@ -390,8 +424,8 @@ fn circuit_rr(
     }
 }
 
-#[pyfunction]
-#[pyo3(signature=(target_basis, theta, phi, lam, phase, simplify, atol=None))]
+#[cfg_attr(feature = "py", pyfunction)]
+#[cfg_attr(feature ="py", pyo3(signature=(target_basis, theta, phi, lam, phase, simplify, atol=None)))]
 pub fn generate_circuit(
     target_basis: &EulerBasis,
     theta: f64,
@@ -400,8 +434,8 @@ pub fn generate_circuit(
     phase: f64,
     simplify: bool,
     atol: Option<f64>,
-) -> PyResult<OneQubitGateSequence> {
-    let res = match target_basis {
+) -> OneQubitGateSequence {
+    match target_basis {
         EulerBasis::ZYZ => circuit_kak(
             theta,
             phi,
@@ -569,8 +603,7 @@ pub fn generate_circuit(
             )
         }
         EulerBasis::RR => circuit_rr(theta, phi, lam, phase, simplify, atol),
-    };
-    Ok(res)
+    }
 }
 
 const EULER_BASIS_SIZE: usize = 12;
@@ -605,7 +638,7 @@ pub static EULER_BASIS_NAMES: [EulerBasis; EULER_BASIS_SIZE] = [
 ];
 
 /// A structure containing a set of supported `EulerBasis` for running 1q synthesis
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EulerBasisSet {
     basis: [bool; EULER_BASIS_SIZE],
     initialized: bool,
@@ -618,6 +651,24 @@ impl EulerBasisSet {
             basis: [false; EULER_BASIS_SIZE],
             initialized: false,
         }
+    }
+
+    /// Get the set of supported bases given a function that marks whether each basis gate (by name)
+    /// is supported.
+    ///
+    /// The `is_supported` function may be called more than once for the same gate name.
+    pub fn from_support(mut is_supported: impl FnMut(&str) -> bool) -> Self {
+        let mut out = Self {
+            basis: EULER_BASES.map(|basis| basis.iter().all(|gate| is_supported(gate))),
+            initialized: true,
+        };
+        if out.basis_supported(EulerBasis::U321) && out.basis_supported(EulerBasis::U3) {
+            out.remove(EulerBasis::U3);
+        }
+        if out.basis_supported(EulerBasis::ZSXX) && out.basis_supported(EulerBasis::ZSX) {
+            out.remove(EulerBasis::ZSX);
+        }
+        out
     }
 
     /// Return true if this has been initialized any basis is supported
@@ -669,7 +720,15 @@ impl Default for EulerBasisSet {
 }
 
 #[derive(Clone, Debug, Copy, Eq, Hash, PartialEq)]
-#[pyclass(module = "qiskit._accelerate.euler_one_qubit_decomposer", eq, eq_int)]
+#[cfg_attr(
+    feature = "py",
+    pyclass(
+        module = "qiskit._accelerate.euler_one_qubit_decomposer",
+        eq,
+        eq_int,
+        from_py_object
+    )
+)]
 pub enum EulerBasis {
     U3 = 0,
     U321 = 1,
@@ -684,6 +743,7 @@ pub enum EulerBasis {
     ZSXX = 10,
     ZSX = 11,
 }
+#[cfg(feature = "py")]
 impl_intopyobject_for_copy_pyclass!(EulerBasis);
 
 impl EulerBasis {
@@ -705,6 +765,7 @@ impl EulerBasis {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl EulerBasis {
     fn __reduce__(&self, py: Python) -> PyResult<Py<PyAny>> {
@@ -778,10 +839,12 @@ fn compare_error_fn(
     }
 }
 
+#[cfg(feature = "py")]
 fn compute_error_term(gate: &str, error_map: &OneQubitGateErrorMap, qubit: usize) -> f64 {
     1. - error_map.error_map[qubit].get(gate).unwrap_or(&0.)
 }
 
+#[cfg(feature = "py")]
 fn compute_error_str(
     gates: &[(String, SmallVec<[f64; 3]>)],
     error_map: Option<&OneQubitGateErrorMap>,
@@ -800,6 +863,7 @@ fn compute_error_str(
     }
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(signature=(circuit, qubit, error_map=None))]
 pub fn compute_error_list(
@@ -819,6 +883,7 @@ pub fn compute_error_list(
     compute_error_str(&circuit_list, error_map, qubit)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(signature = (unitary, target_basis_list, qubit, error_map=None, simplify=true, atol=None))]
 pub fn unitary_to_gate_sequence(
@@ -859,7 +924,7 @@ pub fn unitary_to_gate_sequence_inner(
         .get_bases()
         .map(|target_basis| {
             let [theta, phi, lam, phase] = angles_from_unitary(unitary_mat, target_basis);
-            generate_circuit(&target_basis, theta, phi, lam, phase, simplify, atol).unwrap()
+            generate_circuit(&target_basis, theta, phi, lam, phase, simplify, atol)
         })
         .min_by(|a, b| {
             let error_a = compare_error_fn(a, &error_map, qubit);
@@ -868,6 +933,7 @@ pub fn unitary_to_gate_sequence_inner(
         })
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(signature = (unitary, target_basis_list, qubit, error_map=None, simplify=true, atol=None))]
 pub fn unitary_to_circuit(
@@ -877,7 +943,7 @@ pub fn unitary_to_circuit(
     error_map: Option<&OneQubitGateErrorMap>,
     simplify: bool,
     atol: Option<f64>,
-) -> PyResult<Option<CircuitData>> {
+) -> PyResult<Option<PyCircuitData>> {
     let mut target_basis_set = EulerBasisSet::new();
     for basis in target_basis_list
         .iter()
@@ -905,6 +971,7 @@ pub fn unitary_to_circuit(
             }),
             Param::Float(seq.global_phase),
         )
+        .map(Into::into)
         .expect("Unexpected Qiskit python bug")
     }))
 }
@@ -939,11 +1006,12 @@ fn params_zyz_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
     [theta, phi, lam, phase]
 }
 
-fn params_zxz_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
+pub fn params_zxz_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
     let [theta, phi, lam, phase] = params_zyz_inner(mat);
     [theta, phi + PI / 2., lam - PI / 2., phase]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_zyz(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let mat = unitary.as_array();
@@ -959,6 +1027,7 @@ fn params_u3_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
     [theta, phi, lam, phase - 0.5 * (phi + lam)]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_u3(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let mat = unitary.as_array();
@@ -973,6 +1042,7 @@ fn params_u1x_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
     [theta, phi, lam, phase - 0.5 * (theta + phi + lam)]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_u1x(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let mat = unitary.as_array();
@@ -1001,6 +1071,7 @@ fn params_xyx_inner(mat: ArrayView2<Complex64>) -> [f64; 4] {
     ]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_xyx(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let mat = unitary.as_array();
@@ -1025,31 +1096,27 @@ fn params_xzx_inner(umat: ArrayView2<Complex64>) -> [f64; 4] {
     [theta, phi, lam, phase + phase_zxz]
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_xzx(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let umat = unitary.as_array();
     params_xzx_inner(umat)
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn params_zxz(unitary: PyReadonlyArray2<Complex64>) -> [f64; 4] {
     let mat = unitary.as_array();
     params_zxz_inner(mat)
 }
 
-pub fn euler_one_qubit_decomposer(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(params_zyz))?;
-    m.add_wrapped(wrap_pyfunction!(params_xyx))?;
-    m.add_wrapped(wrap_pyfunction!(params_xzx))?;
-    m.add_wrapped(wrap_pyfunction!(params_zxz))?;
-    m.add_wrapped(wrap_pyfunction!(params_u3))?;
-    m.add_wrapped(wrap_pyfunction!(params_u1x))?;
-    m.add_wrapped(wrap_pyfunction!(generate_circuit))?;
-    m.add_wrapped(wrap_pyfunction!(unitary_to_gate_sequence))?;
-    m.add_wrapped(wrap_pyfunction!(unitary_to_circuit))?;
-    m.add_wrapped(wrap_pyfunction!(compute_error_list))?;
-    m.add_class::<OneQubitGateSequence>()?;
-    m.add_class::<OneQubitGateErrorMap>()?;
-    m.add_class::<EulerBasis>()?;
-    Ok(())
+#[cfg(feature = "py")]
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod euler_one_qubit_decomposer {
+    #[pymodule_export]
+    use super::{
+        EulerBasis, OneQubitGateErrorMap, OneQubitGateSequence, compute_error_list,
+        generate_circuit, params_u1x, params_u3, params_xyx, params_xzx, params_zxz, params_zyz,
+        unitary_to_circuit, unitary_to_gate_sequence,
+    };
 }

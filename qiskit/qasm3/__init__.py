@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -177,53 +177,6 @@ convert it into a :class:`.QuantumCircuit`:
     \"\"\"
     circuit = qiskit.qasm3.loads(program)
     circuit.draw("mpl")
-
-
-Experimental import interface
------------------------------
-
-The import functions given above rely on the ANTLR-based reference parser from the OpenQASM project
-itself, which is more intended as a language reference than a performant parser.  You need to have
-the extension ``qiskit-qasm3-import`` installed to use it.
-
-Qiskit is developing a native parser, written in Rust, which is available as part of the core Qiskit
-package.  This parser is still in its early experimental stages, so is missing features and its
-interface is changing and expanding, but it is typically orders of magnitude more performant for the
-subset of OpenQASM 3 it currently supports, and its internals produce better error diagnostics on
-parsing failures.
-
-You can use the experimental interface immediately, with similar functions to the main interface
-above:
-
-.. autofunction:: load_experimental
-.. autofunction:: loads_experimental
-
-These two functions are both experimental, meaning they issue an :exc:`.ExperimentalWarning` on
-usage, and their interfaces may be subject to change within the Qiskit 1.x release series.  In
-particular, the native parser may be promoted to be the default version of :func:`load` and
-:func:`loads`.  If you are happy to accept the risk of using the experimental interface, you can
-disable the warning by doing::
-
-    import warnings
-    from qiskit.exceptions import ExperimentalWarning
-
-    warnings.filterwarnings("ignore", category=ExperimentalWarning, module="qiskit.qasm3")
-
-These two functions allow for specifying include paths as an iterable of paths, and for specifying
-custom Python constructors to use for particular gates.  These custom constructors are specified by
-using the :class:`CustomGate` object:
-
-.. autoclass:: CustomGate
-    :members:
-
-In ``custom_gates`` is not given, Qiskit will attempt to use its standard-library gate objects for
-the gates defined in OpenQASM 3 standard library file ``stdgates.inc``.  This sequence of gates is
-available on this module, if you wish to build on top of it:
-
-.. py:data:: STDGATES_INC_GATES
-
-    A tuple of :class:`CustomGate` objects specifying the Qiskit constructors to use for the
-    ``stdgates.inc`` include file.
 """
 
 from __future__ import annotations
@@ -236,11 +189,27 @@ from qiskit._accelerate import qasm3 as _qasm3
 from qiskit.circuit import library
 from qiskit.exceptions import ExperimentalWarning
 from qiskit.utils import optionals as _optionals
+from qiskit.circuit import Qubit
 
 from .._accelerate.qasm3 import CustomGate
 from .exceptions import QASM3Error, QASM3ExporterError, QASM3ImporterError
 from .experimental import ExperimentalFeatures
-from .exporter import Exporter
+from .exporter import Exporter, DefcalInstruction
+
+__all__ = [
+    "CustomGate",
+    "DefcalInstruction",
+    "ExperimentalFeatures",
+    "QASM3Error",
+    "QASM3ExporterError",
+    "QASM3ImporterError",
+    "dump",
+    "dump_experimental",
+    "dumps",
+    "dumps_experimental",
+    "load",
+    "loads",
+]
 
 if typing.TYPE_CHECKING:
     from qiskit.circuit import annotation, QuantumCircuit
@@ -309,15 +278,18 @@ def dump(circuit, stream, **kwargs) -> None:
 
 @_optionals.HAS_QASM3_IMPORT.require_in_call("loading from OpenQASM 3")
 def load(
-    filename: str, *, annotation_handlers: dict[str, annotation.OpenQASM3Serializer] | None = None
+    filename: str,
+    *,
+    num_qubits: int | None = None,
+    annotation_handlers: dict[str, annotation.OpenQASM3Serializer] | None = None,
 ) -> QuantumCircuit:
     """Load an OpenQASM 3 program from the file ``filename``.
 
     Args:
         filename: the filename to load the program from.
+        num_qubits: keyword argument which provides number of physical/virtual qubits.
         annotation_handlers: a mapping whose keys are (parent) namespaces and values are serializers
-            that can handle children of those namesapces.  Requires ``qiskit_qasm3_import>=0.6.0``.
-
+            that can handle children of those namespaces.  Requires ``qiskit_qasm3_import>=0.6.0``.
     Returns:
         QuantumCircuit: a circuit representation of the OpenQASM 3 program.
 
@@ -328,28 +300,55 @@ def load(
     .. versionadded:: 2.1
         The ``annotation_handlers`` argument.  This requires ``qiskit_qasm3_import>=0.6.0``.
     """
-    with open(filename, "r") as fptr:
+
+    with open(filename) as fptr:
         program = fptr.read()
-    return loads(program, annotation_handlers=annotation_handlers)
+    return loads(program, num_qubits=num_qubits, annotation_handlers=annotation_handlers)
 
 
 @_optionals.HAS_QASM3_IMPORT.require_in_call("loading from OpenQASM 3")
 def loads(
-    program: str, *, annotation_handlers: dict[str, annotation.OpenQASM3Serializer] | None = None
+    program: str,
+    *,
+    num_qubits: int | None = None,
+    annotation_handlers: dict[str, annotation.OpenQASM3Serializer] | None = None,
 ) -> QuantumCircuit:
     """Load an OpenQASM 3 program from the given string.
 
+    Examples:
+
+        Load a OpenQASM3 string into a quantum circuit with/without `num_qubits` argument.
+
+        .. plot::
+           :alt: Circuit diagram output by the previous code.
+           :include-source:
+
+           from qiskit import qasm3
+
+           # An OpenQASM 3 program that only uses 2 physical qubits.
+           prog = '''
+               OPENQASM 3.0;
+               include "stdgates.inc";
+               h $0;
+               cx $0, $1;
+           '''
+           # The importer can be supplied with the number of qubits in the target backend.
+           # so the result is full width.
+           qc = qasm3.loads(prog, num_qubits=5)
+           assert qc.num_qubits == 5
+
     Args:
         program: the OpenQASM 3 program.
+        num_qubits: provides number of physical/virtual qubits.
         annotation_handlers: a mapping whose keys are (parent) namespaces and values are serializers
-            that can handle children of those namesapces.  Requires ``qiskit_qasm3_import>=0.6.0``.
-
+            that can handle children of those namespaces.  Requires ``qiskit_qasm3_import>=0.6.0``.
     Returns:
         QuantumCircuit: a circuit representation of the OpenQASM 3 program.
 
     Raises:
         QASM3ImporterError: if the OpenQASM 3 file is invalid, or cannot be represented by a
             :class:`.QuantumCircuit`.
+        ValueError: if number of qubits in qasm3_ckt is more than num_qubits.
 
     .. versionadded:: 2.1
         The ``annotation_handlers`` argument.  This requires ``qiskit_qasm3_import>=0.6.0``.
@@ -365,32 +364,44 @@ def loads(
                 + qiskit_qasm3_import.__version__
             )
         kwargs["annotation_handlers"] = annotation_handlers
+
     try:
-        return qiskit_qasm3_import.parse(program, **kwargs)
+        qasm3_ckt = qiskit_qasm3_import.parse(program, **kwargs)
     except qiskit_qasm3_import.ConversionError as exc:
         raise QASM3ImporterError(str(exc)) from exc
 
+    if num_qubits is not None:
+        if qasm3_ckt.num_qubits > num_qubits:
+            raise ValueError(
+                "Number of qubits cannot be more than the provided number of physical/virtual qubits."
+            )
+        if (difference := num_qubits - qasm3_ckt.num_qubits) > 0:
+            if qasm3_ckt.layout is not None:
+                # stripping circuit of layout
+                layout, qasm3_ckt._layout = qasm3_ckt._layout, None
 
-@functools.wraps(_qasm3.loads)
-def loads_experimental(source, /, *, custom_gates=None, include_path=None):
-    """<overridden by functools.wraps>"""
-    warnings.warn(
-        "This is an experimental native version of the OpenQASM 3 importer."
-        " Beware that its interface might change, and it might be missing features.",
-        category=ExperimentalWarning,
-    )
-    return _qasm3.loads(source, custom_gates=custom_gates, include_path=include_path)
+                # updating layout
+                last = max(layout.initial_layout.get_physical_bits().keys(), default=-1)
+                for k in range(last + 1, num_qubits):
+                    layout.initial_layout.add(Qubit(), k)
 
+                # updating input_qubit_mapping
+                mapping_dict = {}
+                for ii in range(last + 1, num_qubits):
+                    mapping_dict[layout.initial_layout[ii]] = ii
+                layout.input_qubit_mapping.update(mapping_dict)
 
-@functools.wraps(_qasm3.load)
-def load_experimental(pathlike_or_filelike, /, *, custom_gates=None, include_path=None):
-    """<overridden by functools.wraps>"""
-    warnings.warn(
-        "This is an experimental native version of the OpenQASM 3 importer."
-        " Beware that its interface might change, and it might be missing features.",
-        category=ExperimentalWarning,
-    )
-    return _qasm3.load(pathlike_or_filelike, custom_gates=custom_gates, include_path=include_path)
+                # adding qubits to circuit
+                qasm3_ckt.add_bits([Qubit() for _ in range(difference)])
+
+                # restoring layout
+                qasm3_ckt._layout = layout
+
+            else:
+                # adding qubits to circuit
+                qasm3_ckt.add_bits([Qubit() for _ in range(difference)])
+
+    return qasm3_ckt
 
 
 @functools.wraps(_qasm3.dumps)

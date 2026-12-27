@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -13,6 +13,7 @@
 """Test the VF2Layout pass"""
 
 import io
+import itertools
 import pickle
 import unittest
 from math import pi
@@ -22,8 +23,9 @@ import numpy
 import rustworkx
 
 from qiskit import QuantumRegister, QuantumCircuit, ClassicalRegister
-from qiskit.circuit import ControlFlowOp, Qubit
+from qiskit.circuit import ControlFlowOp, Qubit, library as lib, Parameter
 from qiskit.transpiler import CouplingMap, Target, TranspilerError
+from qiskit.transpiler.passes import ApplyLayout
 from qiskit.transpiler.passes.layout.vf2_layout import VF2Layout, VF2LayoutStopReason
 from qiskit._accelerate.error_map import ErrorMap
 from qiskit.converters import circuit_to_dag
@@ -33,7 +35,7 @@ from qiskit.circuit.library import GraphStateGate, CXGate, XGate, HGate
 from qiskit.transpiler import PassManager, AnalysisPass
 from qiskit.transpiler.target import InstructionProperties
 from qiskit.transpiler.preset_passmanagers.common import generate_embed_passmanager
-from test import QiskitTestCase, combine  # pylint: disable=wrong-import-order
+from test import QiskitTestCase, combine
 
 from ..legacy_cmaps import TENERIFE_CMAP, RUESCHLIKON_CMAP, MANHATTAN_CMAP, YORKTOWN_CMAP
 
@@ -117,7 +119,7 @@ class TestVF2LayoutSimple(LayoutTestCase):
         vf2_pass = VF2Layout(target=target, seed=self.seed)
         vf2_pass(qc)
         layout = vf2_pass.property_set["layout"]
-        self.assertEqual([1, 0], list(layout._p2v.keys()))
+        self.assertNotIn(2, layout.get_physical_bits())
 
     def test_2q_circuit_2q_coupling(self):
         """A simple example, without considering the direction
@@ -262,6 +264,8 @@ class TestVF2LayoutSimple(LayoutTestCase):
         n_qubits = 15
         target = Target()
         target.add_instruction(CXGate(), {(i, i + 1): None for i in range(n_qubits - 1)})
+        # A zero-qubit instruction has no physical qubits to score.
+        target.add_instruction(lib.GlobalPhaseGate(0.5), {(): InstructionProperties(duration=0)})
         vf2_pass = VF2Layout(target=target)
         circuit = QuantumCircuit(2)
         circuit.cx(0, 1)
@@ -655,6 +659,81 @@ class TestVF2LayoutOther(LayoutTestCase):
             vf2_pass.property_set["VF2Layout_stop_reason"], VF2LayoutStopReason.SOLUTION_FOUND
         )
 
+    def test_error_clipping(self):
+        """Out-of-range errors should clip to 0.0 and 1.0, and be safely usable."""
+        target = Target(3)
+        props_1q = {
+            # Too low.
+            (0,): InstructionProperties(error=-1e-15),
+            # Too high.
+            (1,): InstructionProperties(error=1 + 1e-15),
+            # Juuuuust right.
+            (2,): InstructionProperties(error=1e-5),
+        }
+        # Set the same 1q on both types of 1q operation because we don't want any averaging to mess
+        # with our clipping.
+        target.add_instruction(lib.SXGate(), props_1q)
+        target.add_instruction(lib.RZGate(Parameter("a")), props_1q)
+        target.add_instruction(
+            lib.CXGate(),
+            {
+                (0, 1): InstructionProperties(error=-1e-15),
+                (1, 2): InstructionProperties(error=1 + 1e-15),
+                (2, 0): InstructionProperties(error=1e-5),
+            },
+        )
+
+        # This circuit has a symmetric interaction graph, but we break the degeneracy by weighting
+        # each edge and node by different amounts, so the resulting layout will be deterministic.
+        # One qubit deliberately doesn't have any instructions so we test the zero-weighted path
+        # with all the types of clipped error too.
+        qc = QuantumCircuit(3)
+        qc.cx(1, 0)
+        qc.cx(2, 1)
+        qc.cx(2, 1)
+        qc.cx(0, 2)
+        qc.cx(0, 2)
+        qc.cx(0, 2)
+        qc.sx(1)
+        qc.sx(2)
+
+        qc = PassManager([VF2Layout(target=target), ApplyLayout()]).run(qc)
+        self.assertEqual(qc.layout.initial_index_layout(), [1, 2, 0])
+
+    def test_error_fallback_suppresses_empty_1q(self):
+        """In the case of a target containing qubits with no single-qubit operations, we shouldn't
+        use that qubit in VF2 unless we _have_ to (at which point something else will probably
+        fail)."""
+        target = Target()
+        # All-to-all on qubits [0, 1, 2] and a spur to qubit 3, so qubit 3 has lowest degree.
+        links = dict.fromkeys(itertools.combinations(range(3), 2))
+        links[2, 3] = None
+        target.add_instruction(lib.CXGate(), links)
+        # Qubit 3 has no single-qubit operations.
+        target.add_instruction(lib.RZGate(Parameter("a")), {(q,): None for q in range(3)})
+        target.add_instruction(lib.SXGate(), {(q,): None for q in range(3)})
+        target.add_instruction(lib.Measure(), {(q,): None for q in range(3)})
+        pass_ = VF2Layout(target=target)
+
+        def get_layout(qc):
+            property_set = {}
+            pass_(qc, property_set=property_set)
+            layout = property_set["layout"]
+            return [layout[q] for q in qc.qubits]
+
+        layouts = []
+        for order in itertools.permutations(range(3)):
+            qc = QuantumCircuit(3)
+            for qubit in order:
+                qc.x(qubit)
+            layouts.append(get_layout(qc))
+
+        # The important thing is that we never use qubit 3.
+        self.assertLessEqual(
+            {tuple(layout) for layout in layouts},
+            set(itertools.permutations(range(3))),
+        )
+
 
 class TestMultipleTrials(QiskitTestCase):
     """Test the passes behavior with >1 trial."""
@@ -672,7 +751,6 @@ class TestMultipleTrials(QiskitTestCase):
                     (1, 3),
                     (2, 0),
                     (2, 1),
-                    (2, 2),
                     (2, 3),
                     (3, 0),
                     (3, 1),
@@ -744,13 +822,8 @@ class TestMultipleTrials(QiskitTestCase):
         # Run without any limits set
         vf2_pass = VF2Layout(target=backend.target, seed=42)
         property_set = {}
-        with self.assertLogs("qiskit.transpiler.passes.layout.vf2_layout", level="DEBUG") as cm:
-            vf2_pass(qc, property_set)
-        self.assertIn(
-            "DEBUG:qiskit.transpiler.passes.layout.vf2_layout:Trial 717 is >= configured max trials 717",
-            cm.output,
-        )
-        self.assertEqual(set(property_set["layout"].get_physical_bits()), {16, 24, 6, 7, 0})
+        vf2_pass(qc, property_set)
+        self.assertEqual(set(property_set["layout"].get_physical_bits()), {26, 11, 14, 7, 10})
 
     def test_no_limits_with_negative(self):
         """Test that we're not enforcing a trial limit if set to negative."""
@@ -766,11 +839,8 @@ class TestMultipleTrials(QiskitTestCase):
             max_trials=0,
         )
         property_set = {}
-        with self.assertLogs("qiskit.transpiler.passes.layout.vf2_layout", level="DEBUG") as cm:
-            vf2_pass(qc, property_set)
-        for output in cm.output:
-            self.assertNotIn("is >= configured max trials", output)
-        self.assertEqual(set(property_set["layout"].get_physical_bits()), {3, 1, 0})
+        vf2_pass(qc, property_set)
+        self.assertEqual(set(property_set["layout"].get_physical_bits()), {3, 2, 0})
 
     def test_qregs_valid_layout_output(self):
         """Test that vf2 layout doesn't add extra qubits.

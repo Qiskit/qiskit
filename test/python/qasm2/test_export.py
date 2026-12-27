@@ -4,16 +4,15 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 
-# pylint: disable=missing-module-docstring,missing-class-docstring,missing-function-docstring
 
+import contextlib
 import io
-import os
 import pathlib
 import re
 import tempfile
@@ -22,13 +21,15 @@ from math import pi
 
 from qiskit import QuantumRegister, ClassicalRegister, QuantumCircuit, qasm2
 from qiskit.circuit import Parameter, Qubit, Clbit, Gate, library as lib
-from test import QiskitTestCase  # pylint: disable=wrong-import-order
+from qiskit.circuit.classical import expr
+
+from . import Qasm2TestCase
 
 # Regex pattern to match valid OpenQASM identifiers
 VALID_QASM2_IDENTIFIER = re.compile("[a-z][a-zA-Z_0-9]*")
 
 
-class TestQASM2Export(QiskitTestCase):
+class TestQASM2Export(Qasm2TestCase):
     # We test most of the export by looking at `dumps` because it's easier just to compare strings.
 
     def test_basic_output(self):
@@ -44,6 +45,12 @@ class TestQASM2Export(QiskitTestCase):
         qc.barrier(qr2)
         qc.cx(qr2[1], qr1[0])
         qc.h(qr2[1])
+        with qc.if_test((cr, 0)):
+            qc.x(qr2[1])
+        with qc.if_test((cr, 1)):
+            qc.y(qr1[0])
+        with qc.if_test((cr, 2)):
+            qc.z(qr1[0])
         qc.barrier(qr1, qr2)
         qc.measure(qr1[0], cr[0])
         qc.measure(qr2[0], cr[1])
@@ -62,6 +69,9 @@ cx qr1[0],qr2[1];
 barrier qr2[0],qr2[1];
 cx qr2[1],qr1[0];
 h qr2[1];
+if (cr == 0) x qr2[1];
+if (cr == 1) y qr1[0];
+if (cr == 2) z qr1[0];
 barrier qr1[0],qr2[0],qr2[1];
 measure qr1[0] -> cr[0];
 measure qr2[0] -> cr[1];
@@ -198,7 +208,7 @@ grandparent_circ q[0],q[1],q[2],q[3];"""
         circuit.u(2 * pi, 3 * pi, -5 * pi, 0)
         self.assertEqual(
             circuit,
-            qasm2.loads(qasm2.dumps(circuit), custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS),
+            self.loads(qasm2.dumps(circuit), custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS),
         )
 
     def test_composite_circuit_with_one_param(self):
@@ -372,10 +382,10 @@ custom q\[0\];""",
         qc = QuantumCircuit(2)
         qc.ch(0, 1, ctrl_state=0)
         qasm_str = qasm2.dumps(qc)
-        self.assertEqual(Operator(qc), Operator(qasm2.loads(qasm_str)))
+        self.assertEqual(Operator(qc), Operator(self.loads(qasm_str)))
 
     def test_mcx_gate(self):
-        # pylint: disable=line-too-long
+
         qc = QuantumCircuit(4)
         qc.mcx([0, 1, 2], 3)
 
@@ -389,7 +399,7 @@ mcx q[0],q[1],q[2],q[3];"""
         self.assertEqual(qasm2.dumps(qc), expected_qasm)
 
     def test_mcx_gate_variants(self):
-        # pylint: disable=line-too-long
+
         n = 5
         qc = QuantumCircuit(2 * n - 1)
         with self.assertWarns(DeprecationWarning):
@@ -404,7 +414,7 @@ mcx q[0],q[1],q[2],q[3];"""
 include "qelib1.inc";
 gate mcx_gray q0,q1,q2,q3,q4,q5 { h q5; cu1(pi/16) q4,q5; cx q4,q3; cu1(-pi/16) q3,q5; cx q4,q3; cu1(pi/16) q3,q5; cx q3,q2; cu1(-pi/16) q2,q5; cx q4,q2; cu1(pi/16) q2,q5; cx q3,q2; cu1(-pi/16) q2,q5; cx q4,q2; cu1(pi/16) q2,q5; cx q2,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q3,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q2,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q3,q1; cu1(-pi/16) q1,q5; cx q4,q1; cu1(pi/16) q1,q5; cx q1,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q2,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q1,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q2,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; cx q3,q0; cu1(-pi/16) q0,q5; cx q4,q0; cu1(pi/16) q0,q5; h q5; }
 gate mcx_recursive q0,q1,q2,q3,q4,q5,q6 { h q6; t q6; cx q2,q6; tdg q6; cx q3,q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; cx q3,q6; t q6; cx q2,q6; tdg q6; h q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; h q5; p(pi/8) q3; p(pi/8) q4; p(pi/8) q6; p(pi/8) q5; cx q3,q4; p(-pi/8) q4; cx q3,q4; cx q4,q6; p(-pi/8) q6; cx q3,q6; p(pi/8) q6; cx q4,q6; p(-pi/8) q6; cx q3,q6; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; h q5; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; h q6; t q6; cx q2,q6; tdg q6; cx q3,q6; h q3; t q3; cx q1,q3; tdg q3; cx q0,q3; t q3; cx q1,q3; tdg q3; h q3; cx q3,q6; t q6; cx q2,q6; tdg q6; h q6; h q5; p(pi/8) q3; p(pi/8) q4; p(pi/8) q6; p(pi/8) q5; cx q3,q4; p(-pi/8) q4; cx q3,q4; cx q4,q6; p(-pi/8) q6; cx q3,q6; p(pi/8) q6; cx q4,q6; p(-pi/8) q6; cx q3,q6; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q4,q5; p(pi/8) q5; cx q6,q5; p(-pi/8) q5; cx q3,q5; h q5; }
-gate mcx_vchain q0,q1,q2,q3,q4,q5,q6,q7,q8 { rccx q0,q1,q6; rccx q2,q6,q7; rccx q3,q7,q8; ccx q4,q8,q5; rccx q3,q7,q8; rccx q2,q6,q7; rccx q0,q1,q6; }
+gate mcx_vchain q0,q1,q2,q3,q4,q5,q6,q7,q8 { h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; h q7; t q7; cx q3,q7; tdg q7; h q7; cx q6,q7; t q7; cx q2,q7; tdg q7; cx q6,q7; t q7; cx q2,q7; tdg q7; h q7; t q7; cx q3,q7; tdg q7; h q7; h q5; cx q4,q5; tdg q5; cx q7,q5; t q5; cx q4,q5; tdg q5; cx q7,q5; t q4; t q5; h q5; cx q7,q4; t q7; tdg q4; cx q7,q4; h q7; t q7; cx q3,q7; tdg q7; h q7; t q7; cx q2,q7; tdg q7; cx q6,q7; t q7; cx q2,q7; tdg q7; cx q6,q7; h q7; t q7; cx q3,q7; tdg q7; h q7; h q6; t q6; cx q1,q6; tdg q6; cx q0,q6; t q6; cx q1,q6; tdg q6; h q6; }
 qreg q[9];
 mcx_gray q[0],q[1],q[2],q[3],q[4],q[5];
 mcx_recursive q[0],q[1],q[2],q[3],q[4],q[5],q[6];
@@ -587,13 +597,14 @@ qreg ({VALID_QASM2_IDENTIFIER.pattern})\[1\];
         qc.p(pi * pi, 0)
         qc.p(MAX_FRAC * pi + 1, 0)
 
-        expected_qasm = """\
+        boundary = MAX_FRAC * pi + 1
+        expected_qasm = f"""\
 OPENQASM 2.0;
 include "qelib1.inc";
 qreg q[1];
 p(0.123456789) q[0];
 p(9.869604401089358) q[0];
-p(51.26548245743669) q[0];"""
+p({boundary:#}) q[0];"""
         self.assertEqual(qasm2.dumps(qc), expected_qasm)
 
     def test_rotation_angles_close_to_pi(self):
@@ -804,7 +815,7 @@ rx(1.e-06) q[0];"""
         self.assertEqual(qasm2.dumps(qc), expected)
 
 
-class TestDumpStream(QiskitTestCase):
+class TestDumpStream(Qasm2TestCase):
     """Specific tests for the stream handling in `dump`."""
 
     def test_can_write_to_filename(self):
@@ -813,17 +824,11 @@ class TestDumpStream(QiskitTestCase):
         qc.cx(0, 1)
         qc.measure([0, 1], [0, 1])
 
-        prevdir = os.getcwd()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.chdir(tmpdir)
-            try:
-                qasm2.dump(qc, "myfile.qasm")
-                with open("myfile.qasm", "r") as fptr:
-                    written = fptr.read()
-            finally:
-                os.chdir(prevdir)
-        self.assertEqual(qasm2.loads(written), qc)
+        with tempfile.TemporaryDirectory() as tmpdir, contextlib.chdir(tmpdir):
+            qasm2.dump(qc, "myfile.qasm")
+            with open("myfile.qasm") as fptr:
+                written = fptr.read()
+        self.assertEqual(self.loads(written), qc)
 
     def test_can_write_to_pathlike(self):
         qc = QuantumCircuit(2, 2)
@@ -831,17 +836,11 @@ class TestDumpStream(QiskitTestCase):
         qc.cx(0, 1)
         qc.measure([0, 1], [0, 1])
 
-        prevdir = os.getcwd()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            os.chdir(tmpdir)
-            try:
-                qasm2.dump(qc, pathlib.Path(".") / "myfile.qasm")
-                with open("myfile.qasm", "r") as fptr:
-                    written = fptr.read()
-            finally:
-                os.chdir(prevdir)
-        self.assertEqual(qasm2.loads(written), qc)
+        with tempfile.TemporaryDirectory() as tmpdir, contextlib.chdir(tmpdir):
+            qasm2.dump(qc, pathlib.Path(".") / "myfile.qasm")
+            with open("myfile.qasm") as fptr:
+                written = fptr.read()
+        self.assertEqual(self.loads(written), qc)
 
     def test_can_write_to_stream(self):
         qc = QuantumCircuit(2, 2)
@@ -852,7 +851,129 @@ class TestDumpStream(QiskitTestCase):
         with io.StringIO() as stream:
             qasm2.dump(qc, stream)
             written = stream.getvalue()
-        self.assertEqual(qasm2.loads(written), qc)
+        self.assertEqual(self.loads(written), qc)
+
+    def test_measure_can_be_conditioned(self):
+        qr = QuantumRegister(1, "qr")
+        cr = ClassicalRegister(1, "cr")
+        qc = QuantumCircuit(qr, cr)
+        with qc.if_test((cr, 0)):
+            qc.measure(0, 0)
+        expected = """\
+OPENQASM 2.0;
+include "qelib1.inc";
+qreg qr[1];
+creg cr[1];
+if (cr == 0) measure qr[0] -> cr[0];"""
+        self.assertEqual(qasm2.dumps(qc), expected)
+
+    def test_reset_can_be_conditioned(self):
+        qr = QuantumRegister(1, "qr")
+        cr = ClassicalRegister(1, "cr")
+        qc = QuantumCircuit(qr, cr)
+        with qc.if_test((cr, 0)):
+            qc.reset(0)
+        expected = """\
+OPENQASM 2.0;
+include "qelib1.inc";
+qreg qr[1];
+creg cr[1];
+if (cr == 0) reset qr[0];"""
+        self.assertEqual(qasm2.dumps(qc), expected)
+
+    def test_escaped_register_name_works_in_conditional(self):
+        qr = QuantumRegister(1, "qr")
+        # This is an invalid register name in OpenQASM 2 because it collides with a keyword.
+        cr = ClassicalRegister(1, "measure")
+        qc = QuantumCircuit(qr, cr)
+        with qc.if_test((cr, 0)):
+            qc.x(0)
+        expected = r"""OPENQASM 2\.0;
+include "qelib1\.inc";
+qreg qr\[1\];
+creg (\w+)\[1\];
+if \(\1 == 0\) x qr\[0\];"""
+        match = re.fullmatch(expected, qasm2.dumps(qc), flags=re.MULTILINE)
+        self.assertIsNotNone(match)
+        self.assertNotEqual(match.group(0), "measure")
+
+    def test_while_loop_fails(self):
+        qc = QuantumCircuit(1, 1)
+        with qc.while_loop((qc.cregs[0], 0)):
+            qc.x(0)
+        with self.assertRaisesRegex(
+            qasm2.QASM2ExportError, "does not support control-flow constructs"
+        ):
+            qasm2.dumps(qc)
+
+    def test_for_loop_fails(self):
+        qc = QuantumCircuit(1)
+        with qc.for_loop(range(3)):
+            qc.x(0)
+        with self.assertRaisesRegex(
+            qasm2.QASM2ExportError, "does not support control-flow constructs"
+        ):
+            qasm2.dumps(qc)
+
+    def test_switch_case_fails(self):
+        qc = QuantumCircuit(1, 2)
+        with qc.switch(qc.cregs[0]) as case:
+            with case(0):
+                qc.x(0)
+            with case(1):
+                qc.z(0)
+            with case(case.DEFAULT):
+                qc.h(0)
+        with self.assertRaisesRegex(
+            qasm2.QASM2ExportError, "does not support control-flow constructs"
+        ):
+            qasm2.dumps(qc)
+
+    def test_else_fails(self):
+        qc = QuantumCircuit(1, 2)
+        with qc.if_test((qc.cregs[0], 0)) as else_:
+            qc.x(0)
+        with else_:
+            qc.z(0)
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "does not support 'else' statements"):
+            qasm2.dumps(qc)
+
+    def test_compound_if_fails(self):
+        # This test could be relaxed in the future by unrolling the `if` into multiple statements.
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.cregs[0], 0)):
+            qc.x(0)
+            qc.z(0)
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "only supports conditionals on single"):
+            qasm2.dumps(qc)
+
+    def test_bit_condition_fails(self):
+        qc = QuantumCircuit(1, 2)
+        with qc.if_test((qc.clbits[0], False)):
+            qc.x(0)
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "only supports register-equality"):
+            qasm2.dumps(qc)
+
+    def test_expr_condition_fails(self):
+        qc = QuantumCircuit(1)
+        with qc.if_test(expr.lift(True)):
+            qc.x(0)
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "only supports register-equality"):
+            qasm2.dumps(qc)
+
+    def test_conditional_barrier_fails(self):
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.cregs[0], 0)):
+            qc.barrier()
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "barriers cannot be conditional"):
+            qasm2.dumps(qc)
+
+    def test_nested_if_fails(self):
+        qc = QuantumCircuit(1, 1)
+        with qc.if_test((qc.cregs[0], 0)), qc.if_test((qc.cregs[0], 1)):
+            qc.x(0)
+        with self.assertRaisesRegex(qasm2.QASM2ExportError, "does not support nested conditionals"):
+            qasm2.dumps(qc)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -17,27 +17,51 @@ use hashbrown::{HashMap, HashSet};
 use pyo3::create_exception;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
-use rayon::prelude::*;
+use pyo3::types::PyList;
+use qiskit_circuit::dag_circuit::DAGError;
 use rustworkx_core::connectivity::connected_components;
+use rustworkx_core::petgraph::EdgeType;
+use rustworkx_core::petgraph::algo::toposort;
 use rustworkx_core::petgraph::prelude::*;
 use rustworkx_core::petgraph::visit::{IntoEdgeReferences, IntoNodeReferences, NodeFiltered};
-use rustworkx_core::petgraph::EdgeType;
-use smallvec::SmallVec;
 use uuid::Uuid;
 
-use qiskit_circuit::bit::ShareableQubit;
-use qiskit_circuit::converters::circuit_to_dag;
-use qiskit_circuit::dag_circuit::DAGCircuit;
-use qiskit_circuit::imports::ImportOnceCell;
-use qiskit_circuit::operations::{Operation, OperationRef, Param, StandardInstruction};
-use qiskit_circuit::packed_instruction::PackedOperation;
-use qiskit_circuit::{Clbit, PhysicalQubit, Qubit, VarsMode, VirtualQubit};
-
-use crate::target::{Qargs, Target};
 use crate::TranspilerError;
+use crate::target::{Qargs, Target};
+use qiskit_circuit::bit::ShareableQubit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
+use qiskit_circuit::operations::{Operation, OperationRef, StandardInstruction};
+use qiskit_circuit::packed_instruction::PackedOperation;
+use qiskit_circuit::{
+    BlockMapper, BlocksMode, Clbit, PhysicalQubit, Qubit, VarsMode, VirtualQubit,
+};
+use qiskit_util::py::ImportOnceCell;
 
 create_exception!(qiskit, MultiQEncountered, pyo3::exceptions::PyException);
+
+#[derive(Debug, thiserror::Error)]
+pub enum DisjointLayoutError {
+    #[error("Encountered >2 qubit instruction")]
+    MultiQEncountered,
+    #[error(
+        "A connected component of the DAGCircuit is too large for any of the connected components in the coupling map."
+    )]
+    MismatchedComponentSize,
+    #[error(transparent)]
+    DAGCircuit(#[from] DAGError),
+}
+
+impl From<DisjointLayoutError> for PyErr {
+    fn from(value: DisjointLayoutError) -> Self {
+        match value {
+            DisjointLayoutError::MultiQEncountered => MultiQEncountered::new_err(value.to_string()),
+            DisjointLayoutError::MismatchedComponentSize => {
+                TranspilerError::new_err(value.to_string())
+            }
+            DisjointLayoutError::DAGCircuit(dagerror) => dagerror.into(),
+        }
+    }
+}
 
 static COUPLING_MAP: ImportOnceCell =
     ImportOnceCell::new("qiskit.transpiler.coupling", "CouplingMap");
@@ -89,12 +113,12 @@ fn subgraph(graph: &CouplingMap, node_set: &HashSet<NodeIndex>) -> CouplingMap {
 
 #[pyfunction(name = "run_pass_over_connected_components")]
 pub fn py_run_pass_over_connected_components(
-    dag: Bound<DAGCircuit>,
+    dag: Bound<PyDAGCircuit>,
     target: &Target,
     run_func: Bound<PyAny>,
-) -> PyResult<Option<Vec<PyObject>>> {
+) -> PyResult<Option<Vec<Py<PyAny>>>> {
     let py = dag.py();
-    let func = |dag: Bound<DAGCircuit>, cmap: &CouplingMap| -> PyResult<PyObject> {
+    let func = |dag: Bound<PyDAGCircuit>, cmap: &CouplingMap| -> PyResult<Py<PyAny>> {
         let py = run_func.py();
         let coupling_map_cls = COUPLING_MAP.get_bound(py);
         let endpoints: Vec<[usize; 2]> = cmap
@@ -122,8 +146,9 @@ pub fn py_run_pass_over_connected_components(
     };
     let components = {
         let mut borrowed = dag.borrow_mut();
-        distribute_components(borrowed.deref_mut(), target)?
+        distribute_components(borrowed.deref_mut().try_write()?, target)?
     };
+    let borrowed = dag.borrow();
     match components {
         DisjointSplit::NoneNeeded => {
             let coupling_map: CouplingMap = match build_coupling_map(target) {
@@ -153,7 +178,13 @@ pub fn py_run_pass_over_connected_components(
                             .map(|x| NodeIndex::new(x.index()))
                             .collect(),
                     );
-                    func(component.sub_dag.into_pyobject(py)?, &cmap)
+                    // Since each generated dag originates as a copy from the original
+                    // we can also copy the original's meta data.
+                    let dag_comp = PyDAGCircuit::from_dagcircuit_with_cloned_metadata(
+                        component.sub_dag,
+                        &borrowed,
+                    );
+                    func(dag_comp.into_pyobject(py)?, &cmap)
                 })
                 .collect::<PyResult<Vec<_>>>(),
         )
@@ -161,7 +192,10 @@ pub fn py_run_pass_over_connected_components(
     }
 }
 
-pub fn distribute_components(dag: &mut DAGCircuit, target: &Target) -> PyResult<DisjointSplit> {
+pub fn distribute_components(
+    dag: &mut DAGCircuit,
+    target: &Target,
+) -> Result<DisjointSplit, DisjointLayoutError> {
     let coupling_map: CouplingMap = match build_coupling_map(target) {
         Some(map) => map,
         None => return Ok(DisjointSplit::NoneNeeded),
@@ -169,10 +203,7 @@ pub fn distribute_components(dag: &mut DAGCircuit, target: &Target) -> PyResult<
     let cmap_components = connected_components(&coupling_map);
     if cmap_components.len() == 1 {
         if dag.num_qubits() > cmap_components[0].len() {
-            return Err(TranspilerError::new_err(concat!(
-                "A connected component of the DAGCircuit is too large for any of the connected ",
-                "components in the coupling map."
-            )));
+            return Err(DisjointLayoutError::MismatchedComponentSize);
         }
         return Ok(DisjointSplit::NoneNeeded);
     }
@@ -213,17 +244,47 @@ pub fn distribute_components(dag: &mut DAGCircuit, target: &Target) -> PyResult<
                 for creg in dag.cregs() {
                     out_dag.add_creg(creg.clone())?;
                 }
+
+                let qubits_indices: Vec<Qubit> = dag
+                    .qubits()
+                    .objects()
+                    .iter()
+                    .map(|qubit| {
+                        out_dag
+                            .qubits()
+                            .find(qubit)
+                            .expect("Qubit from dag not found in out_dag")
+                    })
+                    .collect();
+                let clbits_indices: Vec<Clbit> = dag
+                    .clbits()
+                    .objects()
+                    .iter()
+                    .map(|clbit| {
+                        out_dag
+                            .clbits()
+                            .find(clbit)
+                            .expect("Clbit from dag not found in out_dag")
+                    })
+                    .collect();
+
+                let block_map = dag
+                    .blocks()
+                    .items()
+                    .map(|(index, block)| (index, out_dag.add_block(block.clone())))
+                    .collect();
                 out_dag.compose(
                     dag,
-                    Some(dag.qubits().objects()),
-                    Some(dag.clbits().objects()),
+                    Some(&qubits_indices),
+                    Some(&clbits_indices),
+                    block_map,
                     false,
                 )?;
             }
             let subgraph = subgraph(&coupling_map, &cmap_components[cmap_index]);
             Ok((out_dag, subgraph))
         })
-        .collect::<PyResult<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, DAGError>>()?;
     if out_component_pairs.len() == 1 {
         return Ok(DisjointSplit::TargetSubset(
             out_component_pairs[0]
@@ -260,7 +321,7 @@ pub fn distribute_components(dag: &mut DAGCircuit, target: &Target) -> PyResult<
 fn map_components(
     dag_components: &[DAGCircuit],
     cmap_components: &[HashSet<NodeIndex>],
-) -> PyResult<Vec<Vec<usize>>> {
+) -> Result<Vec<Vec<usize>>, DisjointLayoutError> {
     let mut free_qubits: Vec<usize> = cmap_components.iter().map(|g| g.len()).collect();
     let mut out_mapping = vec![Vec::new(); cmap_components.len()];
     let mut dag_qubits: Vec<(usize, usize)> = dag_components
@@ -268,10 +329,10 @@ fn map_components(
         .enumerate()
         .map(|(idx, dag)| (idx, dag.num_qubits()))
         .collect();
-    dag_qubits.par_sort_unstable_by_key(|x| x.1);
+    dag_qubits.sort_unstable_by_key(|x| x.1);
     dag_qubits.reverse();
     let mut cmap_indices = (0..cmap_components.len()).collect::<Vec<_>>();
-    cmap_indices.par_sort_unstable_by_key(|x| free_qubits[*x]);
+    cmap_indices.sort_unstable_by_key(|x| free_qubits[*x]);
     cmap_indices.reverse();
     for (dag_index, dag_num_qubits) in dag_qubits {
         let mut found = false;
@@ -284,7 +345,7 @@ fn map_components(
             }
         }
         if !found {
-            return Err(TranspilerError::new_err("A connected component of the DAGCircuit is too large for any of the connected components in the coupling map"));
+            return Err(DisjointLayoutError::MismatchedComponentSize);
         }
     }
     Ok(out_mapping)
@@ -331,7 +392,9 @@ struct InteractionGraphData<Ty: EdgeType> {
     reverse_im_graph_node_map: Vec<Option<Qubit>>,
 }
 
-fn generate_directed_interaction(dag: &DAGCircuit) -> PyResult<InteractionGraphData<Directed>> {
+fn generate_directed_interaction(
+    dag: &DAGCircuit,
+) -> Result<InteractionGraphData<Directed>, DisjointLayoutError> {
     let mut im_graph_node_map: Vec<Option<NodeIndex>> = vec![None; dag.num_qubits()];
     let mut reverse_im_graph_node_map: Vec<Option<Qubit>> = vec![None; dag.num_qubits()];
     let wire_map: Vec<Qubit> = (0..dag.num_qubits()).map(Qubit::new).collect();
@@ -355,33 +418,24 @@ fn build_interaction_graph<Ty: EdgeType>(
     im_graph: &mut Graph<(), (), Ty>,
     im_graph_node_map: &mut [Option<NodeIndex>],
     reverse_im_graph_node_map: &mut [Option<Qubit>],
-) -> PyResult<()> {
-    for (_index, inst) in dag.op_nodes(false) {
-        if inst.op.control_flow() {
-            Python::with_gil(|py| -> PyResult<_> {
-                let OperationRef::Instruction(py_inst) = inst.op.view() else {
-                    unreachable!("Control flow must be a python instruction");
-                };
-                let raw_blocks = py_inst.instruction.getattr(py, "blocks").unwrap();
-                let blocks: &Bound<PyTuple> = raw_blocks.downcast_bound::<PyTuple>(py).unwrap();
-                for block in blocks.iter() {
-                    let mut inner_wire_map = vec![Qubit(u32::MAX); wire_map.len()];
-                    let node_qargs = dag.get_qargs(inst.qubits);
+) -> Result<(), DisjointLayoutError> {
+    for (_, inst) in dag.op_nodes(false) {
+        if let Some(control_flow) = dag.try_view_control_flow(inst) {
+            for block in control_flow.blocks() {
+                let mut inner_wire_map = vec![Qubit(u32::MAX); wire_map.len()];
+                let node_qargs = dag.get_qargs(inst.qubits);
 
-                    for (outer, inner) in node_qargs.iter().zip(0..inst.op.num_qubits()) {
-                        inner_wire_map[inner as usize] = wire_map[outer.index()]
-                    }
-                    let block_dag = circuit_to_dag(block.extract()?, false, None, None)?;
-                    build_interaction_graph(
-                        &block_dag,
-                        &inner_wire_map,
-                        im_graph,
-                        im_graph_node_map,
-                        reverse_im_graph_node_map,
-                    )?;
+                for (outer, inner) in node_qargs.iter().zip(0..inst.op.num_qubits()) {
+                    inner_wire_map[inner as usize] = wire_map[outer.index()]
                 }
-                Ok(())
-            })?;
+                build_interaction_graph(
+                    block,
+                    &inner_wire_map,
+                    im_graph,
+                    im_graph_node_map,
+                    reverse_im_graph_node_map,
+                )?;
+            }
             continue;
         }
         let len_args = inst.op.num_qubits();
@@ -423,37 +477,37 @@ fn build_interaction_graph<Ty: EdgeType>(
             }
         }
         if len_args > 2 {
-            return Err(MultiQEncountered::new_err(""));
+            return Err(DisjointLayoutError::MultiQEncountered);
         }
     }
     Ok(())
 }
 
-fn separate_dag(dag: &mut DAGCircuit) -> PyResult<Vec<DAGCircuit>> {
+fn separate_dag(dag: &mut DAGCircuit) -> Result<Vec<DAGCircuit>, DisjointLayoutError> {
     split_barriers(dag)?;
     let im_graph_data = generate_directed_interaction(dag)?;
     let connected_components = connected_components(&im_graph_data.im_graph);
-    let component_qubits: Vec<HashSet<Qubit>> = connected_components
-        .into_iter()
-        .map(|component| {
-            component
-                .into_iter()
-                .map(|x| im_graph_data.reverse_im_graph_node_map[x.index()].unwrap())
-                .collect::<HashSet<Qubit>>()
-        })
-        .collect();
+    let component_qubits = connected_components.into_iter().map(|component| {
+        component
+            .into_iter()
+            .map(|x| im_graph_data.reverse_im_graph_node_map[x.index()].unwrap())
+            .collect::<HashSet<Qubit>>()
+    });
+
     let qubits: HashSet<Qubit> = (0..dag.num_qubits()).map(Qubit::new).collect();
-    let decomposed_dags: PyResult<Vec<DAGCircuit>> = component_qubits
-        .into_iter()
-        .map(|dag_qubits| -> PyResult<DAGCircuit> {
-            let mut new_dag = dag.copy_empty_like(VarsMode::Alike)?;
+    let decomposed_dags: Result<Vec<DAGCircuit>, DAGError> = component_qubits
+        .map(|dag_qubits| -> Result<DAGCircuit, DAGError> {
+            let mut new_dag = dag.copy_empty_like(VarsMode::Alike, BlocksMode::Drop);
             let qubits_to_revmove: Vec<Qubit> = qubits.difference(&dag_qubits).copied().collect();
 
             new_dag.remove_qubits(qubits_to_revmove)?;
-            new_dag.set_global_phase(Param::Float(0.))?;
+            new_dag.set_global_phase_f64(0.);
             let old_qubits = dag.qubits();
-            for index in dag.topological_op_nodes()? {
-                let node = dag[index].unwrap_operation();
+            let mut block_map = BlockMapper::new();
+            for index in toposort(dag.dag(), None).expect("DAGCircuit can't have a cycle") {
+                let NodeType::Operation(ref node) = dag.dag()[index] else {
+                    continue;
+                };
                 let qargs: HashSet<Qubit> = dag.get_qargs(node.qubits).iter().copied().collect();
                 if dag_qubits.is_superset(&qargs) {
                     let qargs = dag.get_qargs(node.qubits);
@@ -462,11 +516,14 @@ fn separate_dag(dag: &mut DAGCircuit) -> PyResult<Vec<DAGCircuit>> {
                         new_dag.qubits().map_objects(qarg_bits)?.collect();
                     let mapped_clbits: Vec<Clbit> =
                         new_dag.cargs_interner().get(node.clbits).to_vec();
+                    let mapped_params = node.params.as_deref().map(|p| {
+                        block_map.map_params(p, |b| new_dag.add_block(dag.blocks()[b].clone()))
+                    });
                     new_dag.apply_operation_back(
                         node.op.clone(),
                         &mapped_qubits,
                         &mapped_clbits,
-                        node.params.as_ref().map(|x| *x.clone()),
+                        mapped_params,
                         node.label.as_ref().map(|x| *x.clone()),
                         #[cfg(feature = "cache_pygates")]
                         None,
@@ -492,23 +549,25 @@ fn separate_dag(dag: &mut DAGCircuit) -> PyResult<Vec<DAGCircuit>> {
         })
         .collect();
     combine_barriers(dag, false)?;
-    decomposed_dags
+    decomposed_dags.map_err(Into::into)
 }
 
-#[pyfunction]
-pub fn combine_barriers(dag: &mut DAGCircuit, retain_uuid: bool) -> PyResult<()> {
+#[pyfunction(name = "combine_barriers")]
+fn py_combine_barriers(dag: &mut PyDAGCircuit, retain_uuid: bool) -> PyResult<()> {
+    Ok(combine_barriers(dag.try_write()?, retain_uuid)?)
+}
+
+pub fn combine_barriers(dag: &mut DAGCircuit, retain_uuid: bool) -> Result<(), DAGError> {
     let mut uuid_map: HashMap<String, NodeIndex> = HashMap::new();
     let barrier_nodes: Vec<NodeIndex> = dag
         .op_nodes(true)
         .filter_map(|(index, inst)| {
-            if let OperationRef::StandardInstruction(op) = inst.op.view() {
-                if matches!(op, StandardInstruction::Barrier(_)) {
-                    if let Some(label) = inst.label.as_ref() {
-                        if label.contains("_uuid=") {
-                            return Some(index);
-                        }
-                    }
-                }
+            if let OperationRef::StandardInstruction(op) = inst.op.view()
+                && matches!(op, StandardInstruction::Barrier(_))
+                && let Some(label) = inst.label.as_ref()
+                && label.contains("_uuid=")
+            {
+                return Some(index);
             }
             None
         })
@@ -534,7 +593,7 @@ pub fn combine_barriers(dag: &mut DAGCircuit, retain_uuid: bool) -> PyResult<()>
                 let new_node = dag.replace_block(
                     &[*other_index, node_index],
                     new_op,
-                    SmallVec::new(),
+                    None,
                     new_label.as_deref(),
                     true,
                     &HashMap::new(),
@@ -550,7 +609,7 @@ pub fn combine_barriers(dag: &mut DAGCircuit, retain_uuid: bool) -> PyResult<()>
     Ok(())
 }
 
-fn split_barriers(dag: &mut DAGCircuit) -> PyResult<()> {
+fn split_barriers(dag: &DAGCircuit) -> Result<(), DAGError> {
     for (_index, inst) in dag.op_nodes(true) {
         let OperationRef::StandardInstruction(StandardInstruction::Barrier(num_qubits)) =
             inst.op.view()
@@ -581,8 +640,8 @@ fn split_barriers(dag: &mut DAGCircuit) -> PyResult<()> {
     Ok(())
 }
 
-pub fn disjoint_utils_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(combine_barriers))?;
-    m.add_wrapped(wrap_pyfunction!(py_run_pass_over_connected_components))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "disjoint_utils")]
+pub mod disjoint_utils_mod {
+    #[pymodule_export]
+    use super::{py_combine_barriers, py_run_pass_over_connected_components};
 }

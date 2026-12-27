@@ -4,7 +4,7 @@
 //
 // This code is licensed under the Apache License, Version 2.0. You may
 // obtain a copy of this license in the LICENSE.txt file in the root directory
-// of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+// of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 //
 // Any modifications or derivative works of this code must retain this
 // copyright notice, and modified files need to carry a notice indicating
@@ -16,29 +16,104 @@ use pyo3::prelude::*;
 use hashbrown::HashSet;
 use ndarray::aview2;
 use rand::prelude::*;
+use rand::rngs::SysRng;
 use rand_pcg::Pcg64Mcg;
 use rayon_cond::CondIterator;
 use rustworkx_core::petgraph::graph::NodeIndex;
 
-use qiskit_circuit::dag_circuit::DAGCircuit;
+use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError, PyDAGCircuit};
 use qiskit_circuit::nlayout::NLayout;
-use qiskit_circuit::{getenv_use_multiple_threads, PhysicalQubit, VirtualQubit};
+use qiskit_circuit::{BlocksMode, PhysicalQubit, VirtualQubit};
+use qiskit_util::getenv_use_multiple_threads;
 
+use crate::TranspilerError;
+use crate::neighbors::Neighbors;
+use crate::passes::disjoint_layout::DisjointLayoutError;
 use crate::passes::{
     dense_layout,
     disjoint_layout::{self, DisjointSplit},
 };
 use crate::target::{Target, TargetCouplingError};
-use crate::TranspilerError;
 
 use super::dag::SabreDAG;
 use super::heuristic::Heuristic;
-use super::neighbors::Neighbors;
-use super::route::{swap_map, swap_map_trial, RoutingProblem, RoutingResult, RoutingTarget};
+use super::route::{RoutingProblem, RoutingResult, RoutingTarget, swap_map, swap_map_trial};
+
+/// Possible errors from Sabre Layout and routing
+#[derive(Debug, thiserror::Error)]
+pub enum SabreLayoutError {
+    #[error("given 'Target' was not initialized with a qubit count")]
+    TargetNoNumQubit,
+    #[error("partial layouts contained out-of-range physical qubits")]
+    LayoutQubitsOutOfRange,
+    #[error("A custom starting layout assigned virtual qubit {} \
+            to physical qubit {}, which could not be satisfied on \
+            this disjoint QPU.  This might be a bug in Qiskit, or \
+            a bug in a custom transpiler pass that set the partial \
+            layout trials for SabreLayout.", .0.index(), .1.index())]
+    LayoutVirtualToPhys(VirtualQubit, PhysicalQubit),
+    #[error(transparent)]
+    TargetCouplingError(#[from] TargetCouplingError),
+    #[error(transparent)]
+    DisjointLayout(#[from] DisjointLayoutError),
+    #[error(transparent)]
+    DAGCircuit(#[from] DAGError),
+}
+
+impl From<SabreLayoutError> for PyErr {
+    fn from(value: SabreLayoutError) -> Self {
+        match value {
+            SabreLayoutError::TargetNoNumQubit
+            | SabreLayoutError::LayoutQubitsOutOfRange
+            | SabreLayoutError::TargetCouplingError(_) => {
+                TranspilerError::new_err(value.to_string())
+            }
+            SabreLayoutError::DisjointLayout(disjoint_layout_error) => disjoint_layout_error.into(),
+            SabreLayoutError::DAGCircuit(dagerror) => dagerror.into(),
+            SabreLayoutError::LayoutVirtualToPhys(_virtual_qubit, _physical_qubit) => {
+                PyValueError::new_err(value.to_string())
+            }
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
-#[pyfunction]
+#[pyfunction(name = "sabre_layout_and_routing")]
 #[pyo3(signature = (dag, target, heuristic, max_iterations, num_swap_trials, num_random_trials, seed=None, partial_layouts=vec![], skip_routing=false))]
+pub fn py_sabre_layout_and_routing(
+    dag: &mut PyDAGCircuit,
+    target: &Target,
+    heuristic: &Heuristic,
+    max_iterations: usize,
+    num_swap_trials: usize,
+    num_random_trials: usize,
+    seed: Option<u64>,
+    partial_layouts: Vec<Vec<Option<PhysicalQubit>>>,
+    skip_routing: bool,
+) -> PyResult<(PyDAGCircuit, NLayout, NLayout)> {
+    sabre_layout_and_routing(
+        dag.try_write()?,
+        target,
+        heuristic,
+        max_iterations,
+        num_swap_trials,
+        num_random_trials,
+        seed,
+        partial_layouts,
+        skip_routing,
+    )
+    .map(|(out_dag, init, out)| {
+        // Preserve metadata
+        (
+            PyDAGCircuit::from_dagcircuit_with_cloned_metadata(out_dag, dag),
+            init,
+            out,
+        )
+    })
+    .map_err(Into::into)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn sabre_layout_and_routing(
     dag: &mut DAGCircuit,
     target: &Target,
@@ -49,11 +124,9 @@ pub fn sabre_layout_and_routing(
     seed: Option<u64>,
     partial_layouts: Vec<Vec<Option<PhysicalQubit>>>,
     skip_routing: bool,
-) -> PyResult<(DAGCircuit, NLayout, NLayout)> {
+) -> Result<(DAGCircuit, NLayout, NLayout), SabreLayoutError> {
     let Some(num_physical_qubits) = target.num_qubits else {
-        return Err(TranspilerError::new_err(
-            "given 'Target' was not initialized with a qubit count",
-        ));
+        return Err(SabreLayoutError::TargetNoNumQubit);
     };
     let num_physical_qubits = num_physical_qubits as usize;
     if partial_layouts
@@ -61,9 +134,7 @@ pub fn sabre_layout_and_routing(
         .flatten()
         .any(|q| q.is_some_and(|q| q.index() >= num_physical_qubits))
     {
-        return Err(TranspilerError::new_err(
-            "partial layouts contained out-of-range physical qubits",
-        ));
+        return Err(SabreLayoutError::LayoutQubitsOutOfRange);
     }
     let allow_parallel = getenv_use_multiple_threads();
     let coupling = match target.coupling_graph() {
@@ -75,7 +146,7 @@ pub fn sabre_layout_and_routing(
             return Ok((out, trivial.clone(), trivial));
         }
         Err(e @ TargetCouplingError::MultiQ(_)) => {
-            return Err(TranspilerError::new_err(e.to_string()))
+            return Err(e.into());
         }
     };
     let mut starting_layouts = (0..num_random_trials)
@@ -84,7 +155,7 @@ pub fn sabre_layout_and_routing(
     let seeds = |count| {
         match seed {
             Some(seed) => Pcg64Mcg::seed_from_u64(seed),
-            None => Pcg64Mcg::from_os_rng(),
+            None => Pcg64Mcg::try_from_rng(&mut SysRng).unwrap(),
         }
         .sample_iter(&rand::distr::StandardUniform)
         .take(count)
@@ -172,6 +243,7 @@ pub fn sabre_layout_and_routing(
                 num_physical_qubits,
                 dag.num_ops() + num_swaps,
                 dag.dag().edge_count() + 2 * num_swaps,
+                BlocksMode::Drop,
             )?;
             let qubit_fn = |q: PhysicalQubit| {
                 subset
@@ -230,15 +302,7 @@ pub fn sabre_layout_and_routing(
                                 } else {
                                     // TODO: this handling sucks, but it's better than panicking
                                     // later in Sabre routing when nothing makes any sense.
-                                    Err(PyValueError::new_err(format!(
-                                        "A custom starting layout assigned virtual qubit {} \
-                                        to physical qubit {}, which could not be satisfied on \
-                                        this disjoint QPU.  This might be a bug in Qiskit, or \
-                                        a bug in a custom transpiler pass that set the partial \
-                                        layout trials for SabreLayout.",
-                                        v.index(),
-                                        p.index(),
-                                    )))
+                                    Err(SabreLayoutError::LayoutVirtualToPhys(*v, p))
                                 }
                             })
                             .transpose()
@@ -247,7 +311,7 @@ pub fn sabre_layout_and_routing(
                         .virtual_qubits
                         .iter()
                         .map(assigned_physical)
-                        .collect::<PyResult<Vec<_>>>()?;
+                        .collect::<Result<Vec<_>, SabreLayoutError>>()?;
                     starting_layouts.push(mapped_partial);
                 }
                 add_heuristic_layouts(&mut starting_layouts, sub_problem, allow_parallel);
@@ -314,7 +378,12 @@ pub fn sabre_layout_and_routing(
                 NLayout::from_physical_to_virtual(initial_physical).expect("all indices are valid");
             if skip_routing {
                 Ok((
-                    dag.physical_empty_like_with_capacity(num_physical_qubits, 0, 0)?,
+                    dag.physical_empty_like_with_capacity(
+                        num_physical_qubits,
+                        0,
+                        0,
+                        BlocksMode::Drop,
+                    )?,
                     initial_layout.clone(),
                     initial_layout,
                 ))

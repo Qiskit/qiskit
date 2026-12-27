@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -236,7 +236,7 @@ class Pauli(BasePauli):
 
     @classmethod
     def set_truncation(cls, val: int):
-        """Set the max number of Pauli characters to display before truncation/
+        """Set the max number of Pauli characters to display before truncation.
 
         Args:
             val (int): the number of characters.
@@ -325,10 +325,13 @@ class Pauli(BasePauli):
         """Update the Pauli for a subset of qubits."""
         if not isinstance(value, Pauli):
             value = Pauli(value)
+        # The internal phase also counts every Y factor, so remove the
+        # contribution of the Y factors that are about to be overwritten.
+        overwritten_y = np.sum(self._x[0, qubits] & self._z[0, qubits])
         self._z[0, qubits] = value.z
         self._x[0, qubits] = value.x
-        # Add extra phase from new Pauli to current
-        self._phase = self._phase + value._phase
+        # Add extra phase from new Pauli (including its own Y factors) to current
+        self._phase = np.mod(self._phase + value._phase - overwritten_y, 4)
 
     def delete(self, qubits: int | list) -> Pauli:
         """Return a Pauli with qubits deleted.
@@ -412,7 +415,7 @@ class Pauli(BasePauli):
         .. note::
 
             The difference between `to_label` and :meth:`__str__` is that
-            the later will truncate the output for large numbers of qubits.
+            the latter will truncate the output for large numbers of qubits.
 
         Returns:
             str: the Pauli string label.
@@ -461,7 +464,7 @@ class Pauli(BasePauli):
 
         Args:
             other (Pauli): a Pauli object.
-            qargs (list or None): Optional, qubits to apply dot product
+            qargs (list or None):  qubits to apply dot product
                                   on (default: None).
             front (bool): If True compose using right operator multiplication,
                           instead of left multiplication [default: False].
@@ -495,7 +498,7 @@ class Pauli(BasePauli):
 
         Args:
             other (Pauli): an operator object.
-            qargs (list or None): Optional, qubits to apply dot product
+            qargs (list or None):  qubits to apply dot product
                                   on (default: None).
             inplace (bool): If True update in-place (default: False).
 
@@ -597,7 +600,6 @@ class Pauli(BasePauli):
         if qargs is None:
             qargs = getattr(other, "qargs", None)
 
-        # pylint: disable=cyclic-import
         from qiskit.quantum_info.operators.symplectic.clifford import Clifford
 
         if not isinstance(other, (Pauli, Instruction, QuantumCircuit, Clifford)):

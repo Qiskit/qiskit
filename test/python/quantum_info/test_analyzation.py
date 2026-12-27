@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -19,7 +19,7 @@ from qiskit.providers.basic_provider import BasicSimulator
 from qiskit.quantum_info.analysis.average import average_data
 from qiskit.quantum_info.analysis.make_observable import make_dict_observable
 from qiskit.quantum_info.analysis import hellinger_fidelity
-from test import QiskitTestCase  # pylint: disable=wrong-import-order
+from test import QiskitTestCase
 
 
 class TestAnalyzation(QiskitTestCase):
@@ -98,6 +98,24 @@ class TestAnalyzation(QiskitTestCase):
         self.assertAlmostEqual(mean_zz, 1, places=1)
         self.assertAlmostEqual(mean_zi, 0, places=1)
         self.assertAlmostEqual(mean_iz, 0, places=1)
+
+    def test_average_data_multiple_registers(self):
+        """Test average_data for counts from a circuit with several classical registers."""
+        qr = QuantumRegister(2)
+        cr0 = ClassicalRegister(1)
+        cr1 = ClassicalRegister(1)
+        qc = QuantumCircuit(qr, cr0, cr1)
+        qc.x(qr[1])
+        qc.measure(qr[0], cr0[0])
+        qc.measure(qr[1], cr1[0])
+        backend = BasicSimulator()
+        result = backend.run(qc, shots=100).result()
+        counts = result.get_counts(qc)
+        self.assertEqual(counts, {"1 0": 100})
+        mean_zi = average_data(counts, {"00": 1, "01": 1, "10": -1, "11": -1})
+        mean_iz = average_data(counts, [1, -1, 1, -1])
+        self.assertEqual(mean_zi, -1)
+        self.assertEqual(mean_iz, 1)
 
     def test_make_dict_observable(self):
         """Test make_dict_observable."""

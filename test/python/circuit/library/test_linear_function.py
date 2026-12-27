@@ -4,7 +4,7 @@
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
-# of this source tree or at http://www.apache.org/licenses/LICENSE-2.0.
+# of this source tree or at https://www.apache.org/licenses/LICENSE-2.0.
 #
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
@@ -23,7 +23,7 @@ from qiskit.circuit.library.generalized_gates import LinearFunction, Permutation
 from qiskit.circuit.exceptions import CircuitError
 from qiskit.synthesis.linear import random_invertible_binary_matrix
 from qiskit.quantum_info.operators import Operator
-from test import QiskitTestCase  # pylint: disable=wrong-import-order
+from test import QiskitTestCase
 
 
 def random_linear_circuit(
@@ -375,6 +375,13 @@ class TestLinearFunctions(QiskitTestCase):
         self.assertTrue(np.all(linear_function_1.linear == linear_function_2.linear))
         self.assertEqual(linear_function_1, linear_function_2)
 
+    def test_equality_different_qubit_counts(self):
+        """Linear functions on different numbers of qubits compare unequal."""
+        two_qubits = LinearFunction(np.eye(2, dtype=bool))
+        three_qubits = LinearFunction(np.eye(3, dtype=bool))
+        self.assertNotEqual(two_qubits, three_qubits)
+        self.assertNotEqual(three_qubits, two_qubits)
+
     def test_extend_with_identity(self):
         """Test extending linear function with identity."""
         lf = LinearFunction([[1, 1, 1], [0, 1, 1], [0, 0, 1]])
@@ -514,6 +521,16 @@ class TestLinearFunctions(QiskitTestCase):
             operator = Operator(linear_circuit)
             linear_function = LinearFunction(linear_circuit)
             self.assertTrue(Operator(linear_function.repeat(2)), operator @ operator)
+
+    def test_inverse(self):
+        """Test correctness of the ``inverse`` method."""
+        mat = [[1, 0, 0], [1, 1, 0], [1, 1, 1]]
+        inverse_mat = [[1, 0, 0], [1, 1, 0], [0, 1, 1]]
+
+        linear_function = LinearFunction(mat)
+        inverse_linear_function = linear_function.inverse()
+        expected_inverse_linear_function = LinearFunction(inverse_mat)
+        self.assertTrue(np.array_equal(inverse_linear_function, expected_inverse_linear_function))
 
 
 if __name__ == "__main__":

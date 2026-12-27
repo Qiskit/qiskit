@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.Operator.apply_permutation` for operators with subsystems of different
+    dimensions.  Previously, permuting three or more unequal-dimensional subsystems could
+    produce an incorrect matrix and incorrectly ordered subsystem dimensions.
+    Fixed #17719 <https://github.com/Qiskit/qiskit/issues/17719>__.

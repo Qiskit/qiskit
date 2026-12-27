@@ -1,0 +1,46 @@
+[package]
+name = "qiskit-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "qiskit_providers"
+
+[dependencies]
+dyn-clone.workspace = true
+enumflags2.workspace = true
+num-complex.workspace = true
+rand.workspace = true
+rand_philox.workspace = true
+rustworkx-core.workspace = true
+thiserror.workspace = true
+qiskit-circuit.workspace = true
+qiskit-util.workspace = true
+
+[dev-dependencies]
+num-traits.workspace = true
+
+[dependencies.approx]
+workspace = true
+features = ["num-complex"]
+
+[dependencies.hashbrown]
+workspace = true
+features = ["rayon", "serde"]
+
+[lints]
+workspace = true
+
+[dependencies.ndarray]
+workspace = true
+features = ["rayon", "approx"]
+
+[dependencies.pyo3]
+workspace = true
+optional = true
+
+[features]
+cache_pygates = ["qiskit-circuit/cache_pygates"]
+py = ["dep:pyo3"]
