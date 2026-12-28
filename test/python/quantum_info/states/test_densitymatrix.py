@@ -419,6 +419,14 @@ class TestDensityMatrix(QiskitTestCase):
         phi = rho.to_statevector()
         self.assertTrue(psi.equiv(phi))
 
+    def test_to_statevector_preserves_subsystem_dims(self):
+        """Preserve the partition even when the total dimension is a power of two."""
+        state = np.array([1, 0, 0, 1, 0, 0, 0, 0]) / np.sqrt(2)
+        psi = Statevector(state, dims=(4, 2))
+        phi = DensityMatrix(psi).to_statevector()
+        self.assertEqual(phi.dims(), psi.dims())
+        self.assertTrue(phi.equiv(psi))
+
     def test_densitymatrix_to_statevector_mixed(self):
         """Test converting a pure density matrix to statevector."""
         state_1 = 1 / np.sqrt(2) * (np.array([1, 0, 0, 0, 0, 0, 0, 1]))
