@@ -10,18 +10,28 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use binrw::{BinRead, BinWrite, binrw};
+use std::io;
+
+use binrw::{BinRead, binrw};
 use hashbrown::HashMap;
 use nalgebra::{Matrix2, Matrix3};
+use num_complex::Complex64;
 use num_complex::{Complex, ComplexFloat};
 use num_traits::FloatConst;
-use numpy::{Complex64, PyReadonlyArray2};
+#[cfg(feature = "py")]
+use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::{exceptions::PyValueError, prelude::*};
+#[cfg(feature = "py")]
+use qiskit_circuit::operations::Operation;
+#[cfg(feature = "py")]
 use qiskit_circuit::{
-    NoBlocks, Qubit,
+    NoBlocks, circuit_instruction::OperationFromPython, operations::OperationRef,
+};
+use qiskit_circuit::{
+    Qubit,
     circuit_data::CircuitData,
-    circuit_instruction::OperationFromPython,
-    operations::{Operation, OperationRef, Param, StandardGate},
+    operations::{Param, StandardGate},
 };
 use rstar::{Point, RTree};
 use std::fmt::Debug;
@@ -40,7 +50,7 @@ pub enum DiscreteBasisError {
     #[error("only standard gates are allowed in GateSequence.from_gates_and_matrix")]
     NonStandardGate,
 }
-
+#[cfg(feature = "py")]
 impl From<DiscreteBasisError> for PyErr {
     fn from(value: DiscreteBasisError) -> Self {
         PyValueError::new_err(value.to_string())
@@ -52,7 +62,7 @@ impl From<DiscreteBasisError> for PyErr {
 /// Gates are stored in **circuit order**, not in matrix multiplication order. That means that
 /// e.g. [H, T] corresponds to the matrix U = T @ H. The matrix is not stored as U(2), but in
 /// a SO(3) representation, which discards the global phase.
-#[pyclass(from_py_object)]
+#[cfg_attr(feature = "py", pyclass(from_py_object))]
 #[derive(Clone, Debug)]
 pub struct GateSequence {
     // The sequence of standard gates.
@@ -84,6 +94,7 @@ struct SerializableGateSequence {
 /// A serializable version of the [HashMap] used to store and retrieve [BasicApproximations].
 #[binrw]
 #[brw(big)]
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 struct SerializableHashMap {
     #[br(temp)]
     #[bw(calc = data.len() as u64)]
@@ -93,6 +104,7 @@ struct SerializableHashMap {
     data: Vec<(u64, SerializableGateSequence)>,
 }
 
+#[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
 impl SerializableHashMap {
     fn into_hashmap(self) -> HashMap<usize, SerializableGateSequence> {
         self.data
@@ -129,23 +141,25 @@ impl From<&GateSequence> for SerializableGateSequence {
     }
 }
 
-impl From<&SerializableGateSequence> for GateSequence {
-    fn from(value: &SerializableGateSequence) -> Self {
+impl TryFrom<&SerializableGateSequence> for GateSequence {
+    type Error = bytemuck::checked::CheckedCastError;
+
+    fn try_from(value: &SerializableGateSequence) -> Result<Self, Self::Error> {
         // map u8 back into StandardGate
-        let gates = value
+        let gates: Vec<StandardGate> = value
             .gates
             .iter()
-            .map(|gate_id| ::bytemuck::checked::cast::<_, StandardGate>(*gate_id))
-            .collect::<Vec<StandardGate>>();
+            .map(|gate_id| ::bytemuck::checked::try_cast::<_, StandardGate>(*gate_id))
+            .collect::<Result<_, Self::Error>>()?;
 
         // map serialized matrix back into Matrix3
         let matrix_so3 = Matrix3::from_iterator(value.matrix_so3.clone());
 
-        Self {
+        Ok(Self {
             gates,
             matrix_so3,
             phase: value.phase,
-        }
+        })
     }
 }
 
@@ -160,6 +174,7 @@ impl GateSequence {
     }
 
     /// Get the gate labels.
+    #[cfg(feature = "py")]
     pub fn label(&self) -> String {
         self.gates.iter().map(|gate| gate.name()).collect()
     }
@@ -317,6 +332,7 @@ impl GateSequence {
     }
 }
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl GateSequence {
     /// Initialize from a vector of standard gates, plus the SO(3) matrix.
@@ -469,6 +485,7 @@ impl BasicApproximations {
     /// Load from a slice of [GateSequence] objects.
     ///
     /// This is for legacy compatibility with the old Python version of SK.
+    #[cfg(feature = "py")]
     pub fn load_from_sequences(sequences: &[GateSequence]) -> Self {
         let mut points: RTree<BasicPoint> = RTree::new();
         let mut approximations: HashMap<usize, GateSequence> = HashMap::new();
@@ -497,6 +514,7 @@ impl BasicApproximations {
 
     /// Save the basic approximations into a file. This can be used to load the object again,
     /// see [Self::load].
+    #[cfg(feature = "py")]
     pub fn save(&self, filename: &str) -> ::std::io::Result<()> {
         // we turn the HashMap with GateSequences as keys into a HashMap
         // with SerializableGateSequence as key
@@ -508,12 +526,15 @@ impl BasicApproximations {
 
         // Write the HashMap to file using binrw
         let mut file = ::std::fs::File::create(filename)?;
-        SerializableHashMap::from_hashmap(serializable_approx)
-            .write(&mut file)
-            .map_err(::std::io::Error::other)
+        binrw::BinWrite::write(
+            &SerializableHashMap::from_hashmap(serializable_approx),
+            &mut file,
+        )
+        .map_err(::std::io::Error::other)
     }
 
     /// Load the basic approximations from a file. See [Self::save] for saving the object.
+    #[cfg_attr(not(feature = "py"), allow(dead_code))] // To enable testing without the py feature
     pub fn load(filename: &str) -> ::std::io::Result<Self> {
         let mut file = ::std::fs::File::open(filename)?;
         let serializable_approx = SerializableHashMap::read(&mut file)
@@ -523,8 +544,9 @@ impl BasicApproximations {
         // construct the GateSequence from its serializable version
         let approximations = serializable_approx
             .iter()
-            .map(|(key, value)| (*key, GateSequence::from(value)))
-            .collect::<HashMap<usize, GateSequence>>();
+            .map(|(key, value)| GateSequence::try_from(value).map(|seq| (*key, seq)))
+            .collect::<Result<HashMap<usize, GateSequence>, _>>()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
         // build the RTree from the sequences
         let mut points: RTree<BasicPoint> = RTree::new();
@@ -539,7 +561,45 @@ impl BasicApproximations {
     }
 }
 
+#[cfg(feature = "py")]
 #[inline]
 fn matrix3_from_pyreadonly(array: &PyReadonlyArray2<f64>) -> Matrix3<f64> {
     Matrix3::from_fn(|i, j| *array.get((i, j)).unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use binrw::BinWrite;
+
+    // Miri is isolated from non-deterministic filesystem interactions by default.  This test
+    // doesn't need unsafe, so better to skip Miri than relax the rules everywhere.
+    #[cfg(not(miri))]
+    #[test]
+    fn invalid_approximations_do_not_panic() {
+        // This unfortunately has to couple to the internal details of `save`, but there's little
+        // other way to do the direct test of "a file that _looks_ right except for corrupt data".
+        let approx =
+            BasicApproximations::generate_from(&[StandardGate::H, StandardGate::T], 1, None)
+                .unwrap();
+        let bad_sequence = |seq: &GateSequence| {
+            let mut seq = SerializableGateSequence::from(seq);
+            if let Some(first) = seq.gates.first_mut() {
+                *first = u8::MAX;
+            }
+            seq
+        };
+        let bad_serialized = SerializableHashMap::from_hashmap(
+            approx
+                .approximations
+                .iter()
+                .map(|(key, seq)| (*key, bad_sequence(seq)))
+                .collect(),
+        );
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        bad_serialized.write(tmp.as_file_mut()).unwrap();
+        let path = tmp.into_temp_path();
+        let loaded = BasicApproximations::load(path.to_str().unwrap());
+        assert_eq!(loaded.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
 }

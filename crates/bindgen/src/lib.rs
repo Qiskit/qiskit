@@ -111,6 +111,8 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CSparseTerm", "ObsTerm"),
     ("CTargetOp", "TargetOp"),
     ("CVarsMode", "VarsMode"),
+    ("CVarScope", "VarScope"),
+    ("CStretchScope", "StretchScope"),
     ("CircuitData", "Circuit"),
     ("DAGCircuit", "Dag"),
     ("CPass", "Pass"),
@@ -126,7 +128,9 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CCastExprInfo", "CastExprInfo"),
     ("CIndexExprInfo", "IndexExprInfo"),
     ("CExprType", "ExprType"),
+    ("CVarKind", "VarKind"),
     ("CExprTypeInfo", "ExprTypeInfo"),
+    ("CBigUint", "BigUint"),
     ("CDurationType", "DurationType"),
     ("CDurationInfo", "DurationInfo"),
     ("CDurationValue", "DurationValue"),
@@ -142,6 +146,8 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CLoopCollectionType", "LoopCollectionType"),
     ("CLoopParamKind", "LoopParamKind"),
     ("CLoopElements", "LoopElements"),
+    ("CLoopParamValue", "LoopParamValue"),
+    ("CLoopRange", "LoopRange"),
 ];
 pub static EXPORT_VERBATIM: &[&str] = &["PyObject"];
 

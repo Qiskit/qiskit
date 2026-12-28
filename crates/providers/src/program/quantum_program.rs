@@ -172,8 +172,8 @@ pub enum ProgramEvalError {
 ///
 /// let ty = TensorType { dtype: DType::F64, shape: vec![Dim::Fixed(1)] };
 /// let mut function = ProgramFunction::new();
-/// let x = function.add_parameter(ty.clone());
-/// let y = function.add_parameter(ty.clone());
+/// let x = function.add_parameter(ty.clone())?;
+/// let y = function.add_parameter(ty.clone())?;
 /// let sum = function.add_op(Add, &[x, y])?[0];
 /// function.add_result(sum)?;
 ///
@@ -199,6 +199,7 @@ pub enum ProgramEvalError {
 /// );
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[derive(Clone)]
 pub struct QuantumProgram {
     /// The functions, in definition order, indexed by [`FunctionId`]. The last is the entry point.
     functions: Vec<ProgramFunction>,
@@ -340,6 +341,19 @@ impl QuantumProgram {
     }
 }
 
+impl std::fmt::Debug for QuantumProgram {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if f.alternate() {
+            return write!(f, "{}", crate::render::listing(self));
+        }
+        f.debug_struct("QuantumProgram")
+            .field("num_functions", &self.functions.len())
+            .field("inputs", &self.input_types())
+            .field("outputs", &self.output_types())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Arrange one value per slot into `structure`, which describes exactly that many slots.
 fn arrange<T>(structure: &DataTree<()>, values: Vec<T>) -> DataTree<T> {
     structure
@@ -467,8 +481,8 @@ mod test {
     /// Build `f(x, y) = x + y` over one-element `F64` tensors: two parameters, one result.
     fn add_function() -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
-        let y = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
+        let y = function.add_parameter(f64_1d(1)).unwrap();
         let sum = function.add_op(Add, &[x, y]).unwrap()[0];
         function.add_result(sum).unwrap();
         function
@@ -477,7 +491,7 @@ mod test {
     /// Build `f(x) = x + x` over one-element `F64` tensors: one parameter, one result.
     fn double_function() -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let doubled = function.add_op(Add, &[x, x]).unwrap()[0];
         function.add_result(doubled).unwrap();
         function
@@ -633,6 +647,42 @@ mod test {
         assert_send_sync::<QuantumProgram>();
     }
 
+    #[test]
+    fn a_cloned_program_evaluates_the_same_way() {
+        // Cloning a program clones the boxed op of every instruction.
+        let program = add_program();
+        let inputs = DataTree::mapping([
+            ("x", DataTree::Leaf(one_element(1.5))),
+            ("y", DataTree::Leaf(one_element(2.5))),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            program.clone().eval(inputs.clone()).unwrap(),
+            program.eval(inputs).unwrap()
+        );
+    }
+
+    // ---------------------------------------------------------------------------
+    // Reading a program back
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn debug_is_one_line_of_summary() {
+        let debug = format!("{:?}", add_program());
+        assert!(!debug.contains('\n'), "got {debug}");
+        assert!(
+            debug.starts_with("QuantumProgram { num_functions: 1,"),
+            "got {debug}"
+        );
+    }
+
+    #[test]
+    fn the_alternate_debug_form_is_the_listing() {
+        let program = add_program();
+        assert_eq!(format!("{program:#?}"), crate::render::listing(&program));
+    }
+
     // ---------------------------------------------------------------------------
     // Types and addresses, without evaluating
     // ---------------------------------------------------------------------------
@@ -706,7 +756,7 @@ mod test {
     /// the signature the callee has.
     fn calling_function(callee: FunctionId, signature: &Signature) -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(signature.inputs[0].clone());
+        let x = function.add_parameter(signature.inputs[0].clone()).unwrap();
         let called = function.add_call(callee, signature, &[x]).unwrap()[0];
         function.add_result(called).unwrap();
         function
@@ -718,7 +768,7 @@ mod test {
         let callee = double_function();
         let signature = callee.signature();
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         let doubled = entry
             .add_call(FunctionId::from_index(0), &signature, &[x])
             .unwrap()[0];
@@ -732,7 +782,7 @@ mod test {
 
         // The same computation with the body written out where it is called.
         let mut inlined = ProgramFunction::new();
-        let x = inlined.add_parameter(f64_1d(1));
+        let x = inlined.add_parameter(f64_1d(1)).unwrap();
         let doubled = inlined.add_op(Add, &[x, x]).unwrap()[0];
         let sum = inlined.add_op(Add, &[doubled, doubled]).unwrap()[0];
         inlined.add_result(sum).unwrap();
@@ -777,7 +827,7 @@ mod test {
         // @0 is dead code, and fails if it is ever evaluated, so the program evaluating at all is
         // what shows the entry point @1 never reaches it.
         let mut unreachable = ProgramFunction::new();
-        let x = unreachable.add_parameter(f64_1d(1));
+        let x = unreachable.add_parameter(f64_1d(1)).unwrap();
         let out = unreachable
             .add_op(Elsewhere { builtin: true }, &[x])
             .unwrap()[0];
@@ -904,7 +954,7 @@ mod test {
             outputs: vec![f64_1d(1)],
         };
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         let called = entry
             .add_call(FunctionId::from_index(0), &two_parameters, &[x, x])
             .unwrap()[0];
@@ -967,7 +1017,7 @@ mod test {
             outputs: vec![],
         };
         let mut entry = ProgramFunction::new();
-        let x = entry.add_parameter(f64_1d(1));
+        let x = entry.add_parameter(f64_1d(1)).unwrap();
         assert!(
             entry
                 .add_call(FunctionId::from_index(0), &no_results, &[x])
@@ -1094,7 +1144,7 @@ mod test {
     }
 
     /// An op defined outside the crate whose `eval` always fails.
-    #[derive(Clone)]
+    #[derive(Clone, Debug)]
     struct Elsewhere {
         builtin: bool,
     }
@@ -1145,7 +1195,7 @@ mod test {
     /// Build a one-parameter, one-result function holding a single [`Elsewhere`].
     fn vendor_function(builtin: bool) -> ProgramFunction {
         let mut function = ProgramFunction::new();
-        let x = function.add_parameter(f64_1d(1));
+        let x = function.add_parameter(f64_1d(1)).unwrap();
         let out = function.add_op(Elsewhere { builtin }, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
         function

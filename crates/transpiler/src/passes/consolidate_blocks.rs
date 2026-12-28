@@ -54,6 +54,8 @@ use crate::target::{Qargs, Target};
 use qiskit_circuit::PhysicalQubit;
 use qiskit_util::getenv_use_multiple_threads;
 
+use crate::TranspilerError;
+
 /// Threshold in number of blocks to run the pass multithreaded vs serially
 /// At smaller block counts the overhead of multithreading outweighs the speedup
 const PARALLEL_THRESHOLD: usize = 50;
@@ -70,8 +72,17 @@ pub enum DecomposerType {
 // `TwoQubitControlledUDecomposer`; that clone is usually a mistake.  Using a reference type within
 // this code would require a greater refactor so that the Python-space method
 // `py_run_consolidate_blocks` is not the actual worker function.
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
+
 impl<'a, 'py> pyo3::FromPyObject<'a, 'py> for DecomposerType {
     type Error = pyo3::CastError<'a, 'py>;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <TwoQubitBasisDecomposer as pyo3::PyTypeInfo>::TYPE_HINT,
+        <TwoQubitControlledUDecomposer as pyo3::PyTypeInfo>::TYPE_HINT
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(ob) = ob.cast::<TwoQubitBasisDecomposer>() {
@@ -353,9 +364,11 @@ fn should_substitute(
             } else {
                 let num_basis_gates = if let Some(ref decomposer) = decomposer {
                     match decomposer {
-                        DecomposerType::TwoQubitBasis(decomp) => decomp.num_basis_gates_inner(
-                            nalgebra_array_view::<Complex64, U4, U4>(matrix.as_view()),
-                        )?,
+                        DecomposerType::TwoQubitBasis(decomp) => decomp
+                            .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
+                                matrix.as_view(),
+                            ))
+                            .map_err(|e| TranspilerError::new_err(format!("{:?}", e)))?,
                         DecomposerType::TwoQubitControlledU(decomp) => decomp
                             .num_basis_gates_inner(nalgebra_array_view::<Complex64, U4, U4>(
                                 matrix.as_view(),
@@ -732,9 +745,10 @@ pub fn run_consolidate_blocks(
     Ok(())
 }
 
-pub fn consolidate_blocks_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_run_consolidate_blocks))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "consolidate_blocks")]
+pub mod consolidate_blocks_mod {
+    #[pymodule_export]
+    use super::py_run_consolidate_blocks;
 }
 
 #[cfg(all(test, not(miri)))]

@@ -22,6 +22,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::types::{PyBool, PyList, PyTuple, PyType};
 use pyo3::{PyResult, intern};
 
+use crate::NoBlocks;
 use crate::annotation::AnnotationFromPython;
 use crate::circuit_data::{CircuitData, PyCircuitData};
 use crate::classical::expr;
@@ -585,10 +586,6 @@ impl<T: CircuitBlock> OperationFromPython<T> {
     }
 }
 
-/// Marker object for use with `OperationFromPython` that marks that the extraction should fail if
-/// the object contains circuit blocks.
-pub struct NoBlocks;
-
 /// Helper trait implemented by `PyCircuitData` and `DAGCircuit` to implement extraction from
 /// a Python-owned control-flow block into a suitable Rust type.
 ///
@@ -643,6 +640,10 @@ impl<T> Instruction for OperationFromPython<T> {
 
 impl<'a, 'py, T: CircuitBlock> FromPyObject<'a, 'py> for OperationFromPython<T> {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation");
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let py = ob.py();

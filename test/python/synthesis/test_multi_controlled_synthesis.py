@@ -70,7 +70,51 @@ from qiskit.synthesis.multi_controlled import (
     synth_mcx_noaux_sp22,
     synth_mcx_noaux_v24,
 )
-from qiskit.transpiler import generate_preset_pass_manager
+from qiskit.transpiler import generate_preset_pass_manager, generate_preset_clifford_t_pass_manager
+from qiskit.transpiler.passes import HighLevelSynthesis, HLSConfig
+
+
+def _simulate_basis_state(circuit: QuantumCircuit, index: int) -> dict[int, complex]:
+    """Simulate ``circuit`` on the basis state ``|index>``, storing only non-zero amplitudes."""
+    state = {index: np.exp(1j * float(circuit.global_phase))}
+    cache = {}
+    for inst in circuit.data:
+        op = inst.operation
+        qubits = [circuit.find_bit(q).index for q in inst.qubits]
+        key = (op.name, tuple(float(p) for p in op.params), len(qubits))
+        if key not in cache:
+            cache[key] = Operator(op).data
+        mat = cache[key]
+        new_state = {}
+        for basis, amp in state.items():
+            col = sum(((basis >> q) & 1) << b for b, q in enumerate(qubits))
+            rest = basis
+            for q in qubits:
+                rest &= ~(1 << q)
+            for row in range(mat.shape[0]):
+                val = mat[row, col]
+                if abs(val) < 1e-12:
+                    continue
+                out = rest
+                for b, q in enumerate(qubits):
+                    if (row >> b) & 1:
+                        out |= 1 << q
+                new_state[out] = new_state.get(out, 0) + amp * val
+        state = {b: a for b, a in new_state.items() if abs(a) > 1e-10}
+    return state
+
+
+def _control_patterns(num_ctrl_qubits: int, seed: int = 1234, num_random: int = 2) -> list[int]:
+    """Return the control patterns to test.
+
+    The patterns are all ones, all ones with the first, second, or last control unset, and a few
+    random patterns.
+    """
+    all_ones = (1 << num_ctrl_qubits) - 1
+    patterns = {all_ones, all_ones ^ 1, all_ones ^ 2, all_ones ^ (1 << (num_ctrl_qubits - 1))}
+    rng = np.random.default_rng(seed)
+    patterns.update(int(x) for x in rng.integers(0, 1 << num_ctrl_qubits, size=num_random))
+    return sorted(patterns)
 
 
 @ddt
@@ -390,6 +434,79 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
 
 
 @ddt
+class TestMCXKG24LargeCorrectness(QiskitTestCase):
+    """Correctness of the KG24 MCX syntheses for sizes too large for full-matrix checks."""
+
+    def assertMCXOnBasisStates(self, circuit, num_ctrl_qubits, clean):
+        """Check that ``circuit`` acts as MCX on basis states, with ancillas restored.
+
+        The ancillas start in ``|0>`` if ``clean`` is true and in every basis state otherwise.
+        """
+        k = num_ctrl_qubits
+        num_anc = circuit.num_qubits - k - 1
+        ancilla_states = [0] if clean else range(1 << num_anc)
+        all_ones = (1 << k) - 1
+        for ctrl in _control_patterns(k):
+            for target in (0, 1):
+                for anc in ancilla_states:
+                    start = ctrl | (target << k) | (anc << (k + 1))
+                    expected = start ^ (1 << k) if ctrl == all_ones else start
+                    out = _simulate_basis_state(circuit, start)
+                    with self.subTest(ctrl=bin(ctrl), target=target, ancillas=bin(anc)):
+                        self.assertEqual(list(out), [expected])
+                        self.assertAlmostEqual(out[expected], 1.0)
+
+    # For k = 20 and more, the mid-MCX of synth_mcx_2_kg24 has more than 4 controls.
+    @data(12, 19, 20, 21, 22, 25)
+    def test_mcx_2_dirty_kg24_large(self, num_ctrl_qubits):
+        """Test synth_mcx_2_dirty_kg24 for all ancilla start states."""
+        circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
+        self.assertMCXOnBasisStates(circuit, num_ctrl_qubits, clean=False)
+
+    @data(12, 20, 21, 37, 38)
+    def test_mcx_2_clean_kg24_large(self, num_ctrl_qubits):
+        """Test synth_mcx_2_clean_kg24 with ancillas in |0>."""
+        circuit = synth_mcx_2_clean_kg24(num_ctrl_qubits)
+        self.assertMCXOnBasisStates(circuit, num_ctrl_qubits, clean=True)
+
+    @data(3, 4)
+    def test_mcx_1_clean_kg24_with_dirty_ancilla(self, num_ctrl_qubits):
+        """Test the extra target flip of ``synth_mcx_1_clean_kg24`` with an ancilla in |1>.
+
+        With its ancilla in |1>, the circuit flips the target by the AND of the controls XOR an
+        extra term f. ``synth_mcx_2_kg24`` uses the circuit with a dirty ancilla for up to 4
+        controls, which is correct only if f does not depend on control 0.
+        """
+        m = num_ctrl_qubits
+        circuit = synth_mcx_1_clean_kg24(m)
+        all_ones = (1 << m) - 1
+
+        def extra_flip(ctrl):
+            start = ctrl | (1 << (m + 1))  # target 0, ancilla 1
+            (out,) = _simulate_basis_state(circuit, start)
+            self.assertEqual(out & ~(1 << m), start)  # controls and ancilla restored
+            return ((out >> m) & 1) ^ int(ctrl == all_ones)
+
+        for ctrl in range(1 << m):
+            self.assertEqual(extra_flip(ctrl), extra_flip(ctrl ^ 1), msg=bin(ctrl))
+
+    @combine(num_ctrl_qubits=[20], method=["2_dirty_kg24", "default"])
+    def test_hls_mcx_with_two_dirty_ancillas(self, num_ctrl_qubits, method):
+        """Test that ``HighLevelSynthesis`` flips the target when both idle ancillas are in |1>."""
+        k = num_ctrl_qubits
+        qc = QuantumCircuit(k + 3)
+        qc.x(range(k))
+        qc.cx(0, k + 1)
+        qc.cx(0, k + 2)
+        qc.append(MCXGate(k), list(range(k + 1)))
+        hls = HighLevelSynthesis(hls_config=HLSConfig(mcx=[method]), basis_gates=["u", "cx"])
+        pm = generate_preset_pass_manager(basis_gates=["u", "cx"], optimization_level=0)
+        out = pm.run(hls(qc))
+        (state,) = _simulate_basis_state(out, 0)
+        self.assertEqual((state >> k) & 1, 1)
+
+
+@ddt
 class TestMCSynthesisCounts(QiskitTestCase):
     """Test gate counts produced by multi-controlled synthesis methods."""
 
@@ -401,6 +518,12 @@ class TestMCSynthesisCounts(QiskitTestCase):
             seed_transpiler=12345,
             qubits_initially_zero=False,
         )
+        self.pm_cliff_t = generate_preset_clifford_t_pass_manager(
+            optimization_level=0,
+            basis_gates=["h", "t", "tdg", "x", "cx"],
+            seed_transpiler=12345,
+            qubits_initially_zero=False,
+        )
 
     @data(10, 15, 20)
     def test_mcp_noaux_v24_cx_count(self, num_ctrl_qubits: int):
@@ -409,7 +532,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the documentation of synth_mcp_noaux_v24
-        self.assertLessEqual(cx_count, 8 * num_ctrl_qubits**2 - 16 * num_ctrl_qubits - 60)
+        self.assertEqual(cx_count, 8 * num_ctrl_qubits**2 - 40 * num_ctrl_qubits + 96)
 
     @data(10, 15, 20)
     def test_synth_mcp_noaux_sp22(self, num_ctrl_qubits: int):
@@ -418,7 +541,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the documentation of synth_mcp_noaux_sp22
-        self.assertLessEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
+        self.assertEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
 
     @data(10, 15, 20)
     def test_synth_mcp_noaux_default(self, num_ctrl_qubits: int):
@@ -427,22 +550,28 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the documentation of synth_mcp_noaux_sp22
-        self.assertLessEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
+        self.assertEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
 
     @data(5, 10, 15)
-    def test_mcx_n_dirty_i15_cx_count(self, num_ctrl_qubits: int):
-        """Test synth_mcx_n_dirty_i15 bound on CX count."""
+    def test_mcx_n_dirty_i15_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_n_dirty_i15 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_n_dirty_i15(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
         # The bound from the documentation of synth_mcx_n_dirty_i15
-        self.assertLessEqual(cx_count, 8 * num_ctrl_qubits - 6)
+        self.assertEqual(synthesized_circuit.num_qubits, 2 * num_ctrl_qubits - 1)
+        self.assertEqual(cx_count, 8 * num_ctrl_qubits - 6)
+        self.assertEqual(t_count, 8 * num_ctrl_qubits - 2)
 
     @data(3, 4, 5, 10, 15)
     def test_mcx_n_dirty_m15_resources(self, num_ctrl_qubits: int):
         """Test the exact ancillary-qubit, T, and CX counts of synth_mcx_n_dirty_m15."""
         circuit = synth_mcx_n_dirty_m15(num_ctrl_qubits)
-        counts = circuit.count_ops()
+        transpiled_circuit = self.pm_cliff_t.run(circuit)
+        counts = transpiled_circuit.count_ops()
+
         expected_ancillas = 1 if num_ctrl_qubits == 3 else (num_ctrl_qubits - 1) // 2
         expected_cx = 14 if num_ctrl_qubits == 3 else 8 * num_ctrl_qubits - 12
         expected_t = 16 if num_ctrl_qubits == 3 else 8 * num_ctrl_qubits - 8
@@ -455,60 +584,88 @@ class TestMCSynthesisCounts(QiskitTestCase):
     def test_mcx_n_clean_m15_resources(self, num_ctrl_qubits: int):
         """Test the exact ancillary-qubit, T, and CX counts of synth_mcx_n_clean_m15."""
         circuit = synth_mcx_n_clean_m15(num_ctrl_qubits)
-        counts = circuit.count_ops()
+        transpiled_circuit = self.pm_cliff_t.run(circuit)
+        counts = transpiled_circuit.count_ops()
 
         self.assertEqual(circuit.num_qubits, num_ctrl_qubits + 1 + (num_ctrl_qubits - 1) // 2)
         self.assertEqual(counts["cx"], 6 * num_ctrl_qubits - 6)
         self.assertEqual(counts["t"] + counts["tdg"], 8 * num_ctrl_qubits - 9)
 
-    @data(5, 10, 15)
-    def test_mcx_1_clean_b95_cx_count(self, num_ctrl_qubits: int):
+    @data(5, 6, 7, 10, 15)
+    def test_mcx_1_clean_b95_counts(self, num_ctrl_qubits: int):
         """Test synth_mcx_1_clean_b95 bound on CX count."""
         synthesized_circuit = synth_mcx_1_clean_b95(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        if num_ctrl_qubits == 5:
+            expected_cx_counts = 48
+        elif num_ctrl_qubits == 6:
+            expected_cx_counts = 64
+        else:
+            expected_cx_counts = 16 * num_ctrl_qubits - 24
+            expected_t_counts = 16 * num_ctrl_qubits - 12
+            self.assertEqual(t_count, expected_t_counts)
         # The bound from the documentation of synth_mcx_1_clean_b95
-        self.assertLessEqual(cx_count, 16 * num_ctrl_qubits - 24)
+        self.assertEqual(cx_count, expected_cx_counts)
 
     @data(3, 5, 10, 15)
-    def test_mcx_1_clean_kg24_cx_count(self, num_ctrl_qubits: int):
-        """Test synth_mcx_1_clean_kg24 bound on CX count."""
+    def test_mcx_1_clean_kg24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_clean_kg24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_1_clean_kg24(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
         # Based on the bound from the Sec 5.1 of arXiv:2407.17966, assuming relative-phase Toffoli
         # decomposition
-        self.assertLessEqual(cx_count, 6 * num_ctrl_qubits - 6)
+        self.assertEqual(cx_count, 6 * num_ctrl_qubits - 6)
+        self.assertEqual(t_count, 8 * num_ctrl_qubits - 9)
 
     @data(3, 5, 10, 15)
-    def test_mcx_1_dirty_kg24_cx_count(self, num_ctrl_qubits: int):
-        """Test synth_mcx_1_dirty_kg24 bound on CX count."""
+    def test_mcx_1_dirty_kg24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_dirty_kg24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_1_dirty_kg24(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
-        ## Based on the bound from the Sec 5.3 of arXiv:2407.17966, assuming relative-phase Toffoli
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        # Based on the bound from the Sec 5.3 of arXiv:2407.17966, assuming relative-phase Toffoli
         # decomposition
-        self.assertLessEqual(cx_count, 12 * num_ctrl_qubits - 18)
+        self.assertEqual(cx_count, 12 * num_ctrl_qubits - 18)
+        self.assertEqual(t_count, 16 * num_ctrl_qubits - 26)
 
     @data(3, 5, 10, 15)
-    def test_mcx_2_clean_kg24_cx_count(self, num_ctrl_qubits: int):
-        """Test synth_mcx_2_clean_kg24 bound on CX count."""
+    def test_mcx_2_clean_kg24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_2_clean_kg24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_2_clean_kg24(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
         # Based on the bound from the Sec 5.2 of arXiv:2407.17966, assuming relative-phase Toffoli
         # decomposition
-        self.assertLessEqual(cx_count, 6 * num_ctrl_qubits - 6)
+        self.assertEqual(cx_count, 6 * num_ctrl_qubits - 6)
+        self.assertEqual(t_count, 8 * num_ctrl_qubits - 9)
 
-    @data(3, 5, 10, 15)
-    def test_mcx_2_dirty_kg24_cx_count(self, num_ctrl_qubits: int):
-        """Test synth_mcx_2_dirty_kg24 bound on CX count."""
+    @data(3, 5, 10, 15, 20, 25, 32)
+    def test_mcx_2_dirty_kg24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_2_dirty_kg24 bound on CX count and T count."""
         synthesized_circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
-        transpiled_circuit = self.pm.run(synthesized_circuit)
-        cx_count = transpiled_circuit.count_ops()["cx"]
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
         # Based on the bound from the Sec 5.4 of arXiv:2407.17966, assuming relative-phase Toffoli
         # decomposition
-        self.assertLessEqual(cx_count, 12 * num_ctrl_qubits - 18)
+        self.assertEqual(cx_count, 12 * num_ctrl_qubits - 18)
+        self.assertEqual(t_count, 16 * num_ctrl_qubits - 26)
 
     def test_c3x_cx_count(self):
         """Test synth_c3x bound on CX count."""
@@ -516,7 +673,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the default construction for C3X
-        self.assertLessEqual(cx_count, 14)
+        self.assertEqual(cx_count, 14)
 
     def test_c4x_cx_count(self):
         """Test synth_c4x bound on CX count."""
@@ -524,10 +681,10 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the default construction for C4X
-        self.assertLessEqual(cx_count, 36)
+        self.assertEqual(cx_count, 36)
 
     @combine(
-        num_ctrl_qubits=[5, 10, 15],
+        num_ctrl_qubits=[10, 15, 20],
         base_gate=[RXGate(0.123), RYGate(0.456), RZGate(0.789)],
         annotated=[False, True],
     )
@@ -541,11 +698,10 @@ class TestMCSynthesisCounts(QiskitTestCase):
         )
         transpiled_circuit = self.pm.run(qc)
         cx_count = transpiled_circuit.count_ops()["cx"]
-        # The synthesis of mcrx/mcry/mcrz gates uses _mcsu2_real_diagonal.
-        # The bounds are given in arXiv:2302.06377, Theorem 3.
-        # In practice, we actually get better bounds for small values of num_ctrl_qubits.
-        expected_cx_count = 16 * (num_ctrl_qubits + 1) - 40
-        self.assertLessEqual(cx_count, expected_cx_count)
+        # The synthesis of mcrx/mcry/mcrz gates calls synth_mcx_n_dirty_m15
+        # four time, each time on half the qubits
+        expected_cx_count = 16 * num_ctrl_qubits - 48
+        self.assertEqual(cx_count, expected_cx_count)
 
     @data(10, 15, 20)
     def test_synth_mcx_noaux_sp22(self, num_ctrl_qubits: int):
@@ -554,7 +710,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the documentation of synth_mcx_noaux_sp22
-        self.assertLessEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
+        self.assertEqual(cx_count, 4 * num_ctrl_qubits**2 - 4 * num_ctrl_qubits + 2)
 
     @data(10, 15, 20)
     def test_mcx_noaux_v24_cx_count(self, num_ctrl_qubits: int):
@@ -563,7 +719,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
         transpiled_circuit = self.pm.run(synthesized_circuit)
         cx_count = transpiled_circuit.count_ops()["cx"]
         # The bound from the documentation of synth_mcp_noaux_v24
-        self.assertLessEqual(cx_count, 8 * num_ctrl_qubits**2 - 16 * num_ctrl_qubits - 60)
+        self.assertEqual(cx_count, 8 * num_ctrl_qubits**2 - 40 * num_ctrl_qubits + 96)
 
     @data(25, 30, 35, 40, 45, 50, 55, 60)
     def test_mcx_noaux_hp24_cx_count(self, num_ctrl_qubits: int):
@@ -577,7 +733,7 @@ class TestMCSynthesisCounts(QiskitTestCase):
             expected_cx_bound = 124 * num_qubits - 214
         else:
             expected_cx_bound = 132 * num_qubits - 358
-        self.assertLessEqual(cx_count, expected_cx_bound)
+        self.assertEqual(cx_count, expected_cx_bound)
 
     @combine(
         num_ctrl_qubits=[5, 8, 10, 13, 15],
@@ -674,18 +830,38 @@ class TestMCSynthesisCounts(QiskitTestCase):
         ):
             # MCPhase gate and other locally equivalent multi-controlled gates
             expected = {1: 2, 2: 6, 3: 20, 4: 44, 5: 82, 6: 122, 7: 170, 8: 226}
-        elif isinstance(base_gate, RZGate):
-            expected = {1: 2, 2: 4, 3: 14, 4: 24, 5: 40, 6: 56, 7: 80, 8: 104}
-        elif isinstance(base_gate, (RXGate, RYGate)):
-            expected = {1: 2, 2: 8, 3: 20, 4: 24, 5: 40, 6: 56, 7: 80, 8: 104}
+        elif isinstance(base_gate, (RXGate, RYGate, RZGate)):
+            expected = {1: 2, 2: 4, 3: 14, 4: 24, 5: 40, 6: 56, 7: 68, 8: 80}
         elif isinstance(base_gate, (UGate, U2Gate, U3Gate)):
-            expected = {1: 2, 2: 22, 3: 54, 4: 92, 5: 164, 6: 252, 7: 380, 8: 532}
+            expected = {1: 2, 2: 14, 3: 48, 4: 92, 5: 164, 6: 250, 7: 326, 8: 410}
         elif isinstance(base_gate, CZGate):
-            expected = {1: 6, 2: 14, 3: 36, 4: 84, 5: 140, 6: 220, 7: 324, 8: 444}
+            expected = {1: 6, 2: 14, 3: 36, 4: 82, 5: 122, 6: 170, 7: 226, 8: 290}
         else:
             raise NotImplementedError
 
-        self.assertLessEqual(cx_count, expected[num_ctrl_qubits])
+        self.assertEqual(cx_count, expected[num_ctrl_qubits])
+
+    @data(2, 10, 15, 20)
+    def test_mcry_cx_count(self, num_ctrl_qubits: int):
+        """Test the transpilation of mcry gates with and without ancillas"""
+        qc = QuantumCircuit(2 * num_ctrl_qubits)  # allow clean ancilla
+        qc.mcry(
+            0.123,
+            list(range(num_ctrl_qubits)),
+            num_ctrl_qubits,
+            list(range(num_ctrl_qubits + 1, 2 * num_ctrl_qubits)),
+        )
+        transpiled_circuit = self.pm.run(qc)
+        cx_count = transpiled_circuit.count_ops()["cx"]
+        expected_cx_count = 4 if num_ctrl_qubits == 2 else 12 * num_ctrl_qubits - 12
+        self.assertEqual(cx_count, expected_cx_count)
+
+        qc = QuantumCircuit(num_ctrl_qubits + 1)  # no clean ancilla
+        qc.mcry(0.456, list(range(num_ctrl_qubits)), num_ctrl_qubits)
+        transpiled_circuit = self.pm.run(qc)
+        cx_count = transpiled_circuit.count_ops()["cx"]
+        expected_cx_count = 4 if num_ctrl_qubits == 2 else 16 * num_ctrl_qubits - 48
+        self.assertEqual(cx_count, expected_cx_count)
 
     @combine(
         gate_class=[XGate, CXGate, CCXGate, C3XGate, C4XGate],
@@ -750,8 +926,8 @@ class TestMCSynthesisCounts(QiskitTestCase):
         cx_count = transpiled_circuit.count_ops()["cx"]
         self.assertEqual(Operator(cgate), Operator(transpiled_circuit))
 
-        expected = {1: 1, 2: 6, 3: 14, 4: 36, 5: 84, 6: 140, 7: 220, 8: 324}
-        self.assertLessEqual(cx_count, expected[cgate.num_ctrl_qubits])
+        expected = {1: 1, 2: 6, 3: 14, 4: 36, 5: 82, 6: 122, 7: 170, 8: 324}
+        self.assertEqual(cx_count, expected[cgate.num_ctrl_qubits])
 
 
 @ddt

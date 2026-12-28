@@ -246,6 +246,22 @@ class TestCircuitOperations(QiskitTestCase):
         with self.assertRaisesRegex(CircuitError, "The amount of qubit arguments"):
             qc.append(Barrier(4), bad_arg)
 
+    def test_append_warns_when_ignoring_qargs(self):
+        """Test that a warning is raised if qargs are passed when appending a CircuitInstruction."""
+        qr = QuantumRegister(2)
+        qc = QuantumCircuit(qr)
+
+        with self.assertWarnsRegex(
+            UserWarning,
+            r"Any qargs/cargs passed into append\(\) alongside a valid CircuitInstruction will be ignored",
+        ):
+            qc.append(CircuitInstruction(HGate(), [qr[0]], []), qargs=[qr[1]])
+
+        expected_qc = QuantumCircuit(qr)
+        expected_qc.h(0)
+
+        self.assertEqual(qc, expected_qc)
+
     def test_anding_self(self):
         """Test that qc &= qc finishes, which can be prone to infinite while-loops.
 
@@ -1499,6 +1515,20 @@ class TestCircuitOperations(QiskitTestCase):
         expected.cx(qr1[1], qr1[0])
         expected.cx(qr1[0], qr2[0])
         expected.cx(1, 0)
+
+        self.assertEqual(qc.reverse_bits(), expected)
+
+    def test_reverse_bits_with_classical_variable(self):
+        """Test reversing order of bits in the presence of classical variables."""
+        qc = QuantumCircuit(2)
+        ready = qc.add_var("ready", True)
+        with qc.if_test(ready):
+            qc.x(0)
+
+        expected = QuantumCircuit(2)
+        ready = expected.add_var(ready, True)
+        with expected.if_test(ready):
+            expected.x(1)
 
         self.assertEqual(qc.reverse_bits(), expected)
 

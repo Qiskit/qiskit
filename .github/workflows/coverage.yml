@@ -13,12 +13,31 @@ jobs:
     if: github.repository_owner == 'Qiskit'
     name: Coverage
     runs-on: ubuntu-latest
-    env:
-      # Override the `rust-toolchain.toml` file because `grcov` has greater requirements.
-      RUSTUP_TOOLCHAIN: stable
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Depth 2 lets us retrieve the parent of the temporary merge commit, when running on a
+          # `pull_request` trigger.
+          fetch-depth: 2
+
+      # If this is a pull-request trigger, then calculate the commit we actually want to compare
+      # against for coverage.  Otherwise, let Coveralls use its default.  Coveralls doesn't seem to
+      # be able to infer the correct comparison base for PRs from forks.
+      #
+      # The defaults of `actions/checkout` on `pull_request` check out a temporary merge commit
+      # bringing the PR head into the target branch, with the target branch as the first parent
+      # (`HEAD^1`).  It's that tip of the target that we want to compare against, whereas Coveralls
+      # seems to use the merge-base of the PR head and the target branch, which means the coverage
+      # run includes unrelated changes from the target branch.
+      - name: Find comparison commit
+        id: compare
+        run: echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+        # We only override for PRs from forks.  Otherwise the `push` rule should work correctly.
+        if: >-
+          github.event_name == 'pull_request'
+          && github.repository != github.event.pull_request.head.repo.full_name
+
       - uses: actions/setup-python@v7
         name: Install Python
         with:
@@ -34,7 +53,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-            cargo install grcov@0.8.20
+            cargo install --locked grcov@0.8.20
             sudo apt-get install lcov
 
       # This is needed to support any requirements, particularly in the `optionals` set,
@@ -50,6 +69,16 @@ jobs:
           CARGO_INCREMENTAL: 0
           RUSTFLAGS: "-Cinstrument-coverage"
           LLVM_PROFILE_FILE: "qiskit-%p-%m.profraw"
+
+      # We put this into the environment so a) we can see it in the log and b) all `stestr` workers
+      # see the same value, which evens out any potential non-determinism in worker discovery.
+      - name: Fix Python hash seed
+        shell: bash
+        run: |
+          set -e
+          seed=$(python -S -c 'import random; print(random.randint(1, (1 << 32) - 1))')
+          echo "PYTHONHASHSEED=$seed"
+          echo "PYTHONHASHSEED=$seed" >> "$GITHUB_ENV"
 
       - name: Generate unittest coverage report
         run: |
@@ -69,7 +98,9 @@ jobs:
 
       - name: Generate rust test coverage report
         run: |
-          cargo test
+          set -e
+          cargo test --lib --bins --examples --all-features
+          cargo test --profile integration --test '*' --all-features
         env:
           RUSTFLAGS: "-Cinstrument-coverage -Cincremental=false"
           LLVM_PROFILE_FILE: "qiskit-%p-%m.profraw"
@@ -81,7 +112,10 @@ jobs:
           # We set the --source-dir to '.' because we want all paths to appear relative to the repo
           # root (we need to combine them with the Python ones), but we only care about `grcov`
           # keeping the `crates/*` files; we don't care about coverage in dependencies.
-          grcov . --binary-path target/debug/ --source-dir . --output-type lcov --output-path rust.info --llvm --branch --parallel --keep-only 'crates/*'
+          # `--excl-line` takes a Rust regex; lines calling these defensive macros are never
+          # expected to execute during testing, so keep them out of the coverage report.
+          grcov . --binary-path target/ --source-dir . --output-type lcov --output-path rust.info --llvm --branch --parallel --keep-only 'crates/*' \
+            --excl-line '(unreachable!|panic!|todo!|unimplemented!)'
       - name: Convert to lcov and combine data
         run: |
           set -e
@@ -94,3 +128,4 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path-to-lcov: coveralls.info
+          compare-sha: ${{ steps.compare.outputs.sha }}

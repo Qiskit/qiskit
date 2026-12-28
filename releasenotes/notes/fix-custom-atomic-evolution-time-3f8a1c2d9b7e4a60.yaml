@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed a bug with the custom ``atomic_evolution`` in the product formulas
+    :class:`.LieTrotter`, :class:`.SuzukiTrotter` and :class:`.QDrift`, which were
+    passed operators with coefficients multiplied by a factor of 2.
+    Fixed `#17631 <https://github.com/Qiskit/qiskit/issues/17631>`__.

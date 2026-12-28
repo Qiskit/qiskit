@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Fixed :func:`.synth_mcx_2_dirty_kg24`, which returned an incorrect circuit for 20 or more
+    control qubits when its second ancilla qubit was not in the :math:`|0\rangle` state.
+    This also affected :class:`.HighLevelSynthesis` with the ``mcx.2_dirty_kg24`` plugin, and
+    the default MCX synthesis when it selects that method. The circuits for fewer than 20
+    control qubits are unchanged, and the gate counts are the same as before for all numbers
+    of control qubits.
+    Fixed `#17641 <https://github.com/Qiskit/qiskit/issues/17641>`__.

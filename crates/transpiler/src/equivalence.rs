@@ -318,6 +318,10 @@ pub struct GateOper {
 impl<'a, 'py> FromPyObject<'a, 'py> for GateOper {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <OperationFromPython<NoBlocks> as FromPyObject<'a, 'py>>::INPUT_TYPE;
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let op_struct: OperationFromPython<NoBlocks> = ob.extract()?;
         Ok(Self {
@@ -348,6 +352,10 @@ impl<'py> IntoPyObject<'py> for CircuitFromPython {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "QuantumCircuit");
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         self.0.into_py_quantum_circuit(py)
     }
@@ -355,6 +363,10 @@ impl<'py> IntoPyObject<'py> for CircuitFromPython {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for CircuitFromPython {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "QuantumCircuit");
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         if ob.is_instance(QUANTUM_CIRCUIT.get_bound(ob.py()))? {
@@ -377,8 +389,7 @@ type KTIType = IndexMap<Key, NodeIndex>;
 #[pyclass(
     subclass,
     name = "BaseEquivalenceLibrary",
-    module = "qiskit._accelerate.equivalence",
-    skip_from_py_object
+    module = "qiskit._accelerate.equivalence"
 )]
 #[derive(Debug, Clone)]
 pub struct EquivalenceLibrary {
@@ -478,7 +489,7 @@ impl EquivalenceLibrary {
     /// corresponding entries from Gate.params.
     ///
     /// Args:
-    ///     gate (Gate) - Gate: A Gate instance.
+    ///     gate (Gate): A Gate instance.
     ///
     /// Returns:
     ///     List[QuantumCircuit]: A list of equivalent :class:`.QuantumCircuit` instances.
@@ -866,12 +877,11 @@ fn py_get_standard_equivalence_library() -> EquivalenceLibrary {
     generate_standard_equivalence_library()
 }
 
-pub fn equivalence(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<EquivalenceLibrary>()?;
-    m.add_class::<NodeData>()?;
-    m.add_class::<EdgeData>()?;
-    m.add_class::<Equivalence>()?;
-    m.add_class::<Key>()?;
-    m.add_wrapped(wrap_pyfunction!(py_get_standard_equivalence_library))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod equivalence {
+    #[pymodule_export]
+    use super::{
+        EdgeData, Equivalence, EquivalenceLibrary, Key, NodeData,
+        py_get_standard_equivalence_library,
+    };
 }
