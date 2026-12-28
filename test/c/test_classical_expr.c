@@ -1151,7 +1151,6 @@ cleanup:
     return result;
 }
 
-
 int test_classical_expr(void) {
     int num_failed = 0;
 
