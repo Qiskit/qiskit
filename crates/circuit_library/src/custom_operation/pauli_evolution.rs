@@ -10,13 +10,13 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use std::{error, sync::Arc};
+use std::sync::Arc;
 
 use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{
-    operations::{CustomOperation, Operation, Param},
+    operations::{CustomOperation, Operation, Param, PartialInstruction},
     packed_instruction::PackedOperation,
 };
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
@@ -128,7 +128,11 @@ impl CustomOperation for PauliEvolution {
         true
     }
 
-    fn inverse(&self, _params: &[Param]) -> Option<(PackedOperation, SmallVec<[Param; 3]>)> {
+    fn inverse(
+        &self,
+        _params: &[Param],
+    ) -> Result<Option<PartialInstruction>, std::boxed::Box<qiskit_circuit::operations::DynError>>
+    {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -144,13 +148,13 @@ impl CustomOperation for PauliEvolution {
         }
 
         let inverse = PackedOperation::from_custom_operation(Box::new(inverse));
-        Some((inverse, SmallVec::new()))
+        Ok(Some(PartialInstruction::new(inverse, SmallVec::new())))
     }
 
     fn matrix(
         &self,
         _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+    ) -> Result<Option<Array2<Complex64>>, Box<qiskit_circuit::operations::DynError>> {
         self.to_matrix().map(Some).map_err(Box::from)
     }
 }
@@ -208,7 +212,10 @@ mod tests {
         let obs = xy();
 
         let gate = PauliEvolution::new(obs, Param::Float(3.0)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap();
+        let PartialInstruction {
+            op: packed,
+            params: _,
+        } = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");
@@ -227,7 +234,10 @@ mod tests {
 
         let expr = Arc::new(ParameterExpression::from_f64(3.0));
         let gate = PauliEvolution::new(obs, Param::ParameterExpression(expr)).unwrap();
-        let (packed, _) = gate.inverse(&[]).unwrap();
+        let PartialInstruction {
+            op: packed,
+            params: _,
+        } = gate.inverse(&[]).unwrap().unwrap();
 
         let OperationRef::CustomOperation(custom) = packed.view() else {
             panic!("inverse is not custom operation");

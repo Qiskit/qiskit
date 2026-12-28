@@ -1,0 +1,5 @@
+fixes:
+  - |
+    Fixed a bug in comparisons of :class:`.LinearFunction` gates with different
+    numbers of qubits. The ``==`` operator now returns ``False`` instead of
+    raising a ``ValueError``.

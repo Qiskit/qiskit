@@ -641,6 +641,10 @@ impl<T> Instruction for OperationFromPython<T> {
 impl<'a, 'py, T: CircuitBlock> FromPyObject<'a, 'py> for OperationFromPython<T> {
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        pyo3::type_hint_identifier!("qiskit.circuit", "Operation");
+
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let py = ob.py();
         let ob_type = ob

@@ -227,7 +227,7 @@ class LinearFunction(Gate):
         """Check if two linear functions represent the same matrix."""
         if not isinstance(other, LinearFunction):
             return False
-        return (self.linear == other.linear).all()
+        return np.array_equal(self.linear, other.linear)
 
     def validate_parameter(self, parameter):
         """Parameter validation"""

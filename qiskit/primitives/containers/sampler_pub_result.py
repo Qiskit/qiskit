@@ -40,11 +40,16 @@ class SamplerPubResult(PubResult):
         to bitstring concatenation.
 
         Args:
-            names: Which registers to join. Their order is maintained, for example, given
-                ``["alpha", "beta"]``, the data from register ``alpha`` is placed to the left of the
-                data from register ``beta``. When ``None`` is given, this value is set to the
-                ordered list of register names, which will have been preserved from the input circuit
-                order.
+            names: Which registers to join. For :class:`~.BitArray` data, registers are joined in
+                the order supplied, with the first register containing the lowest-index bits.
+                Following Qiskit's :ref:`bitstring convention <circuit-conventions>`, in which bit
+                0 is displayed at the right in string representations.
+                For example, given ``["alpha", "beta"]`` the returned bitstrings
+                are formatted as the bits from ``beta`` given from right to left,
+                followed by the bits from ``alpha``. For NumPy array data, the arrays are
+                concatenated in the given order along the last axis.
+                When ``None`` is given, this value is set to the ordered list of register
+                names, which will have been preserved from the input circuit order.
 
         Returns:
             Joint data.

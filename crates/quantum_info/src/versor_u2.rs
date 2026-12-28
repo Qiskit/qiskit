@@ -10,9 +10,13 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "python")]
+use crate::QiskitError;
 use nalgebra::{Matrix2, Quaternion, Unit, UnitQuaternion};
 use ndarray::ArrayView2;
 use num_complex::Complex64;
+#[cfg(feature = "python")]
+use pyo3::PyErr;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -23,6 +27,13 @@ pub enum VersorU2Error {
     MultiQubit,
     #[error("non-unitary instructions have no versor representation")]
     NonUnitary,
+}
+
+#[cfg(feature = "python")]
+impl From<VersorU2Error> for PyErr {
+    fn from(err: VersorU2Error) -> PyErr {
+        QiskitError::new_err(err.to_string())
+    }
 }
 
 /// A versor (unit-quaternion) representation of a single-qubit gate.

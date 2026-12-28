@@ -619,6 +619,11 @@ class TestParameterExpression(QiskitTestCase):
 
         a, b = Parameter("a"), Parameter("b")
 
+        # Test RPOW works with a numeric base
+        self.assertEqual((2**a).sympify(), 2 ** sympy.Symbol("a"))
+        self.assertEqual((3.5**a).sympify(), 3.5 ** sympy.Symbol("a"))
+        self.assertEqual((2 ** (a + 1)).sympify(), 2 ** (sympy.Symbol("a") + 1))
+
         # Test RPOW: a ** (b - 2) should convert to a ** (b - 2)
         # This uses RPOW internally when the exponent is a ParameterExpression
         res_pow = a ** (b - 2)

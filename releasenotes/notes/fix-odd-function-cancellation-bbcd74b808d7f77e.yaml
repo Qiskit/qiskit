@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :class:`.ParameterExpression` incorrectly simplifying
+    ``f(x) + f(-x)`` to zero when ``f`` is not an odd function.

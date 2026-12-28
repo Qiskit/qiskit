@@ -22,12 +22,9 @@
 #![allow(clippy::print_stdout)]
 
 use mem_dbg::{DbgFlags, MemDbg, MemSize, SizeFlags};
-use qiskit_mir::instruction::MirInstruction;
 use qiskit_mir::line_graph::LineGraph;
-use qiskit_mir::ops::MirOp;
 use qiskit_mir::ops::pbc::{AngleType, Pauli, PauliRotation, PauliString};
-use qiskit_mir::qid::{Qid, QidList};
-use qiskit_mir::symbol_table::SymbolIdList;
+use qiskit_mir::prelude::*;
 
 /// Build a 2-qubit `PauliRotation` instruction.
 fn pauli_rotation_instruction(i: u32) -> MirInstruction {

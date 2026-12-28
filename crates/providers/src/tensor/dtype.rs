@@ -33,6 +33,7 @@ pub enum DType {
     U8,
     Bit,           // bool
     Key(PrngKind), // prng key
+    Pauli,         // single-qubit pauli
 }
 
 impl DType {
@@ -61,6 +62,7 @@ impl fmt::Display for DType {
             DType::U16 => "U16",
             DType::U8 => "U8",
             DType::Bit => "Bit",
+            DType::Pauli => "Pauli",
             DType::Key(kind) => return write!(f, "Key<{kind}>"),
         };
         write!(f, "{string_repr}")
@@ -75,16 +77,17 @@ impl fmt::Display for DType {
 /// In short, if you view the linked diagram as a DAG, this function hard-codes the
 /// least-common-descendant algorithm.
 ///
-/// Returns `None` for dtypes outside of the promotion lattice, such as [`DType::Key`].
+/// Returns `None` for dtypes outside of the promotion lattice, such as [`DType::Key`] and
+/// [`DType::Pauli`].
 pub fn promotion(lhs: DType, rhs: DType) -> Option<DType> {
     use DType::*;
 
-    if let Key(_) = rhs {
+    if let Key(_) | Pauli = rhs {
         return None;
     }
 
     Some(match lhs {
-        Key(_) => return None,
+        Key(_) | Pauli => return None,
 
         C128 => C128,
 
@@ -299,6 +302,23 @@ mod test {
     }
 
     #[test]
+    fn test_promotion_of_pauli_is_none() {
+        assert_eq!(promotion(DType::Pauli, DType::Pauli), None);
+        for &other in &ALL_DTYPES {
+            assert_eq!(
+                promotion(DType::Pauli, other),
+                None,
+                "for Pauli and {other}"
+            );
+            assert_eq!(
+                promotion(other, DType::Pauli),
+                None,
+                "for {other} and Pauli"
+            );
+        }
+    }
+
+    #[test]
     fn test_prng_kind_of_a_dtype() {
         assert_eq!(
             DType::Key(PrngKind::Philox4x32).prng_kind(),
@@ -332,6 +352,7 @@ mod test {
             (U16, "U16"),
             (U8, "U8"),
             (Bit, "Bit"),
+            (Pauli, "Pauli"),
         ];
         let mut fails = vec![];
         for (dtype, expected) in cases {

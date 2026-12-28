@@ -12,17 +12,22 @@
 
 use approx::abs_diff_eq;
 use num_complex::{Complex64, ComplexFloat};
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
 
 use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use crate::diagonal::diagonal_gate_circuit;
 use crate::utils::append_with_qubit_map;
-use nalgebra::{Matrix2, MatrixView2, Vector2};
+#[cfg(feature = "py")]
+use nalgebra::MatrixView2;
+use nalgebra::{Matrix2, Vector2};
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
@@ -223,7 +228,7 @@ fn simplify_controls(
 /// drop controls the gate list doesn't actually depend on.
 ///
 /// [1]: https://arxiv.org/pdf/quant-ph/0410066.pdf
-fn dec_ucg_inner(
+pub(crate) fn dec_ucg_inner(
     single_qubit_gates: Vec<Matrix2<Complex64>>,
     num_qubits: u32,
     up_to_diagonal: bool,
@@ -303,6 +308,7 @@ fn dec_ucg_inner(
 /// Python-exposed entry point for decomposing a uniformly controlled one-qubit gate
 /// (`UCGate`). See [`dec_ucg_inner`] for the algorithm; this wrapper only converts the
 /// input matrices from NumPy and the output circuit to a `QuantumCircuit`.
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn dec_ucg(
     py: Python,
@@ -513,10 +519,11 @@ fn dec_ucg_help(single_qubit_gates: &mut [Matrix2<Complex64>], num_qubits: u32) 
     diag
 }
 
-/// Register this module's Python-exposed functions (`dec_ucg`).
-pub fn uc_gate(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(dec_ucg, m)?)?;
-    Ok(())
+#[cfg(feature = "py")]
+#[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
+pub mod uc_gate {
+    #[pymodule_export]
+    use super::dec_ucg;
 }
 
 #[cfg(test)]
@@ -525,22 +532,18 @@ mod test {
     use super::dec_ucg_inner;
     use super::expand_diagonal;
     use super::simplify;
+    use crate::utils::random_complex;
     use approx::abs_diff_eq;
     use nalgebra::Matrix2;
     use num_complex::Complex64;
     use rand::prelude::*;
-    use rand_distr::StandardNormal;
     use rand_pcg::Pcg64Mcg;
-
-    #[inline(always)]
-    fn random_complex(rng: &mut Pcg64Mcg) -> Complex64 {
-        Complex64::new(rng.sample(StandardNormal), rng.sample(StandardNormal))
-    }
 
     fn check_eig(mat: Matrix2<Complex64>) {
         let (eigvals, eigenvectors) = compute_2x2_eig(mat);
         for i in [0, 1] {
-            const EPS: f64 = 1e-13;
+            // Use a looser tolerance for Miri.
+            const EPS: f64 = if cfg!(miri) { 1e-10 } else { 1e-13 };
             assert!(abs_diff_eq!(
                 mat * eigenvectors.column(i),
                 eigenvectors.column(i).map(|x| x * eigvals[i]),
@@ -552,7 +555,9 @@ mod test {
     #[test]
     fn test_eig() {
         let mut rng = Pcg64Mcg::seed_from_u64(42);
-        for _ in 0..4096 {
+
+        let num_trials = if cfg!(miri) { 64 } else { 4096 };
+        for _ in 0..num_trials {
             let mat: Matrix2<Complex64> = [
                 [random_complex(&mut rng), random_complex(&mut rng)],
                 [random_complex(&mut rng), random_complex(&mut rng)],
@@ -566,7 +571,8 @@ mod test {
     fn test_diagonal_eig() {
         let mut rng = Pcg64Mcg::seed_from_u64(43);
 
-        for _ in 0..1024 {
+        let num_trials = if cfg!(miri) { 64 } else { 1024 };
+        for _ in 0..num_trials {
             let mat = Matrix2::from_diagonal(
                 &[random_complex(&mut rng), random_complex(&mut rng)].into(),
             );
@@ -577,7 +583,9 @@ mod test {
     #[test]
     fn test_off_diagonal_eig() {
         let mut rng = Pcg64Mcg::seed_from_u64(44);
-        for _ in 0..1024 {
+
+        let num_trials = if cfg!(miri) { 64 } else { 1024 };
+        for _ in 0..num_trials {
             let mat: Matrix2<Complex64> = [
                 [Complex64::ZERO, random_complex(&mut rng)],
                 [random_complex(&mut rng), Complex64::ZERO],

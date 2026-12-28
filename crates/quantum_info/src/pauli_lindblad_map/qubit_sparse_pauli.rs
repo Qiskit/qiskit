@@ -546,13 +546,32 @@ impl QubitSparsePauliList {
 
         Ok(Array2::from_shape_fn(
             (self.num_terms(), other.num_terms()),
-            |(i, j)| {
-                self.term(i)
-                    .to_term()
-                    .commutes(&other.term(j).to_term())
-                    .unwrap()
-            },
+            |(i, j)| self.term(i).commutes(&other.term(j)).unwrap(),
         ))
+    }
+
+    /// Return a new list containing the elements that anticommute with the given Pauli,
+    /// preserving their original order.
+    ///
+    /// Returns an error if the number of qubits differs between the list and the Pauli.
+    pub fn anticommuting_subset(&self, pauli: &QubitSparsePauli) -> Result<Self, ArithmeticError> {
+        if self.num_qubits != pauli.num_qubits {
+            return Err(ArithmeticError::MismatchedQubits {
+                left: self.num_qubits,
+                right: pauli.num_qubits,
+            });
+        }
+
+        let mut subset = Self::with_capacity(self.num_qubits(), self.num_terms(), 0);
+        let pauli_view = pauli.view();
+
+        for term in self.iter() {
+            if !term.commutes(&pauli_view)? {
+                subset.add_qubit_sparse_pauli(term)?;
+            }
+        }
+
+        Ok(subset)
     }
 }
 
@@ -637,6 +656,37 @@ impl QubitSparsePauliView<'_> {
             .collect::<Vec<String>>()
             .join(" ");
         paulis.to_string()
+    }
+
+    /// Check whether this Pauli view commutes with another Pauli view.
+    pub fn commutes(&self, other: &QubitSparsePauliView<'_>) -> Result<bool, ArithmeticError> {
+        if self.num_qubits != other.num_qubits {
+            return Err(ArithmeticError::MismatchedQubits {
+                left: self.num_qubits,
+                right: other.num_qubits,
+            });
+        }
+
+        let mut commutes = true;
+        let mut self_idx = 0;
+        let mut other_idx = 0;
+
+        // iterate through each entry of self and other one time, incrementing based on the ordering
+        // or equality of self_idx and other_idx, until one of them runs out of entries
+        while self_idx < self.indices.len() && other_idx < other.indices.len() {
+            if self.indices[self_idx] < other.indices[other_idx] {
+                self_idx += 1;
+            } else if self.indices[self_idx] == other.indices[other_idx] {
+                // if the indices are the same, check commutation
+                commutes = commutes == (self.paulis[self_idx] == other.paulis[other_idx]);
+                self_idx += 1;
+                other_idx += 1;
+            } else {
+                other_idx += 1;
+            }
+        }
+
+        Ok(commutes)
     }
 }
 
@@ -864,35 +914,9 @@ impl QubitSparsePauli {
         }
     }
 
-    // Check if `self` commutes with `other`.
+    /// Check whether this Pauli commutes with another qubit-sparse Pauli.
     pub fn commutes(&self, other: &QubitSparsePauli) -> Result<bool, ArithmeticError> {
-        if self.num_qubits != other.num_qubits {
-            return Err(ArithmeticError::MismatchedQubits {
-                left: self.num_qubits,
-                right: other.num_qubits,
-            });
-        }
-
-        let mut commutes = true;
-        let mut self_idx = 0;
-        let mut other_idx = 0;
-
-        // iterate through each entry of self and other one time, incrementing based on the ordering
-        // or equality of self_idx and other_idx, until one of them runs out of entries
-        while self_idx < self.indices.len() && other_idx < other.indices.len() {
-            if self.indices[self_idx] < other.indices[other_idx] {
-                self_idx += 1;
-            } else if self.indices[self_idx] == other.indices[other_idx] {
-                // if the indices are the same, check commutation
-                commutes = commutes == (self.paulis[self_idx] == other.paulis[other_idx]);
-                self_idx += 1;
-                other_idx += 1;
-            } else {
-                other_idx += 1;
-            }
-        }
-
-        Ok(commutes)
+        self.view().commutes(&other.view())
     }
 }
 
@@ -1021,6 +1045,10 @@ impl<'py> IntoPyObject<'py> for Pauli {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    // The values are Python `IntEnum`s, so `int` is the most specific we can manage.
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <isize as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         let terms = PAULI_INTO_PY.get_or_init(py, || {
             let py_enum = PAULI_PY_ENUM
@@ -1049,6 +1077,9 @@ impl<'py> IntoPyObject<'py> for Pauli {
 #[cfg(feature = "python")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Pauli {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <isize as FromPyObject<'a, 'py>>::INPUT_TYPE;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let value = ob
@@ -2158,6 +2189,25 @@ impl PyQubitSparsePauliList {
         Ok(slf_inner.commutes(&other_inner)?.into_pyarray(py).unbind())
     }
 
+    /// Return a new list containing the elements that anticommute with the given
+    /// :class:`.QubitSparsePauli`.
+    ///
+    /// The original order and any duplicate elements are preserved.
+    ///
+    /// Args:
+    ///     pauli (QubitSparsePauli): The Pauli to check for anticommutation with.
+    ///
+    /// Returns:
+    ///     QubitSparsePauliList: The anticommuting subset.
+    ///
+    /// Raises:
+    ///     ValueError: If the list and the Pauli have different numbers of qubits.
+    #[pyo3(signature = (pauli))]
+    fn anticommuting_subset(&self, pauli: &PyQubitSparsePauli) -> PyResult<Self> {
+        let slf_inner = self.inner.read().map_err(|_| InnerReadError)?;
+        Ok(slf_inner.anticommuting_subset(pauli.inner())?.into())
+    }
+
     /// Return a :class:`~.quantum_info.PauliList` representing the same phaseless list of Paulis.
     fn to_pauli_list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let inner = self.inner.read().map_err(|_| InnerReadError)?;
@@ -2345,5 +2395,71 @@ impl<'py> IntoPyObject<'py> for QubitSparsePauliList {
 
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         PyQubitSparsePauliList::from(self).into_pyobject(py)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_pauli_list(labels: &[&str], num_qubits: u32) -> QubitSparsePauliList {
+        let mut pauli_list = QubitSparsePauliList::empty(num_qubits);
+
+        for label in labels {
+            pauli_list.add_dense_label(label).unwrap();
+        }
+
+        pauli_list
+    }
+
+    #[test]
+    fn test_anticommuting_subset() {
+        let original = make_pauli_list(&["XI", "ZI", "YI", "IX", "II"], 2);
+        let pauli = QubitSparsePauli::from_dense_label("ZI").unwrap();
+        let expected = make_pauli_list(&["XI", "YI"], 2);
+
+        let result = original.anticommuting_subset(&pauli).unwrap();
+
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn test_anticommuting_subset_parity() {
+        let original = make_pauli_list(&["XX", "XI", "YY", "YI"], 2);
+        let pauli = QubitSparsePauli::from_dense_label("ZZ").unwrap();
+        let expected = make_pauli_list(&["XI", "YI"], 2);
+
+        let result = original.anticommuting_subset(&pauli).unwrap();
+
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn test_anticommuting_subset_empty() {
+        let pauli = QubitSparsePauli::from_dense_label("ZI").unwrap();
+        let expected = QubitSparsePauliList::empty(2);
+
+        for original in [
+            QubitSparsePauliList::empty(2),
+            make_pauli_list(&["ZI", "IX", "II"], 2),
+        ] {
+            let result = original.anticommuting_subset(&pauli).unwrap();
+
+            assert_eq!(result, expected);
+        }
+    }
+
+    #[test]
+    fn test_anticommuting_subset_errors() {
+        let pauli = QubitSparsePauli::from_dense_label("Z").unwrap();
+
+        for original in [make_pauli_list(&["XI"], 2), QubitSparsePauliList::empty(2)] {
+            let result = original.anticommuting_subset(&pauli);
+
+            assert!(matches!(
+                result,
+                Err(ArithmeticError::MismatchedQubits { left: 2, right: 1 })
+            ));
+        }
     }
 }

@@ -61,6 +61,9 @@ impl<'py> IntoPyObject<'py> for Var {
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyVar as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Ok(Bound::new(py, (PyVar(self), PyExpr(ExprKind::Var)))?.into_any())
     }
@@ -69,6 +72,9 @@ impl<'py> IntoPyObject<'py> for Var {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Var {
     type Error = <PyVar as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyVar as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyVar(v) = ob.extract()?;

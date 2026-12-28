@@ -743,11 +743,6 @@ pub fn unpack_py_instruction(
             gate_class.call1(args)?
         }
     };
-    if let Some(label_text) = label
-        && (!gate_object.hasattr("label")? || gate_object.getattr("label")?.is_none())
-    {
-        gate_object.setattr("label", label_text.as_str())?;
-    }
     if gate_class
         .cast_into::<PyType>()
         .map_err(|_| QpyError::InvalidPythonType {
@@ -762,6 +757,11 @@ pub fn unpack_py_instruction(
         gate_object = gate_object.call_method0("to_mutable")?;
         gate_object.setattr("num_ctrl_qubits", instruction.num_ctrl_qubits)?;
         gate_object.setattr("ctrl_state", instruction.ctrl_state)?;
+    }
+    if let Some(label_text) = label
+        && (!gate_object.hasattr("label")? || gate_object.getattr("label")?.is_none())
+    {
+        gate_object.setattr("label", label_text.as_str())?;
     }
 
     let op_parts = gate_object.extract::<OperationFromPython<CircuitData>>()?;
@@ -873,6 +873,9 @@ pub fn unpack_custom_instruction(
             )?;
             if let Some(definition) = &custom_instruction.definition_circuit {
                 controlled_gate_object.setattr("definition", definition)?;
+            }
+            if let Some(label_string) = label {
+                controlled_gate_object.setattr("label", label_string.as_str())?;
             }
             controlled_gate_object.unbind()
         }

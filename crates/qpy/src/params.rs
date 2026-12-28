@@ -457,7 +457,7 @@ pub(crate) fn unpack_parameter_expression(
                         )?)?;
                         Ok((sym, replacement))
                     })
-                    .collect::<Result<HashMap<_, _>, QpyError>>()?;
+                    .collect::<Result<_, QpyError>>()?;
                 stack.pop().ok_or_else(empty_stack)?.subs(&mapping, false)?
             }
             // The "expression" payload (marking the start or end of a recursive definition) doesn't

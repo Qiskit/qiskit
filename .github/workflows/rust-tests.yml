@@ -28,7 +28,14 @@ jobs:
               cargo check
               popd
           done
-      - name: Run Rust Tests
-        run: cargo test --all-features
+
+      - name: Run unit tests
+        run: cargo test --lib --bins --all-features
+
       - name: Run all examples
         run: cargo test --examples --all-features
+
+      # Integration tests run with a release-mode compilation so they can test pathways too expensive
+      # to run in debug.
+      - name: Run integration tests
+        run: cargo test --profile integration --test '*' --all-features

@@ -47,6 +47,9 @@ impl<'py> IntoPyObject<'py> for Type {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyType as PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Type::Bool => Ok(PyBool::new(py).into_bound(py).into_any()),
@@ -60,6 +63,9 @@ impl<'py> IntoPyObject<'py> for Type {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Type {
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyType as PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyType(kind) = ob.extract()?;
@@ -91,7 +97,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Type {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyType(TypeKind);
+pub(super) struct PyType(TypeKind);
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -149,7 +155,7 @@ enum TypeKind {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyBool;
+pub(super) struct PyBool;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -184,7 +190,7 @@ impl PyBool {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyDuration;
+pub(super) struct PyDuration;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -221,7 +227,7 @@ impl PyDuration {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyFloat;
+pub(super) struct PyFloat;
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -256,7 +262,7 @@ impl PyFloat {
     from_py_object
 )]
 #[derive(PartialEq, Clone, Copy, Debug, Hash)]
-struct PyUint(u32);
+pub(super) struct PyUint(u32);
 
 #[cfg(feature = "py")]
 #[pymethods]
@@ -278,14 +284,4 @@ impl PyUint {
     fn __reduce__<'py>(slf: PyRef<'py, Self>, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         (py.get_type::<Self>(), (slf.0,)).into_pyobject(py)
     }
-}
-
-#[cfg(feature = "py")]
-pub(crate) fn register_python(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<PyType>()?;
-    m.add_class::<PyBool>()?;
-    m.add_class::<PyDuration>()?;
-    m.add_class::<PyFloat>()?;
-    m.add_class::<PyUint>()?;
-    Ok(())
 }

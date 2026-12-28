@@ -38,12 +38,13 @@ use crate::converters::QuantumCircuitData;
 use crate::duration::Duration;
 #[cfg(feature = "py")]
 use crate::imports;
-use crate::operations::custom_traits::{ClonableOp, ComparableOp};
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
 #[cfg(feature = "py")]
 use crate::parameter::parameter_expression::{PyParameter, PyParameterExpression};
 use crate::parameter::symbol_expr::{Symbol, Value};
+use dyn_clone::DynClone;
+use qiskit_util::dyn_types::DynEq;
 
 use nalgebra::{Matrix2, Matrix4};
 use ndarray::{Array1, Array2, ArrayView2, Dim, ShapeBuilder, array};
@@ -57,6 +58,8 @@ use numpy::{PyArray1, PyReadonlyArray2, ToPyArray};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 #[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "type_stubs")]
+use pyo3::type_hint_union;
 #[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyDict, PyFloat, PyInt, PyTuple, PyType};
 #[cfg(feature = "py")]
@@ -105,6 +108,13 @@ impl<'py> IntoPyObject<'py> for &Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    // This is `ParameterValueType` in Python space.
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as IntoPyObject<'py>>::OUTPUT_TYPE
+    );
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         match self {
             Param::Float(value) => value.into_bound_py_any(py),
@@ -124,6 +134,9 @@ impl<'py> IntoPyObject<'py> for Param {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <&Param as IntoPyObject<'py>>::OUTPUT_TYPE;
+
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         (&self).into_pyobject(py)
     }
@@ -132,6 +145,13 @@ impl<'py> IntoPyObject<'py> for Param {
 #[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Param {
     type Error = ::std::convert::Infallible;
+
+    // This is `ParameterValueType` in Python space.  `Param::Obj` is not part of the hint.
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <PyParameterExpression as pyo3::PyTypeInfo>::TYPE_HINT,
+        <f64 as FromPyObject<'a, 'py>>::INPUT_TYPE
+    );
 
     fn extract(b: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         Ok(if let Ok(py_expr) = b.extract::<PyParameterExpression>() {
@@ -2215,52 +2235,6 @@ impl Operation for Store {
     }
 }
 
-/// Private module with especific traits that allow for the implementation
-/// of non dyn-compatible traits for [`CustomOperation`]. Namely [`PartialEq`]
-/// and [`Clone`].
-mod custom_traits {
-    use crate::operations::CustomOperation;
-
-    /// A trait which implements comparisons between [`CustomOperation`] instances.
-    /// If the operation implements [`PartialEq`], this trait will be automatically implemented.
-    /// Otherwise, the user is responsible for implementing this trait.
-    #[diagnostic::on_unimplemented(
-        message = "PartialEq is required to correctly implement CustomOperation on {Self}.",
-        label = "This type needs an implementation of PartialEq",
-        note = "Consider annotating {Self} with `#[derive(PartialEq)]`"
-    )]
-    pub trait ComparableOp {
-        fn rich_eq(&self, other: &dyn CustomOperation) -> bool;
-    }
-
-    impl<Op: PartialEq + CustomOperation> ComparableOp for Op {
-        fn rich_eq(&self, other: &dyn CustomOperation) -> bool {
-            let Some(other) = other.downcast_ref() else {
-                return false;
-            };
-            self.eq(other)
-        }
-    }
-
-    /// A trait which implements dynamically cloning [`CustomOperation`] dyn objects.
-    /// If the operation implements [`Clone`], this trait will be automatically implemented.
-    /// Otherwise, the user is responsible for implementing [`Clone`].
-    #[diagnostic::on_unimplemented(
-        message = "Clone is required to correctly implement CustomOperation on {Self}.",
-        label = "This type needs an implementation of Clone",
-        note = "Consider annotating {Self} with `#[derive(Clone)]`"
-    )]
-    pub trait ClonableOp {
-        fn clone_dyn(&self) -> Box<dyn CustomOperation>;
-    }
-
-    impl<Op: Clone + CustomOperation> ClonableOp for Op {
-        fn clone_dyn(&self) -> Box<dyn CustomOperation> {
-            Box::new(self.clone())
-        }
-    }
-}
-
 /// Trait that implements common methods found in operations that, in conjunction with
 /// the [Operation] trait, allows a struct to operate in a circuit.
 ///
@@ -2277,25 +2251,33 @@ mod custom_traits {
 ///       - [`CustomOperation::is_controlled_gate`]
 /// - [`false`]: For non-unitary instruction.
 ///
-/// This trait has an implicit requirement to [`PartialEq`] and [`Clone`] to allow for
-/// comparison between opaque gates and dynamic cloning.
-pub trait CustomOperation:
-    Operation + Any + Debug + Send + Sync + ComparableOp + ClonableOp
-{
+/// Implementors must implement [`PartialEq`] and [`Clone`].  These are exposed on trait objects
+/// through the [`DynEq`] and [`DynClone`] supertraits, which allow for comparison between opaque
+/// gates and dynamic cloning.
+pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynClone {
     /// Return the custom label assigned to this instruction.
     fn label(&self) -> Option<&str> {
         None
     }
 
-    /// Returns an inverted version of this instruction and the computed parameters.
-    fn inverse(&self, _params: &[Param]) -> Option<(PackedOperation, SmallVec<[Param; 3]>)> {
-        None
+    /// Returns an inverted version of this instruction and the computed parameters, or `None`
+    /// by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem creating the inverse.
+    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
+        Ok(None)
     }
 
     /// Returns a circuit representing the possible list of instructions that
-    /// this operation is composed of.
-    fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-        None
+    /// this operation is composed of, or `None` by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem building the definition.
+    fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
+        Ok(None)
     }
 
     /// Returns the dense unitary matrix for the operation or `None` by default
@@ -2304,10 +2286,7 @@ pub trait CustomOperation:
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the matrix.
-    fn matrix(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+    fn matrix(&self, _params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
         Ok(None)
     }
 
@@ -2325,23 +2304,33 @@ pub trait CustomOperation:
     fn is_unitary(&self) -> bool;
 }
 
-impl PartialEq for dyn CustomOperation {
-    fn eq(&self, other: &Self) -> bool {
-        ComparableOp::rich_eq(self, other)
+pub type DynError = dyn error::Error + Send + Sync + 'static;
+
+/// Collection of a [`PackedOperation`] and its parameters.
+pub struct PartialInstruction {
+    pub op: PackedOperation,
+    pub params: SmallVec<[Param; 3]>,
+}
+
+impl PartialInstruction {
+    pub fn new(op: PackedOperation, params: SmallVec<[Param; 3]>) -> Self {
+        Self { op, params }
     }
 }
 
-impl Clone for Box<dyn CustomOperation> {
-    fn clone(&self) -> Self {
-        self.clone_dyn()
+impl PartialEq for dyn CustomOperation {
+    fn eq(&self, other: &Self) -> bool {
+        self.dyn_eq(other)
     }
 }
+
+dyn_clone::clone_trait_object!(CustomOperation);
 
 impl ToOwned for dyn CustomOperation {
     type Owned = Box<dyn CustomOperation>;
 
     fn to_owned(&self) -> Self::Owned {
-        self.clone_dyn()
+        dyn_clone::clone_box(self)
     }
 }
 
@@ -2380,13 +2369,13 @@ impl DerefMut for BoxedCustomOperation {
 
 impl Clone for BoxedCustomOperation {
     fn clone(&self) -> Self {
-        Self(self.0.clone_dyn())
+        Self(self.0.clone())
     }
 }
 
 impl<T: CustomOperation> From<T> for BoxedCustomOperation {
     fn from(value: T) -> Self {
-        Self(value.clone_dyn())
+        Self(Box::new(value))
     }
 }
 
@@ -2481,19 +2470,15 @@ mod test_custom_operations {
     impl_static_operation!(CustomH; "h", 1, 0, 0, false);
 
     impl CustomOperation for CustomH {
-        fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-            CircuitData::from_standard_gates(
+        fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
+            Ok(Some(CircuitData::from_standard_gates(
                 1,
                 [(StandardGate::H, smallvec![], smallvec![Qubit(0)])],
                 0.0.into(),
-            )
-            .ok()
+            )?))
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             Ok(params.is_empty().then_some(aview2(&H_GATE).to_owned()))
         }
 
@@ -2520,19 +2505,16 @@ mod test_custom_operations {
             true
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             match params {
                 [Param::Float(theta)] => Ok(Some(aview2(&rz_gate(*theta)).to_owned())),
                 _ => Ok(None),
             }
         }
 
-        fn definition(&self, params: &[Param]) -> Option<CircuitData> {
+        fn definition(&self, params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
             match params {
-                [Param::Float(theta)] => CircuitData::from_standard_gates(
+                [Param::Float(theta)] => Ok(Some(CircuitData::from_standard_gates(
                     1,
                     [(
                         StandardGate::RZ,
@@ -2540,9 +2522,8 @@ mod test_custom_operations {
                         smallvec![Qubit(0)],
                     )],
                     0.0.into(),
-                )
-                .ok(),
-                _ => None,
+                )?)),
+                _ => Ok(None),
             }
         }
 
@@ -2583,19 +2564,13 @@ mod test_custom_operations {
             false
         }
 
-        fn inverse(
-            &self,
-            params: &[Param],
-        ) -> Option<(
-            crate::packed_instruction::PackedOperation,
-            smallvec::SmallVec<[Param; 3]>,
-        )> {
+        fn inverse(&self, params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
             match params {
-                [] => Some((
+                [] => Ok(Some(PartialInstruction::new(
                     PackedOperation::from_custom_operation(Box::new(Self)),
                     smallvec![],
-                )),
-                _ => None,
+                ))),
+                _ => Ok(None),
             }
         }
     }
@@ -2633,7 +2608,10 @@ mod test_custom_operations {
         let matrix_res = gate.matrix(&[Param::Float(PI)]);
         assert!(matches!(matrix_res, Ok(None)));
 
-        let circuit = gate.definition(&[]).expect("Circuit should exist.");
+        let circuit = gate
+            .definition(&[])
+            .expect("Definition should not fail.")
+            .expect("Circuit should exist.");
         assert_eq!(circuit.len(), 1);
 
         let hgate = circuit.iter().next().expect("Should be H gate");
@@ -2740,7 +2718,7 @@ mod test_custom_operations {
 
     // Test dynamic cloning of operations with data within.
     #[test]
-    fn test_clone_dyn() {
+    fn test_dyn_clone() {
         let labeled_fee = ParametrizedAndLabeled::new(Some("fee"));
         let labeled_fi = ParametrizedAndLabeled::new(Some("fi"));
 
@@ -2801,7 +2779,11 @@ mod test_custom_operations {
         let reversible = Reversible;
 
         // Retrieve the reverse, should be itself
-        let Some((reversed, params)) = reversible.inverse(&[]) else {
+        let Ok(Some(PartialInstruction {
+            op: reversed,
+            params,
+        })) = reversible.inverse(&[])
+        else {
             panic!("A reverse was not obtained")
         };
 
@@ -2816,7 +2798,7 @@ mod test_custom_operations {
         assert_eq!(roundtrip.downcast_ref::<Reversible>(), Some(&Reversible));
 
         // Try with invalid params
-        assert!(roundtrip.inverse(&[0.0.into()]).is_none());
+        assert!(matches!(roundtrip.inverse(&[0.0.into()]), Ok(None)));
     }
 
     // Adds all custom instructions to a Circuit

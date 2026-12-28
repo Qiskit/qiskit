@@ -453,7 +453,7 @@ class Target(BaseTarget):
         if instruction_name in self._gate_map:
             raise AttributeError(f"Instruction {instruction_name} is already in the target")
         super().add_instruction(
-            instruction, instruction_name, properties, angle_bounds=angle_bounds
+            instruction, properties, name=instruction_name, angle_bounds=angle_bounds
         )
         self._gate_map[instruction_name] = properties
         self._coupling_graph = None

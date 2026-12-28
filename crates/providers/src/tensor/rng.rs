@@ -58,15 +58,19 @@ impl PrngKind {
         (word / per_block, word % per_block)
     }
 
+    /// Return the number of bits in the block counter.
+    pub fn counter_bits(self) -> u32 {
+        match self {
+            PrngKind::Philox4x32 => 128,
+        }
+    }
+
     /// Return how many blocks the counter addresses, or `None` if more than `usize::MAX`.
     ///
     /// Multiplied by [`Self::block_words`], this bounds the number of words a sampler of fixed
     /// draw length can access from one key.
     pub fn blocks(self) -> Option<usize> {
-        match self {
-            // 2^128 blocks, which no `usize` holds.
-            PrngKind::Philox4x32 => None,
-        }
+        1usize.checked_shl(self.counter_bits())
     }
 }
 
@@ -152,6 +156,7 @@ mod test {
     fn test_prng_kind_widths() {
         assert_eq!(PrngKind::Philox4x32.key_words(), 2);
         assert_eq!(PrngKind::Philox4x32.block_words(), 4);
+        assert_eq!(PrngKind::Philox4x32.counter_bits(), 128);
     }
 
     #[test]

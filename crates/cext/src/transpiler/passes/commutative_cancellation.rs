@@ -79,16 +79,9 @@ pub unsafe extern "C" fn qk_transpiler_pass_standalone_commutative_cancellation(
         Ok(dag) => dag,
         Err(_) => panic!("Internal circuit -> DAG conversion failed"),
     };
-    let mut commutation_checker = get_standard_commutation_checker();
+    let commutation_checker = get_standard_commutation_checker();
     let basis = target.map(|t| t.operation_names().map(|n| n.to_string()).collect());
-    if cancel_commutations(
-        &mut dag,
-        &mut commutation_checker,
-        basis,
-        approximation_degree,
-    )
-    .is_err()
-    {
+    if cancel_commutations(&mut dag, &commutation_checker, basis, approximation_degree).is_err() {
         return ExitCode::TranspilerError;
     }
     *circuit = CircuitData::from_dag_ref(&dag).expect("Internal DAG -> circuit conversion failed");

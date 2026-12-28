@@ -16,11 +16,9 @@ use ndarray::{ArcArrayD, ArrayD, IxDyn};
 use num_complex::{Complex32, Complex64};
 
 use super::broadcast::{broadcast_elementwise, broadcast_shape};
-use super::{DType, Dim, KeyTensor, TensorError, TensorType, dim_shape};
+use super::{BitTensor, DType, Dim, KeyTensor, PauliTensor, TensorError, TensorType, dim_shape};
 
 /// A tensor of one of the supported dtypes.
-///
-/// Each variant wraps a reference-counted  copy-on-write dynamic ndarray (`ArcArrayD`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tensor {
     C64(ArcArrayD<Complex32>), // complex
@@ -35,8 +33,9 @@ pub enum Tensor {
     U16(ArcArrayD<u16>),
     U32(ArcArrayD<u32>),
     U64(ArcArrayD<u64>),
-    Bit(ArcArrayD<u8>), // bool
+    Bit(BitTensor),     // bool
     Key(KeyTensor),     // prng key
+    Pauli(PauliTensor), // single-qubit pauli
 }
 
 /// Return the error raised when an `op` has no implementation for some type(s).
@@ -53,13 +52,15 @@ fn dtype_error(op: &'static str, lhs: DType, rhs: DType) -> TensorError {
 
 /// Cast an array of a real numeric type to any supported dtype.
 ///
-/// A cast to `Bit` compares against zero, like NumPy's cast to `bool`. A `Bit` tensor holds only 0
-/// or 1, and truncating `2.5` to `2` would leave a value the bitwise operations cannot read.
+/// A cast to `Bit` compares against zero, like NumPy's cast to `bool`.
 macro_rules! cast_real {
     ($arr:expr, $src:ty, $target:expr) => {
         match $target {
-            DType::Key(_) => unreachable!("a key target is refused by Tensor::cast"),
-            DType::Bit => Tensor::Bit($arr.mapv(|x: $src| u8::from(x != 0 as $src)).into_shared()),
+            DType::Key(_) | DType::Pauli => unreachable!("a key target is refused by Tensor::cast"),
+            DType::Bit => Tensor::Bit(
+                BitTensor::from_bools($arr.iter().map(|&x: &$src| x != 0 as $src), $arr.shape())
+                    .expect("one bit per element of the array's own shape"),
+            ),
             DType::U8 => Tensor::U8($arr.mapv(|x: $src| x as u8).into_shared()),
             DType::U16 => Tensor::U16($arr.mapv(|x: $src| x as u16).into_shared()),
             DType::U32 => Tensor::U32($arr.mapv(|x: $src| x as u32).into_shared()),
@@ -80,6 +81,13 @@ macro_rules! cast_real {
             ),
         }
     };
+}
+
+/// Return the bits of `tensor` as one byte per bit, each either `0` or `1`.
+fn unpack(tensor: &BitTensor) -> ArrayD<u8> {
+    let bytes: Vec<u8> = tensor.to_bool_vec().into_iter().map(u8::from).collect();
+    ArrayD::from_shape_vec(IxDyn(tensor.shape()), bytes)
+        .expect("one byte per element of the tensor's own shape")
 }
 
 /// Cast an array of a complex type to a complex dtype.
@@ -121,6 +129,7 @@ impl Tensor {
             Tensor::U8(_) => DType::U8,
             Tensor::Bit(_) => DType::Bit,
             Tensor::Key(keys) => DType::Key(keys.kind()),
+            Tensor::Pauli(_) => DType::Pauli,
         }
     }
 
@@ -141,6 +150,7 @@ impl Tensor {
             Tensor::U8(a) => a.shape(),
             Tensor::Bit(a) => a.shape(),
             Tensor::Key(keys) => keys.shape(),
+            Tensor::Pauli(paulis) => paulis.shape(),
         }
     }
 
@@ -254,8 +264,9 @@ impl Tensor {
             Tensor::U32(a) => broadcast!(U32, a),
             Tensor::U16(a) => broadcast!(U16, a),
             Tensor::U8(a) => broadcast!(U8, a),
-            Tensor::Bit(a) => broadcast!(Bit, a),
+            Tensor::Bit(a) => a.broadcast_to(shape).ok().map(Tensor::Bit),
             Tensor::Key(keys) => keys.broadcast_to(shape).map(Tensor::Key),
+            Tensor::Pauli(paulis) => return paulis.broadcast_to(shape).map(Tensor::Pauli),
         }
         .ok_or_else(|| TensorError::ShapeMismatch {
             lhs: self.shape().to_vec(),
@@ -267,11 +278,12 @@ impl Tensor {
     ///
     /// # Panics
     ///
-    /// Panics if either dtype is a [`DType::Key`] which does not support arithmetic and has an opaque
-    /// value type.
+    /// Panics if either dtype is a [`DType::Key`] or a [`DType::Pauli`], which do not support
+    /// arithmetic and have opaque value types.
     pub fn cast(self, target: DType) -> Tensor {
+        let opaque = |dtype| matches!(dtype, DType::Key(_) | DType::Pauli);
         assert!(
-            self.dtype().prng_kind().is_none() && target.prng_kind().is_none(),
+            !opaque(self.dtype()) && !opaque(target),
             "cannot cast {} to {target}",
             self.dtype()
         );
@@ -279,8 +291,12 @@ impl Tensor {
             return self;
         }
         match &self {
-            Tensor::Key(_) => unreachable!("a key dtype is refused above"),
-            Tensor::Bit(a) | Tensor::U8(a) => cast_real!(a, u8, target),
+            Tensor::Key(_) | Tensor::Pauli(_) => unreachable!("an opaque dtype is refused above"),
+            Tensor::Bit(a) => {
+                let unpacked = unpack(a);
+                cast_real!(&unpacked, u8, target)
+            }
+            Tensor::U8(a) => cast_real!(a, u8, target),
             Tensor::U16(a) => cast_real!(a, u16, target),
             Tensor::U32(a) => cast_real!(a, u32, target),
             Tensor::U64(a) => cast_real!(a, u64, target),
@@ -493,11 +509,10 @@ impl std::ops::Rem for Tensor {
 /// Define an element-wise bitwise method on [`Tensor`] over `Bit` operands.
 ///
 /// Bitwise operations are defined for `Bit` alone, so these are separate from
-/// [`impl_tensor_binop`], whose arms cover the numeric dtypes and not `Bit`. As there, the operand
-/// shapes are pre-validated with [`broadcast_shape`] so that the underlying ndarray operator, which
-/// broadcasts but panics on a shape mismatch, cannot panic.
+/// [`impl_tensor_binop`], whose arms cover the numeric dtypes and not `Bit`. Each delegates to a
+/// [`BitTensor`] "kernel".
 macro_rules! impl_tensor_bitop {
-    ($method:ident, $op:tt, $op_name:literal) => {
+    ($method:ident, $kernel:ident, $op_name:literal) => {
         impl Tensor {
             #[doc = concat!(
                 "Element-wise `",
@@ -507,9 +522,8 @@ macro_rules! impl_tensor_bitop {
                 "[`TensorError::ShapeMismatch`] if the shapes are not broadcast-compatible."
             )]
             pub fn $method(&self, rhs: &Tensor) -> Result<Tensor, TensorError> {
-                broadcast_shape(self.shape(), rhs.shape())?;
                 match (self, rhs) {
-                    (Tensor::Bit(a), Tensor::Bit(b)) => Ok(Tensor::Bit((a $op b).into_shared())),
+                    (Tensor::Bit(a), Tensor::Bit(b)) => a.$kernel(b).map(Tensor::Bit),
                     _ => Err(TensorError::DTypeMismatch {
                         op: $op_name,
                         lhs: self.dtype(),
@@ -521,9 +535,9 @@ macro_rules! impl_tensor_bitop {
     };
 }
 
-impl_tensor_bitop!(bitand_tensor, &, "bitand");
-impl_tensor_bitop!(bitor_tensor, |, "bitor");
-impl_tensor_bitop!(bitxor_tensor, ^, "bitxor");
+impl_tensor_bitop!(bitand_tensor, and, "bitand");
+impl_tensor_bitop!(bitor_tensor, or, "bitor");
+impl_tensor_bitop!(bitxor_tensor, xor, "bitxor");
 
 #[cfg(test)]
 mod test {
@@ -531,14 +545,18 @@ mod test {
     use crate::tensor::PrngKind;
     use ndarray::IxDyn;
 
+    /// Return a `Bit` tensor of logical shape `shape` over `values`, taken in row-major order.
+    fn bit(values: &[bool], shape: &[usize]) -> Tensor {
+        Tensor::Bit(BitTensor::from_bools(values.iter().copied(), shape).unwrap())
+    }
+
     #[test]
     fn test_tensor_equality() {
         assert_eq!(Tensor::from([1.0_f64, 2.0]), Tensor::from([1.0_f64, 2.0]));
         assert_ne!(Tensor::from([1.0_f64, 2.0]), Tensor::from([1.0_f64, 3.0]));
 
-        // Bit and U8 share a storage type but are distinct dtypes.
-        let bits = ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u8).into_shared();
-        assert_ne!(Tensor::Bit(bits.clone()), Tensor::U8(bits));
+        // A `Bit` tensor is unequal to the `U8` tensor of the same values.
+        assert_ne!(bit(&[true, true], &[2]), Tensor::from([1_u8, 1]));
     }
 
     // Construction, dtype, shape.
@@ -729,17 +747,16 @@ mod test {
 
     #[test]
     fn test_cast_to_bit_tests_against_zero() {
-        // Any non-zero value becomes 1, so a Bit tensor never holds anything else.
+        // Any non-zero value becomes a true bit.
         let t = Tensor::from([0.0_f64, 0.5, 1.0, 2.5, -3.0]);
-        let Tensor::Bit(bits) = t.cast(DType::Bit) else {
-            panic!("expected Bit tensor")
-        };
-        assert_eq!(bits.as_slice().unwrap(), &[0, 1, 1, 1, 1]);
-
-        let Tensor::Bit(bits) = Tensor::from([0_i32, 7, -7]).cast(DType::Bit) else {
-            panic!("expected Bit tensor")
-        };
-        assert_eq!(bits.as_slice().unwrap(), &[0, 1, 1]);
+        assert_eq!(
+            t.cast(DType::Bit),
+            bit(&[false, true, true, true, true], &[5])
+        );
+        assert_eq!(
+            Tensor::from([0_i32, 7, -7]).cast(DType::Bit),
+            bit(&[false, true, true], &[3])
+        );
     }
 
     #[test]
@@ -762,14 +779,10 @@ mod test {
         assert_eq!(arr.as_slice().unwrap(), &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
 
         // A single element reaches any shape.
-        let Tensor::Bit(arr) =
-            Tensor::Bit(ndarray::ArrayD::from_elem(IxDyn(&[1]), 1u8).into_shared())
-                .broadcast_to(&[2, 2])
-                .unwrap()
-        else {
-            panic!("expected Bit tensor")
-        };
-        assert_eq!(arr.as_slice().unwrap(), &[1, 1, 1, 1]);
+        assert_eq!(
+            bit(&[true], &[1]).broadcast_to(&[2, 2]).unwrap(),
+            bit(&[true; 4], &[2, 2])
+        );
     }
 
     #[test]
@@ -1291,7 +1304,7 @@ mod test {
             DType::C128,
         ];
         let sources = [
-            Tensor::Bit(ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u8).into_shared()),
+            bit(&[true; 2], &[2]),
             Tensor::U8(ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u8).into_shared()),
             Tensor::U16(ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u16).into_shared()),
             Tensor::U32(ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u32).into_shared()),
@@ -1325,9 +1338,8 @@ mod test {
             assert!(approx::abs_diff_eq!(arr[0].im, 2.0_f64, epsilon = 1e-6));
         }
 
-        // Spot-check a numeric value (Bit(1) -> F64 -> 1.0).
-        let bit_to_f64 = Tensor::Bit(ndarray::ArrayD::from_elem(IxDyn(&[2]), 1u8).into_shared())
-            .cast(DType::F64);
+        // Spot-check a numeric value (true -> F64 -> 1.0).
+        let bit_to_f64 = bit(&[true; 2], &[2]).cast(DType::F64);
         if let Tensor::F64(arr) = bit_to_f64 {
             assert_eq!(arr.as_slice().unwrap(), &[1.0_f64, 1.0]);
         } else {
@@ -1401,5 +1413,11 @@ mod test {
     #[should_panic(expected = "cannot cast Key<philox4x32> to Key<philox4x32>")]
     fn test_cast_of_a_key_to_its_own_dtype_panics() {
         let _ = key_tensor(&[3]).cast(DType::Key(PrngKind::Philox4x32));
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot cast U32 to Pauli")]
+    fn test_cast_to_a_pauli_panics() {
+        let _ = Tensor::from([1u32, 2]).cast(DType::Pauli);
     }
 }

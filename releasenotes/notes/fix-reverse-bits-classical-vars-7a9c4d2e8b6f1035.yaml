@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.QuantumCircuit.reverse_bits` dropping classical variables and
+    from the returned circuit.

@@ -10,35 +10,36 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 mod basis_decomposer;
-mod common;
+pub(crate) mod common;
 mod controlled_u_decomposer;
 mod gate_sequence;
 mod weyl_decomposition;
 
-pub use basis_decomposer::{TwoQubitBasisDecomposer, two_qubit_decompose_up_to_diagonal};
-pub use controlled_u_decomposer::{RXXEquivalent, TwoQubitControlledUDecomposer};
+pub use basis_decomposer::{
+    TwoQubitBasisDecomposer, TwoQubitBasisError, TwoQubitUpToDiagonalError,
+    two_qubit_decompose_up_to_diagonal,
+};
+pub use controlled_u_decomposer::{
+    ControlledUDecomposerError, RXXEquivalent, TwoQubitControlledUDecomposer,
+};
 pub use gate_sequence::TwoQubitGateSequence;
-pub use weyl_decomposition::{Specialization, TwoQubitWeylDecomposition};
+pub use weyl_decomposition::{Specialization, TwoQubitWeylDecomposition, WeylDecompositionError};
 
-pub fn two_qubit_decompose(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(weyl_decomposition::_num_basis_gates))?;
-    m.add_wrapped(wrap_pyfunction!(
-        weyl_decomposition::py_decompose_two_qubit_product_gate
-    ))?;
-    m.add_wrapped(wrap_pyfunction!(
-        basis_decomposer::py_two_qubit_decompose_up_to_diagonal
-    ))?;
-    m.add_wrapped(wrap_pyfunction!(common::two_qubit_local_invariants))?;
-    m.add_wrapped(wrap_pyfunction!(common::local_equivalence))?;
-    m.add_wrapped(wrap_pyfunction!(common::py_trace_to_fid))?;
-    m.add_wrapped(wrap_pyfunction!(common::py_ud))?;
-    m.add_wrapped(wrap_pyfunction!(weyl_decomposition::weyl_coordinates))?;
-    m.add_class::<weyl_decomposition::TwoQubitWeylDecomposition>()?;
-    m.add_class::<weyl_decomposition::Specialization>()?;
-    m.add_class::<basis_decomposer::TwoQubitBasisDecomposer>()?;
-    m.add_class::<controlled_u_decomposer::TwoQubitControlledUDecomposer>()?;
-    Ok(())
+#[cfg(feature = "py")]
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod two_qubit_decompose {
+    #[pymodule_export]
+    use super::{
+        basis_decomposer::{TwoQubitBasisDecomposer, py_two_qubit_decompose_up_to_diagonal},
+        common::{local_equivalence, py_trace_to_fid, py_ud, two_qubit_local_invariants},
+        controlled_u_decomposer::TwoQubitControlledUDecomposer,
+        weyl_decomposition::{
+            _num_basis_gates, Specialization, TwoQubitWeylDecomposition,
+            py_decompose_two_qubit_product_gate, weyl_coordinates,
+        },
+    };
 }

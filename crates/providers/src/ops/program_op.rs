@@ -13,6 +13,7 @@
 //! Defines the contract of atomic units within a quantum program.
 
 use crate::tensor::{Tensor, TensorType};
+use dyn_clone::DynClone;
 use std::fmt::Debug;
 
 /// The [`ProgramOp::namespace`] of every op Qiskit defines.
@@ -110,14 +111,8 @@ pub type BoxedOpError = Box<dyn std::error::Error + Send + Sync + 'static>;
 /// An owned [`ErasedProgramOp`].
 pub type BoxedProgramOp = Box<dyn ErasedProgramOp>;
 
-impl Clone for BoxedProgramOp {
-    fn clone(&self) -> Self {
-        self.clone_dyn()
-    }
-}
-
 /// A type-erased [`ProgramOp`].
-pub trait ErasedProgramOp: std::any::Any + Debug + Send + Sync + sealed::Clonable {
+pub trait ErasedProgramOp: std::any::Any + Debug + Send + Sync + DynClone {
     fn name(&self) -> &str;
     fn namespace(&self) -> &str;
     fn full_name(&self) -> String;
@@ -165,6 +160,8 @@ where
     }
 }
 
+dyn_clone::clone_trait_object!(ErasedProgramOp);
+
 impl dyn ErasedProgramOp + 'static {
     /// Downcast a type-erased program op to the concrete op it holds.
     pub fn downcast_ref<O: ProgramOp + 'static>(&self) -> Option<&O> {
@@ -176,33 +173,7 @@ impl ToOwned for dyn ErasedProgramOp {
     type Owned = BoxedProgramOp;
 
     fn to_owned(&self) -> Self::Owned {
-        self.clone_dyn()
-    }
-}
-
-mod sealed {
-    use super::{BoxedProgramOp, ProgramOp};
-
-    /// Copying an op through a trait object.
-    ///
-    /// [`Clone`] is not dyn-compatible, because it returns `Self`. This trait is sealed and blanket
-    /// implemented, so an implementor supplies only `Clone`.
-    #[diagnostic::on_unimplemented(
-        message = "Clone is required to store {Self} in a program function",
-        note = "Consider annotating {Self} with `#[derive(Clone)]`"
-    )]
-    pub trait Clonable {
-        fn clone_dyn(&self) -> BoxedProgramOp;
-    }
-
-    impl<O> Clonable for O
-    where
-        O: ProgramOp + Clone + Send + Sync + 'static,
-        O::Error: std::error::Error + Send + Sync + 'static,
-    {
-        fn clone_dyn(&self) -> BoxedProgramOp {
-            Box::new(self.clone())
-        }
+        dyn_clone::clone_box(self)
     }
 }
 

@@ -48,6 +48,7 @@ workspace = true
 
 [features]
 python = ["qiskit-util/py", "dep:pyo3", "dep:numpy"]
+type_stubs = ["python", "pyo3/experimental-inspect"]
 
 
 [dev-dependencies]

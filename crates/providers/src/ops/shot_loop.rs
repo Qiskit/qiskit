@@ -16,6 +16,7 @@
 use qiskit_circuit::circuit_data::CircuitData;
 use thiserror::Error;
 
+use super::inference::{float, leading_axes};
 use super::{ProgramOp, QISKIT};
 use crate::tensor::{DType, Dim, Tensor, TensorType};
 
@@ -114,12 +115,15 @@ impl ProgramOp for ShotLoop {
         let mut outputs = Vec::with_capacity(self.circuits.len());
         for (index, (circuit, operand)) in self.circuits.iter().zip(inputs).enumerate() {
             let parameters = circuit.num_parameters();
-            let batch =
-                leading_axes(parameters, operand).ok_or_else(|| ShotLoopError::ParameterType {
-                    circuit: index,
-                    parameters,
-                    actual: operand.clone(),
-                })?;
+            let refuse = || ShotLoopError::ParameterType {
+                circuit: index,
+                parameters,
+                actual: operand.clone(),
+            };
+            if !float(operand.dtype) {
+                return Err(refuse());
+            }
+            let batch = leading_axes(&operand.shape, parameters).ok_or_else(refuse)?;
             for register in circuit.cregs() {
                 let mut shape = batch.to_vec();
                 shape.push(Dim::Fixed(self.shots));
@@ -134,15 +138,6 @@ impl ProgramOp for ShotLoop {
     }
     fn eval(&self, _args: &[Tensor]) -> Result<Vec<Tensor>, Self::Error> {
         Err(ShotLoopError::NoBuiltinEval)
-    }
-}
-
-/// Strip out the leading axes, assuming the last axis matches the number of parameters.
-fn leading_axes(parameters: usize, operand: &TensorType) -> Option<&[Dim]> {
-    let float = matches!(operand.dtype, DType::F32 | DType::F64);
-    match operand.shape.split_last() {
-        Some((&Dim::Fixed(values), batch)) if float && values == parameters => Some(batch),
-        _ => None,
     }
 }
 
@@ -395,7 +390,7 @@ mod test {
     #[test]
     fn test_outcomes_are_ordinary_values() {
         let mut function = ProgramFunction::new();
-        let values = function.add_parameter(ty(DType::F64, &[2]));
+        let values = function.add_parameter(ty(DType::F64, &[2])).unwrap();
         let op = ShotLoop::new(vec![circuit(2, &[("c", 3)])], 100).unwrap();
         let bits = function.add_op(op, &[values]).unwrap()[0];
         let mean = function.add_op(Mean::new(0), &[bits]).unwrap()[0];
@@ -413,8 +408,8 @@ mod test {
         .unwrap();
 
         let mut function = ProgramFunction::new();
-        let theta = function.add_parameter(ty(DType::F64, &[2]));
-        let none = function.add_parameter(ty(DType::F64, &[0]));
+        let theta = function.add_parameter(ty(DType::F64, &[2])).unwrap();
+        let none = function.add_parameter(ty(DType::F64, &[0])).unwrap();
         for outcome in function.add_op(op, &[theta, none]).unwrap() {
             function.add_result(outcome).unwrap();
         }

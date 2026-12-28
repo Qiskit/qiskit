@@ -334,7 +334,7 @@ Initialization stage
 --------------------
 
 .. seealso::
-    `Init stage explanation <https://quantum.cloud.ibm.com/docs/guides/transpiler-stages#init-stage>`__
+    `Init stage explanation <https://quantum.cloud.ibm.com/docs/qiskit/transpiler-stages#init-stage>`__
         Higher-level user-facing explanation of the init stage in the IBM Quantum guide.
 
 The ``init`` stage is responsible for high-level, logical optimizations on abstract circuits, and
@@ -391,7 +391,7 @@ Layout stage
     `Layout stage explanation`__
         Higher-level user-facing explanation of the layout stage in the IBM Quantum guide.
 
-__ https://quantum.cloud.ibm.com/docs/guides/transpiler-stages#layout-stage
+__ https://quantum.cloud.ibm.com/docs/qiskit/transpiler-stages#layout-stage
 
 The layout stage is responsible for making an initial mapping between the virtual qubits of the
 input circuit, and the hardware qubits of the target.  This includes expanding the input circuit
@@ -554,7 +554,7 @@ Routing stage
     `Routing stage explanation`__
         Higher-level user-facing explanation of the routing stage in the IBM Quantum guide.
 
-__ https://quantum.cloud.ibm.com/docs/guides/transpiler-stages#routing-stage
+__ https://quantum.cloud.ibm.com/docs/qiskit/transpiler-stages#routing-stage
 
 The routing stage ensures that the virtual connectivity graph of the circuit is compatible with the
 hardware connectivity graph of the target.  In simpler terms, the routing stage makes sure that all
@@ -699,7 +699,7 @@ Translation stage
     `Translation stage explanation`__
         Higher-level user-facing explanation of the translation stage in the IBM Quantum guide.
 
-.. __: https://quantum.cloud.ibm.com/docs/guides/transpiler-stages#translation-stage
+.. __: https://quantum.cloud.ibm.com/docs/qiskit/transpiler-stages#translation-stage
 
 The translation stage is responsible for rewriting all gates in the circuit into ones that are
 supported by the target ISA.  For example, if a ``cx`` is requested on hardware qubits 0 and 1, but
@@ -788,7 +788,7 @@ Optimization stage
     `Optimization stage explanation`__
         Higher-level user-facing explanation of the optimization stage in the IBM Quantum guide.
 
-.. __: https://quantum.cloud.ibm.com/docs/guides/transpiler-stages#optimization-stage
+.. __: https://quantum.cloud.ibm.com/docs/qiskit/transpiler-stages#optimization-stage
 
 The optimization stage is for low-level hardware-aware optimizations.  Unlike :ref:`the init stage
 <transpiler-preset-stage-init>`, the input to this stage is a circuit that is already

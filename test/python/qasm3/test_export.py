@@ -3051,6 +3051,7 @@ class TestQASM3ExporterFailurePaths(QiskitTestCase):
             )
 
 
+@ddt
 class TestQASM3ExporterRust(QiskitTestCase):
     """Tests of the Rust QASM3 exporter."""
 
@@ -3066,6 +3067,26 @@ class TestQASM3ExporterRust(QiskitTestCase):
     def tearDownClass(cls):
         cls._cm.__exit__(None, None, None)
         super().tearDownClass()
+
+    @data(
+        ("2q", "_2q"),
+        ("$12", "__12"),
+        ("$١", "___"),
+        ("a‿b", "_a_b"),
+        ("a\u0301", "_a_"),
+        ("é", "__"),
+        ("pi", "pi_0"),
+        ("π", "π_0"),
+        ("tau", "tau_0"),
+        ("τ", "τ_0"),
+        ("euler", "euler_0"),
+    )
+    def test_register_names_are_escaped(self, case):
+        """The Rust exporter applies the same register naming rules as the Python exporter."""
+        name, expected = case
+        circuit = QuantumCircuit(QuantumRegister(1, name))
+        self.assertIn(f"qubit[1] {expected};", dumps(circuit))
+        self.assertIn(f"qubit[1] {expected};", dumps_experimental(circuit))
 
     def test_registers_as_aliases(self):
         """Test that different types of alias creation and concatenation work."""

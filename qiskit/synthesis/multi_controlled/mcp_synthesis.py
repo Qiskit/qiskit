@@ -16,6 +16,8 @@ from qiskit.circuit.parameterexpression import ParameterValueType
 from qiskit.exceptions import QiskitError
 from qiskit._accelerate.synthesis.multi_controlled import (
     synth_mcp_noaux_sp22 as synth_mcp_noaux_sp22_rs,
+    synth_mcp_noaux_v24 as synth_mcp_noaux_v24_rs,
+    synth_mcp_noaux_default as synth_mcp_noaux_default_rs,
 )
 
 
@@ -26,7 +28,7 @@ def synth_mcp_noaux_v24(num_ctrl_qubits: int, phase: ParameterValueType) -> Quan
     using multi-controlled RZ gates.
 
     The circuit depth is :math:`O(n^2)` and the total number of CX gates used
-    is :math:`8n^2-16n-60` for :math:`n \ge 7` control qubits,
+    is :math:`8n^2-40n+96` for :math:`n \ge 7` control qubits,
     which is worse than :func:`synth_mcp_noaux_sp22` for :math:`n \ge 5`,
     but better for :math:`n \le 4`.
 
@@ -50,10 +52,10 @@ def synth_mcp_noaux_v24(num_ctrl_qubits: int, phase: ParameterValueType) -> Quan
         1 & (k = 1) \\
         6 & (k = 2) \\
         14 & (k = 3) \\
-        8k - 6 & (k \ge 4)
+        8k - 12 & (k \ge 4)
         \end{cases}
 
-      CX gates, which can be derived from the implementation of :func:`synth_mcx_n_dirty_i15`.
+      CX gates, which can be derived from the implementation of :func:`synth_mcx_n_dirty_m15`.
     - Thus, for :math:`1 \le m \le 7`,
 
       .. math::
@@ -65,15 +67,15 @@ def synth_mcp_noaux_v24(num_ctrl_qubits: int, phase: ParameterValueType) -> Quan
         24 & (m = 4) \\
         40 & (m = 5) \\
         56 & (m = 6) \\
-        80 & (m = 7)
+        68 & (m = 7)
         \end{cases}
 
       and for :math:`m \ge 8`,
 
       .. math::
 
-        N(m) = 2 \left( 8 \left\lceil \frac{m}{2} \right\rceil - 6 \right)
-        + 2 \left( 8 \left\lfloor \frac{m}{2} \right\rfloor - 6 \right) = 16m-24
+        N(m) = 2 \left( 8 \left\lceil \frac{m}{2} \right\rceil - 12 \right)
+        + 2 \left( 8 \left\lfloor \frac{m}{2} \right\rfloor - 12 \right) = 16m-48
 
     - Multi-controlled phase gates can be synthesized by applying :math:`m`-controlled RZ gates for
       :math:`m = 1, 2, \ldots, n`, where :math:`n` is the number of control qubits [1].
@@ -82,8 +84,8 @@ def synth_mcp_noaux_v24(num_ctrl_qubits: int, phase: ParameterValueType) -> Quan
 
       .. math::
 
-        \sum_{m=1}^{n} N(m) = 2 + 4 + 14 + 24 + 40 + 56 + 80 + \sum_{m=8}^{n} (16m-24)
-        = 8n^2 - 16n - 60.
+        \sum_{m=1}^{n} N(m) = 2 + 4 + 14 + 24 + 40 + 56 + 68 + \sum_{m=8}^{n} (16m-48)
+        = 8n^2 - 40n + 96.
 
     Args:
         num_ctrl_qubits: The number of control qubits.
@@ -101,27 +103,11 @@ def synth_mcp_noaux_v24(num_ctrl_qubits: int, phase: ParameterValueType) -> Quan
         IEEE TCAD 43(3) (2024), `arXiv:2302.06377 <https://arxiv.org/abs/2302.06377>`__.
 
     """
-    qc = QuantumCircuit(num_ctrl_qubits + 1)
-
     if num_ctrl_qubits < 0:
         raise QiskitError(
             "synth_mcp_noaux_v24 cannot be called with a negative number of control qubits."
         )
-    elif num_ctrl_qubits == 0:
-        qc.p(phase, 0)
-    elif num_ctrl_qubits == 1:
-        qc.cp(phase, 0, 1)
-    else:
-        q_controls = list(range(num_ctrl_qubits))
-        q_target = num_ctrl_qubits
-        new_target = q_target
-        for k in range(num_ctrl_qubits):
-            # Note: it's better *not* to run transpile recursively
-            qc.mcrz(phase / (2**k), q_controls, new_target, use_basis_gates=False)
-            new_target = q_controls.pop()
-        qc.p(phase / (2**num_ctrl_qubits), new_target)
-
-    return qc
+    return QuantumCircuit._from_circuit_data(synth_mcp_noaux_v24_rs(num_ctrl_qubits, phase))
 
 
 def synth_mcp_noaux_sp22(num_ctrl_qubits: int, phase: ParameterValueType) -> QuantumCircuit:
@@ -194,19 +180,8 @@ def synth_mcp_noaux_default(num_ctrl_qubits: int, phase: ParameterValueType) -> 
     Raises:
         QiskitError: If the number of control qubits is negative.
     """
-    qc = QuantumCircuit(num_ctrl_qubits + 1)
-
     if num_ctrl_qubits < 0:
         raise QiskitError(
             "synth_mcp_noaux_default cannot be called with a negative number of control qubits."
         )
-    elif num_ctrl_qubits == 0:
-        qc.p(phase, 0)
-    elif num_ctrl_qubits == 1:
-        qc.cp(phase, 0, 1)
-    elif num_ctrl_qubits <= 4:
-        qc = synth_mcp_noaux_v24(num_ctrl_qubits, phase)
-    else:
-        qc = synth_mcp_noaux_sp22(num_ctrl_qubits, phase)
-
-    return qc
+    return QuantumCircuit._from_circuit_data(synth_mcp_noaux_default_rs(num_ctrl_qubits, phase))
