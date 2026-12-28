@@ -14,36 +14,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  config:
+    name: Configure
+    uses: ./.github/workflows/config.yml
+
   nightly-linux:
+    needs: config
     if: ${{ github.repository_owner == 'Qiskit'}}
     uses: ./.github/workflows/test-linux.yml
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        runner: ["ubuntu-latest", "ubuntu-24.04-arm"]
+        runner:
+          - ${{ needs.config.outputs.runner-linux-x86_64 }}
+          - ${{ needs.config.outputs.runner-linux-arm64 }}
     with:
       python-version: ${{ matrix.python-version }}
       install-optionals: true
       runner: ${{ matrix.runner }}
   nightly-mac:
+    needs: config
     if: ${{ github.repository_owner == 'Qiskit'}}
     uses: ./.github/workflows/test-mac.yml
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        runner: ["macos-14"]
+        runner:
+          - ${{ needs.config.outputs.runner-macos-arm64 }}
 
     with:
       python-version: ${{ matrix.python-version }}
       install-optionals: true
       runner: ${{ matrix.runner }}
   nightly-windows:
+    needs: config
     if: ${{ github.repository_owner == 'Qiskit'}}
     uses: ./.github/workflows/test-windows.yml
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        runner: ["windows-latest"]
+        runner:
+          - ${{ needs.config.outputs.runner-windows-x86_64 }}
     with:
       python-version: ${{ matrix.python-version }}
       install-optionals: true
@@ -52,7 +63,7 @@ jobs:
     name: Create comment on failed test run
     if: ${{ github.repository_owner == 'Qiskit' && failure() }}
     runs-on: ubuntu-latest
-    needs: [nightly-linux, nightly-mac, nightly-linux]
+    needs: [nightly-linux, nightly-mac, nightly-windows]
     steps:
       - name: "Create comment on failed test run"
         run: gh issue comment "$NUMBER" --body "$BODY"
@@ -61,6 +72,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           NUMBER: 7864
           BODY: >
-            Randomized tests failed at commit ${{ github.sha }}.
+            Nightly tests failed at commit ${{ github.sha }}.
 
             _Logs_: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
