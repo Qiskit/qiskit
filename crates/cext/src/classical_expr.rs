@@ -1901,75 +1901,6 @@ pub unsafe extern "C" fn qk_expr_copy(expr: *const Expr) -> *mut Expr {
     Box::into_raw(Box::new(expr.clone()))
 }
 
-#[cfg(test)]
-mod test {
-    use super::*;
-    use qiskit_circuit::classical::{expr::Var, types::Type};
-    use std::ptr;
-    use uuid::Uuid;
-
-    #[test]
-    fn test_expression_ownership() {
-        // Let Miri test that the compound expression builders take ownership of
-        // their expression operands.
-
-        let var = Var::Standalone {
-            uuid: Uuid::new_v4().as_u128(),
-            name: "v".to_owned(),
-            ty: Type::Uint(1),
-        };
-        let value = Value::Uint {
-            raw: BigUint::from(0u32),
-            ty: Type::Uint(1),
-        };
-
-        let expr_root = unsafe {
-            let lhs = qk_expr_new_unary(
-                CUnaryOpType::LogicNot,
-                qk_expr_new_cast(
-                    qk_expr_from_var(ptr::from_ref(&var)),
-                    CExprTypeInfo {
-                        ty: CExprType::Bool,
-                        width: 0,
-                    },
-                    false,
-                    false,
-                ),
-                CExprTypeInfo {
-                    ty: CExprType::Bool,
-                    width: 0,
-                },
-                false,
-            );
-
-            let rhs = qk_expr_new_index(
-                qk_expr_from_var(ptr::from_ref(&var)),
-                qk_expr_from_value(ptr::from_ref(&value)),
-                CExprTypeInfo {
-                    ty: CExprType::Uint,
-                    width: 1,
-                },
-                false,
-            );
-
-            qk_expr_new_binary(
-                CBinaryOpType::Equal,
-                lhs,
-                rhs,
-                CExprTypeInfo {
-                    ty: CExprType::Uint,
-                    width: 1,
-                },
-                false,
-            )
-        };
-
-        unsafe {
-            qk_expr_free(expr_root);
-        }
-    }
-}
-
 //////////////////////////////////////////////////////////////////
 // The functions below are used in the C testing, to generate   //
 // various objects for testing the C API. These functions       //
@@ -2263,4 +2194,73 @@ pub unsafe extern "C" fn inner_expr_free(expr: *mut Expr) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn inner_value_free(value: *mut Value) {
     drop(unsafe { Box::from_raw(value) })
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use qiskit_circuit::classical::{expr::Var, types::Type};
+    use std::ptr;
+    use uuid::Uuid;
+
+    #[test]
+    fn test_expression_ownership() {
+        // Let Miri test that the compound expression builders take ownership of
+        // their expression operands.
+
+        let var = Var::Standalone {
+            uuid: Uuid::new_v4().as_u128(),
+            name: "v".to_owned(),
+            ty: Type::Uint(1),
+        };
+        let value = Value::Uint {
+            raw: BigUint::from(0u32),
+            ty: Type::Uint(1),
+        };
+
+        let expr_root = unsafe {
+            let lhs = qk_expr_new_unary(
+                CUnaryOpType::LogicNot,
+                qk_expr_new_cast(
+                    qk_expr_from_var(ptr::from_ref(&var)),
+                    CExprTypeInfo {
+                        ty: CExprType::Bool,
+                        width: 0,
+                    },
+                    false,
+                    false,
+                ),
+                CExprTypeInfo {
+                    ty: CExprType::Bool,
+                    width: 0,
+                },
+                false,
+            );
+
+            let rhs = qk_expr_new_index(
+                qk_expr_from_var(ptr::from_ref(&var)),
+                qk_expr_from_value(ptr::from_ref(&value)),
+                CExprTypeInfo {
+                    ty: CExprType::Uint,
+                    width: 1,
+                },
+                false,
+            );
+
+            qk_expr_new_binary(
+                CBinaryOpType::Equal,
+                lhs,
+                rhs,
+                CExprTypeInfo {
+                    ty: CExprType::Uint,
+                    width: 1,
+                },
+                false,
+            )
+        };
+
+        unsafe {
+            qk_expr_free(expr_root);
+        }
+    }
 }
