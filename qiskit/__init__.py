@@ -127,6 +127,7 @@ sys.modules["qiskit._accelerate.synthesis.mcg_up_to_diagonal"] = (
     _accelerate.synthesis.mcg_up_to_diagonal
 )
 sys.modules["qiskit._accelerate.synthesis.diagonal"] = _accelerate.synthesis.diagonal
+sys.modules["qiskit._accelerate.synthesis.stabilizer"] = _accelerate.synthesis.stabilizer
 sys.modules["qiskit._accelerate.split_2q_unitaries"] = _accelerate.split_2q_unitaries
 sys.modules["qiskit._accelerate.gate_direction"] = _accelerate.gate_direction
 sys.modules["qiskit._accelerate.instruction_duration_check"] = (

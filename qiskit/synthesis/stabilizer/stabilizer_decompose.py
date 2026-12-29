@@ -30,6 +30,9 @@ from qiskit.synthesis.clifford.clifford_decompose_layers import (
     _create_graph_state,
     _decompose_graph_state,
 )
+from qiskit._accelerate.synthesis.stabilizer import (
+    synth_stabilizer_layers as _synth_stabilizer_layers_rs,
+)
 
 
 def synth_stabilizer_layers(
@@ -85,6 +88,34 @@ def synth_stabilizer_layers(
 
     cliff = stab.clifford
     num_qubits = cliff.num_qubits
+    qubit_list = list(range(num_qubits))
+    layeredCircuit = QuantumCircuit(num_qubits)
+
+    if cz_synth_func is _default_cz_synth_func or cz_synth_func is synth_cz_depth_line_mr:
+        use_lnn_cz = cz_synth_func is synth_cz_depth_line_mr
+        h2_data, s1_data, cz_data, h1_data, pauli_data = _synth_stabilizer_layers_rs(
+            cliff.tableau.astype(bool, copy=False),
+            use_lnn_cz,
+            cz_func_reverse_qubits,
+            validate,
+        )
+        h2_circ = QuantumCircuit._from_circuit_data(h2_data, legacy_qubits=True, name="H2")
+        s1_circ = QuantumCircuit._from_circuit_data(s1_data, legacy_qubits=True, name="S1")
+        cz_circ = (
+            QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True)
+            if use_lnn_cz
+            else QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True, name="CZ")
+        )
+        h1_circ = QuantumCircuit._from_circuit_data(h1_data, legacy_qubits=True, name="H1")
+        pauli_circ = QuantumCircuit._from_circuit_data(
+            pauli_data, legacy_qubits=True, name="Pauli"
+        )
+        layeredCircuit.append(h2_circ, qubit_list, copy=False)
+        layeredCircuit.append(s1_circ, qubit_list, copy=False)
+        layeredCircuit.append(cz_circ, qubit_list, copy=False)
+        layeredCircuit.append(h1_circ, qubit_list, copy=False)
+        layeredCircuit.append(pauli_circ, qubit_list, copy=False)
+        return layeredCircuit
 
     if cz_func_reverse_qubits:
         cliff0 = _reverse_clifford(cliff)
@@ -96,9 +127,6 @@ def synth_stabilizer_layers(
     H2_circ, CZ1_circ, S1_circ, _ = _decompose_graph_state(
         cliff1, validate=validate, cz_synth_func=cz_synth_func
     )
-
-    qubit_list = list(range(num_qubits))
-    layeredCircuit = QuantumCircuit(num_qubits)
 
     layeredCircuit.append(H2_circ, qubit_list)
     layeredCircuit.append(S1_circ, qubit_list)
