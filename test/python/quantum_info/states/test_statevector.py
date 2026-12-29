@@ -27,7 +27,7 @@ from qiskit.circuit.library import HGate, QFTGate, GlobalPhaseGate, DiagonalGate
 from qiskit.providers.basic_provider import BasicSimulator
 from qiskit.utils import optionals
 from qiskit.quantum_info.random import random_unitary, random_statevector, random_pauli
-from qiskit.quantum_info.states import Statevector
+from qiskit.quantum_info.states import DensityMatrix, Statevector
 from qiskit.quantum_info.operators.operator import Operator
 from qiskit.quantum_info.operators.symplectic import Pauli, SparsePauliOp
 from qiskit.quantum_info.operators.predicates import matrix_equal
@@ -520,6 +520,33 @@ class TestStatevector(QiskitTestCase):
             target_op = np.kron(op.data, target_op)
         target = Statevector(np.dot(target_op, init), dims)
         self.assertEqual(state, target)
+
+    def test_evolve_dimension_changing_operator(self):
+        """Test evolve with an operator that changes subsystem dimensions."""
+        state = Statevector.from_int(1, dims=(2, 3))
+        op = Operator(
+            np.eye(6)[:, [0, 2, 4, 1, 3, 5]],
+            input_dims=(3, 2),
+            output_dims=(2, 3),
+        )
+        evolved_sv = state.evolve(op, qargs=[1, 0])
+        evolved_dm = DensityMatrix(state).evolve(op, qargs=[1, 0])
+        self.assertEqual(evolved_sv.dims(), (3, 2))
+        self.assertEqual(evolved_sv.dims(), evolved_dm.dims())
+        assert_allclose(evolved_sv.probabilities(), evolved_dm.probabilities())
+        self.assertEqual(int(np.argmax(evolved_sv.probabilities())), 3)
+
+        # Also verify non-square subsystem evolution matches DensityMatrix.
+        isometry = Operator(np.array([[1, 0], [0, 1], [0, 0]]), input_dims=(2,), output_dims=(3,))
+        sv_iso = Statevector.from_int(1, dims=(2, 2))
+        self.assertEqual(
+            sv_iso.evolve(isometry, qargs=[0]).dims(),
+            DensityMatrix(sv_iso).evolve(isometry, qargs=[0]).dims(),
+        )
+        assert_allclose(
+            sv_iso.evolve(isometry, qargs=[0]).probabilities(),
+            DensityMatrix(sv_iso).evolve(isometry, qargs=[0]).probabilities(),
+        )
 
     def test_evolve_global_phase(self):
         """Test evolve circuit with global phase."""
