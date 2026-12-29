@@ -371,10 +371,10 @@ impl TokenStream {
         }
     }
 
-    /// Create a [TokenStream] from a string containing the OpenQASM 2 program.
-    pub fn from_string(string: String, strict: bool) -> Self {
+    /// Create a [TokenStream] from bytes containing the OpenQASM 2 program.
+    pub fn from_bytes(program: Box<[u8]>, strict: bool) -> Self {
         TokenStream::new(
-            Box::new(std::io::Cursor::new(string)),
+            Box::new(std::io::Cursor::new(program)),
             "<input>".into(),
             strict,
         )

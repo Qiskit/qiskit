@@ -601,8 +601,8 @@ def loads(
     """
     custom_instructions = list(custom_instructions)
     return _parse.from_bytecode(
-        _qasm2.bytecode_from_string(
-            string,
+        _qasm2.bytecode_from_bytes(
+            string.encode("utf-8"),
             [_normalize_path(path) for path in include_path],
             [
                 _qasm2.CustomInstruction(x.name, x.num_params, x.num_qubits, x.builtin)
