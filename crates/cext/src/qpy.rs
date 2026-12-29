@@ -475,26 +475,29 @@ pub unsafe extern "C" fn qk_qpy_load_buffer(
 ///
 /// # Safety
 /// ``circuits`` must either be null, or valid aligned pointer to a `QkQpyLoadedCircuits`
-/// object with the `.data` field populated with an array of `QkCircuit` pointers as populated
-/// by `qk_qpy_load_file` or `qk_qpy_load_buffer`. Otherwise the behavior of this function is
-/// undefined.
+/// object with the `.data` field either null (e.g. zero-initialized or already cleared) or
+/// populated with an array of `QkCircuit` pointers as populated by `qk_qpy_load_file` or
+/// `qk_qpy_load_buffer`. Otherwise the behavior of this function is undefined.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_qpy_loaded_circuits_clear(circuits: *mut QpyLoadedCircuits) {
     if !circuits.is_null() {
         // SAFETY: Per the documentation the pointer must be a valid pointer to a QpyLoadedCircuits
-        // object
+        // object.
         let circuits = unsafe { &mut *circuits };
-        // SAFETY: Per the documentation the QpyLoadCircuits object must have a valid circuits
-        let circuit_array: Box<[*mut CircuitData]> = unsafe {
-            Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                circuits.data,
-                circuits.len,
-            ))
-        };
-        for circuit in circuit_array.into_iter() {
-            if !circuit.is_null() {
-                // SAFETY: per the QPY documentation each pointer was allocated by a QPY load function.
-                unsafe { drop(Box::from_raw(circuit)) };
+        if !circuits.data.is_null() {
+            // SAFETY: Per the documentation, a non-null `circuits.data` came from `Box::into_raw`
+            // in `qk_qpy_load_file` or `qk_qpy_load_buffer` with length `circuits.len`.
+            let circuit_array: Box<[*mut CircuitData]> = unsafe {
+                Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                    circuits.data,
+                    circuits.len,
+                ))
+            };
+            for circuit in circuit_array.into_iter() {
+                if !circuit.is_null() {
+                    // SAFETY: per the QPY documentation each pointer was allocated by a QPY load function.
+                    unsafe { drop(Box::from_raw(circuit)) };
+                }
             }
         }
         circuits.data = std::ptr::null_mut();
@@ -521,5 +524,49 @@ pub unsafe extern "C" fn qk_qpy_free_buffer(buffer: *mut u8, size: usize) {
                 size,
             )));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_loaded_circuits_clear_null_and_idempotent() {
+        // Calling with a null pointer must be a no-op.
+        unsafe { qk_qpy_loaded_circuits_clear(std::ptr::null_mut()) };
+
+        // Calling on a zero-initialized struct (null `data`) must not pass null to `Box::from_raw`.
+        let mut zeroed = QpyLoadedCircuits {
+            data: std::ptr::null_mut(),
+            len: 0,
+        };
+        unsafe { qk_qpy_loaded_circuits_clear(&mut zeroed) };
+        assert!(zeroed.data.is_null());
+        assert_eq!(zeroed.len, 0);
+
+        // Calling twice on a populated struct must free once and be idempotent on the second call.
+        let boxed: Box<[*mut CircuitData]> = Box::new([std::ptr::null_mut()]);
+        let len = boxed.len();
+        let mut loaded = QpyLoadedCircuits {
+            data: Box::into_raw(boxed) as *mut *mut CircuitData,
+            len,
+        };
+        unsafe { qk_qpy_loaded_circuits_clear(&mut loaded) };
+        assert!(loaded.data.is_null());
+        assert_eq!(loaded.len, 0);
+        unsafe { qk_qpy_loaded_circuits_clear(&mut loaded) };
+        assert!(loaded.data.is_null());
+        assert_eq!(loaded.len, 0);
+
+        // Calling on an empty boxed slice (non-null dangling pointer, len 0) must also be safe.
+        let empty: Box<[*mut CircuitData]> = Box::new([]);
+        let mut loaded_empty = QpyLoadedCircuits {
+            data: Box::into_raw(empty) as *mut *mut CircuitData,
+            len: 0,
+        };
+        unsafe { qk_qpy_loaded_circuits_clear(&mut loaded_empty) };
+        assert!(loaded_empty.data.is_null());
+        assert_eq!(loaded_empty.len, 0);
     }
 }
