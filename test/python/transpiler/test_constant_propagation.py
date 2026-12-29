@@ -113,7 +113,8 @@ def random_circuit(rng, num_qubits, num_gates):
     others = [
         name
         for name, gate in get_standard_gate_name_mapping().items()
-        if getattr(gate, "_standard_gate", None) is not None and 1 <= gate.num_qubits <= min(num_qubits, 3)
+        if getattr(gate, "_standard_gate", None) is not None
+        and 1 <= gate.num_qubits <= min(num_qubits, 3)
     ]
     special_angles = [0.0, np.pi / 2, np.pi, -np.pi / 2, np.pi / 4]
     circuit = QuantumCircuit(num_qubits)
