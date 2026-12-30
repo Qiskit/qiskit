@@ -78,228 +78,52 @@ pub fn gauss_elimination_with_perm_inner(
     if let Some(ncols_val) = ncols {
         n = usize::min(n, ncols_val); // no. of active columns
     }
+    let full = full_elim == Some(true);
     let mut perm: Vec<usize> = Vec::from_iter(0..m);
 
     let mut r = 0; // current rank
-    let k = 0; // current pivot column
-    let mut new_k = 0;
+    let mut k = 0; // current pivot column search start
     while (r < m) && (k < n) {
-        let mut is_non_zero = false;
-        let mut new_r = r;
-        for j in k..n {
-            new_k = k;
+        let mut pivot = None;
+        'outer: for j in k..n {
             for i in r..m {
                 if mat[(i, j)] {
-                    is_non_zero = true;
-                    new_k = j;
-                    new_r = i;
-                    break;
+                    pivot = Some((i, j));
+                    break 'outer;
                 }
             }
-            if is_non_zero {
-                break;
-            }
         }
-        if !is_non_zero {
+        let Some((new_r, new_k)) = pivot else {
             return perm; // A is in the canonical form
-        }
+        };
 
         if new_r != r {
-            let temp_r = mat.slice_mut(s![r, ..]).to_owned();
-            let temp_new_r = mat.slice_mut(s![new_r, ..]).to_owned();
-            mat.slice_mut(s![r, ..]).assign(&temp_new_r);
-            mat.slice_mut(s![new_r, ..]).assign(&temp_r);
+            let (mut row_r, mut row_new_r) = mat.multi_slice_mut((s![r, ..], s![new_r, ..]));
+            azip!((a in &mut row_r, b in &mut row_new_r) std::mem::swap(a, b));
             perm.swap(r, new_r);
         }
 
-        // Copy source row to avoid trying multiple borrows at once
-        let row0 = mat.row(r).to_owned();
-        mat.axis_iter_mut(Axis(0))
-            .enumerate()
-            .filter(|(i, row)| {
-                (full_elim == Some(true) && (*i < r) && row[new_k])
-                    || (*i > r && *i < m && row[new_k])
-            })
-            .for_each(|(_i, mut row)| {
-                row.zip_mut_with(&row0, |x, &y| *x ^= y);
-            });
+        if full && r > 0 {
+            let (mut top, pivot_row) = mat.multi_slice_mut((s![0..r, ..], s![r, ..]));
+            for mut row in top.axis_iter_mut(Axis(0)) {
+                if row[new_k] {
+                    row.zip_mut_with(&pivot_row, |x, &y| *x ^= y);
+                }
+            }
+        }
+        if r + 1 < m {
+            let (pivot_row, mut below) = mat.multi_slice_mut((s![r, ..], s![r + 1..m, ..]));
+            for mut row in below.axis_iter_mut(Axis(0)) {
+                if row[new_k] {
+                    row.zip_mut_with(&pivot_row, |x, &y| *x ^= y);
+                }
+            }
+        }
 
         r += 1;
+        k = new_k + 1;
     }
     perm
-}
-
-/// Compact 64-bit word-packed binary matrix over GF(2).
-///
-/// Compared to [`gauss_elimination_with_perm_inner`], which operates on
-/// `ArrayViewMut2<bool>` (one byte per bit with per-row heap allocations),
-/// `BitMatrix` packs 64 entries per `u64` word for word-level row swaps and
-/// XOR eliminations with zero per-row allocations. Its
-/// [`BitMatrix::gauss_elimination_with_perm`] method follows the exact same
-/// column-major pivot selection order and produces the exact same canonical
-/// form and row permutation as [`gauss_elimination_with_perm_inner`], while
-/// advancing the pivot column search past already-zeroed columns and returning
-/// `(rank, perm)` directly.
-pub struct BitMatrix {
-    nrows: usize,
-    ncols: usize,
-    words_per_row: usize,
-    data: Vec<u64>,
-}
-
-impl BitMatrix {
-    /// Create a zero-initialized `nrows x ncols` bit-packed binary matrix.
-    pub fn new(nrows: usize, ncols: usize) -> Self {
-        let words_per_row = ncols.div_ceil(64);
-        Self {
-            nrows,
-            ncols,
-            words_per_row,
-            data: vec![0u64; nrows * words_per_row],
-        }
-    }
-
-    /// Construct a `BitMatrix` from a 2D boolean `ndarray` view.
-    pub fn from_array_view(mat: ArrayView2<bool>) -> Self {
-        let (nrows, ncols) = (mat.nrows(), mat.ncols());
-        let mut bm = Self::new(nrows, ncols);
-        for i in 0..nrows {
-            for j in 0..ncols {
-                if mat[[i, j]] {
-                    bm.set(i, j);
-                }
-            }
-        }
-        bm
-    }
-
-    /// Convert a column slice `[col_start..col_start + out_ncols]` into an `Array2<bool>`.
-    pub fn slice_cols_to_array2(&self, col_start: usize, out_ncols: usize) -> Array2<bool> {
-        debug_assert!(col_start + out_ncols <= self.ncols);
-        let mut out = Array2::from_elem((self.nrows, out_ncols), false);
-        for i in 0..self.nrows {
-            for j in 0..out_ncols {
-                if self.get(i, col_start + j) {
-                    out[[i, j]] = true;
-                }
-            }
-        }
-        out
-    }
-
-    #[inline]
-    pub fn get(&self, r: usize, c: usize) -> bool {
-        (self.data[r * self.words_per_row + (c >> 6)] >> (c & 63)) & 1 != 0
-    }
-
-    #[inline]
-    pub fn set(&mut self, r: usize, c: usize) {
-        self.data[r * self.words_per_row + (c >> 6)] |= 1u64 << (c & 63);
-    }
-
-    #[inline]
-    pub fn swap_rows(&mut self, r1: usize, r2: usize) {
-        if r1 == r2 {
-            return;
-        }
-        let w = self.words_per_row;
-        let off1 = r1 * w;
-        let off2 = r2 * w;
-        for k in 0..w {
-            self.data.swap(off1 + k, off2 + k);
-        }
-    }
-
-    #[inline]
-    pub fn xor_row_into(&mut self, src: usize, dst: usize) {
-        debug_assert_ne!(src, dst);
-        let w = self.words_per_row;
-        let src_off = src * w;
-        let dst_off = dst * w;
-        for k in 0..w {
-            self.data[dst_off + k] ^= self.data[src_off + k];
-        }
-    }
-
-    /// Gaussian elimination over GF(2) matching [`gauss_elimination_with_perm_inner`]'s
-    /// exact column-major pivot selection order.
-    ///
-    /// If `ncols` is `Some(k)`, elimination is restricted to the first `min(self.ncols, k)`
-    /// columns while applying row operations across all columns.
-    /// If `full_elim` is `true`, entries both above and below each pivot are eliminated.
-    ///
-    /// Returns `(rank, perm)` where `perm[0..rank]` are the indices of linearly
-    /// independent rows in the original matrix.
-    pub fn gauss_elimination_with_perm(
-        &mut self,
-        ncols: Option<usize>,
-        full_elim: bool,
-    ) -> (usize, Vec<usize>) {
-        let m = self.nrows;
-        let n = match ncols {
-            Some(k) => usize::min(self.ncols, k),
-            None => self.ncols,
-        };
-        let mut perm: Vec<usize> = (0..m).collect();
-        let mut r = 0usize;
-        let mut start_col = 0usize;
-
-        while r < m && start_col < n {
-            let mut pivot = None;
-            'outer: for j in start_col..n {
-                for i in r..m {
-                    if self.get(i, j) {
-                        pivot = Some((i, j));
-                        break 'outer;
-                    }
-                }
-            }
-            let Some((new_r, new_k)) = pivot else {
-                break;
-            };
-            if new_r != r {
-                self.swap_rows(r, new_r);
-                perm.swap(r, new_r);
-            }
-            if full_elim {
-                for i in 0..r {
-                    if self.get(i, new_k) {
-                        self.xor_row_into(r, i);
-                    }
-                }
-            }
-            for i in (r + 1)..m {
-                if self.get(i, new_k) {
-                    self.xor_row_into(r, i);
-                }
-            }
-            r += 1;
-            start_col = new_k + 1;
-        }
-        (r, perm)
-    }
-
-    /// In-place Gauss-Jordan elimination on an augmented matrix `[A | B]` of shape
-    /// `(n, n + rhs_cols)`, transforming `[A | B] -> [I | A^{-1} B]`.
-    ///
-    /// Returns `Err` if the leading `n x n` block `A` is singular.
-    pub fn solve_left_inverse_product(&mut self) -> Result<(), String> {
-        let n = self.nrows;
-        debug_assert!(self.ncols >= n);
-        for j in 0..n {
-            let pivot = (j..n).find(|&i| self.get(i, j));
-            let Some(p) = pivot else {
-                return Err("The matrix is not invertible.".to_string());
-            };
-            self.swap_rows(j, p);
-            for i in 0..n {
-                if i != j && self.get(i, j) {
-                    self.xor_row_into(j, i);
-                }
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Given a boolean matrix A after Gaussian elimination, computes its rank
@@ -440,7 +264,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_bit_matrix_gauss_elimination_matches_inner() {
+    fn test_gauss_elimination_with_perm_inner_canonical_form() {
         let mut rng = Pcg64Mcg::seed_from_u64(12345);
         for &(m, n, ncols, full_elim) in &[
             (4, 4, None, false),
@@ -451,25 +275,43 @@ mod tests {
             (17, 34, Some(17), false),
             (70, 140, Some(70), false),
         ] {
-            let mat = Array2::from_shape_fn((m, n), |_| rng.random_bool(0.5));
-            let mut mat_inner = mat.clone();
-            let perm_inner =
-                gauss_elimination_with_perm_inner(mat_inner.view_mut(), ncols, Some(full_elim));
+            let orig = Array2::from_shape_fn((m, n), |_| rng.random_bool(0.5));
+            let mut mat = orig.clone();
+            let perm = gauss_elimination_with_perm_inner(mat.view_mut(), ncols, Some(full_elim));
             let active = ncols.unwrap_or(n);
-            let rank_inner = compute_rank_after_gauss_elim_inner(mat_inner.slice(s![.., 0..active]));
+            let rank = compute_rank_after_gauss_elim_inner(mat.slice(s![.., 0..active]));
 
-            let mut bm = BitMatrix::from_array_view(mat.view());
-            let (rank_bm, perm_bm) = bm.gauss_elimination_with_perm(ncols, full_elim);
-            let mat_bm = bm.slice_cols_to_array2(0, n);
-
-            assert_eq!(rank_bm, rank_inner);
-            assert_eq!(perm_bm, perm_inner);
-            assert_eq!(mat_bm, mat_inner);
+            // Pivot columns must be strictly increasing, zero below (and above if full_elim)
+            let mut prev_col = None;
+            for r in 0..rank {
+                let pivot_col = (0..active)
+                    .find(|&c| mat[[r, c]])
+                    .expect("non-zero row must have pivot in active columns");
+                if let Some(pc) = prev_col {
+                    assert!(pivot_col > pc);
+                }
+                prev_col = Some(pivot_col);
+                for i in (r + 1)..m {
+                    assert!(!mat[[i, pivot_col]]);
+                }
+                if full_elim {
+                    for i in 0..r {
+                        assert!(!mat[[i, pivot_col]]);
+                    }
+                }
+            }
+            for r in rank..m {
+                assert!((0..active).all(|c| !mat[[r, c]]));
+            }
+            // perm must be a valid permutation of 0..m
+            let mut sorted_perm = perm.clone();
+            sorted_perm.sort_unstable();
+            assert_eq!(sorted_perm, (0..m).collect::<Vec<_>>());
         }
     }
 
     #[test]
-    fn test_bit_matrix_solve_left_inverse_product() {
+    fn test_gauss_elimination_left_inverse_product() {
         let mut rng = Pcg64Mcg::seed_from_u64(67890);
         for n in [1usize, 4, 16, 65] {
             let a = random_invertible_binary_matrix_inner(n, Some(42 + n as u64));
@@ -478,19 +320,13 @@ mod tests {
             let a_inv = calc_inverse_matrix_inner(a.view(), false).unwrap();
             let expected = binary_matmul_inner(a_inv.view(), b.view()).unwrap();
 
-            let mut aug = BitMatrix::new(n, 2 * n);
-            for i in 0..n {
-                for j in 0..n {
-                    if a[[i, j]] {
-                        aug.set(i, j);
-                    }
-                    if b[[i, j]] {
-                        aug.set(i, n + j);
-                    }
-                }
-            }
-            aug.solve_left_inverse_product().unwrap();
-            let actual = aug.slice_cols_to_array2(n, n);
+            let mut aug = concatenate(Axis(1), &[a.view(), b.view()]).unwrap();
+            gauss_elimination_with_perm_inner(aug.view_mut(), Some(n), Some(true));
+            assert_eq!(
+                compute_rank_after_gauss_elim_inner(aug.slice(s![.., 0..n])),
+                n
+            );
+            let actual = aug.slice(s![.., n..2 * n]).to_owned();
             assert_eq!(actual, expected);
         }
     }

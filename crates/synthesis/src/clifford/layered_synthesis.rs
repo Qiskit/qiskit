@@ -10,30 +10,35 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-//! Circuit synthesis for stabilizer states into layers, along with shared
-//! internal layer-synthesis building blocks (`reverse_clifford`,
-//! `create_graph_state`, `decompose_graph_state`, `default_cz_synth`,
-//! `calc_pauli_diff_from_phase`, and `calc_pauli_diff_stabilizer`) designed
-//! for reuse by layered Clifford synthesis (`synth_clifford_layers` and
-//! `synth_clifford_depth_lnn`).
+//! Layered synthesis building blocks for Clifford operators and stabilizer states.
 //!
-//! Implements Lemma 8 of S. Bravyi and D. Maslov,
+//! Stabilizer layered synthesis (`synth_stabilizer_layers` and `synth_stabilizer_depth_lnn`)
+//! is a partial Clifford layered synthesis implementing Lemma 8 of S. Bravyi and D. Maslov,
 //! *Hadamard-free circuits expose the structure of the Clifford group*,
-//! <https://arxiv.org/abs/2003.09412>, decomposing an `n`-qubit stabilizer state
-//! into five layers: `H2 -> S1 -> CZ -> H1 -> Pauli`.
+//! <https://arxiv.org/abs/2003.09412>, decomposing an `n`-qubit stabilizer state into five
+//! layers: `H2 -> S1 -> CZ -> H1 -> Pauli`.
+//!
+//! The internal helpers (`reverse_clifford`, `reverse_gates_qubits`, `default_cz_synth`,
+//! `create_graph_state`, `decompose_graph_state`, and `calc_pauli_diff_stabilizer_from_layers`)
+//! live under `crates/synthesis/src/clifford` so they can be directly reused when porting
+//! `synth_clifford_layers` and `synth_clifford_depth_lnn` to Rust.
 
-use ndarray::{Array2, ArrayView2};
-use numpy::{IntoPyArray, PyArray2, PyReadonlyArray2};
+use ndarray::{Array2, ArrayView2, s};
+use numpy::{IntoPyArray, PyReadonlyArray2};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, PyCircuitData};
-use qiskit_circuit::operations::{Param, StandardGate};
+use qiskit_circuit::imports::{CLIFFORD, QUANTUM_CIRCUIT};
+use qiskit_circuit::operations::{Param, PyInstruction, PyOpKind, StandardGate};
 use qiskit_quantum_info::clifford::Clifford;
-use smallvec::smallvec;
+use smallvec::{SmallVec, smallvec};
 
 use crate::QiskitError;
-use crate::clifford::utils::CliffordGatesVec;
-use crate::linear::utils::BitMatrix;
+use crate::clifford::utils::{CliffordGatesVec, calc_pauli_diff_from_phase};
+use crate::linear::utils::{
+    compute_rank_after_gauss_elim_inner, compute_rank_inner, gauss_elimination_with_perm_inner,
+};
 use crate::linear_phase::cz_depth_lnn::synth_cz_depth_line_mr_inner;
 
 /// Output of [`synth_stabilizer_layers_inner`]: the five gate layers
@@ -109,48 +114,34 @@ pub(crate) fn create_graph_state(
         return Ok((h1_gates, cliffh));
     }
 
-    // Build bit-packed [S_X | S_Z] of shape (n, 2n) and compute rank of S_X.
-    let mut stab = BitMatrix::new(n, 2 * n);
+    // Build [S_X | S_Z] of shape (n, 2n) and eliminate the S_X block in-place.
+    let mut stab = Array2::<bool>::from_elem((n, 2 * n), false);
     for i in 0..n {
         for q in 0..n {
-            if cliff.tableau.get_pauli_x(n + i, q) {
-                stab.set(i, q);
-            }
-            if cliff.tableau.get_pauli_z(n + i, q) {
-                stab.set(i, n + q);
-            }
+            stab[[i, q]] = cliff.tableau.get_pauli_x(n + i, q);
+            stab[[i, n + q]] = cliff.tableau.get_pauli_z(n + i, q);
         }
     }
 
-    let (rank, _) = stab.gauss_elimination_with_perm(Some(n), false);
+    gauss_elimination_with_perm_inner(stab.view_mut(), Some(n), Some(false));
+    let rank = compute_rank_after_gauss_elim_inner(stab.slice(s![.., 0..n]));
 
     if rank < n {
         let deficit = n - rank;
         // Cmat = stab[rank..n, n..2n]^T has shape (n, deficit)
-        let mut cmat = BitMatrix::new(n, deficit);
-        for k in 0..deficit {
-            for q in 0..n {
-                if stab.get(rank + k, n + q) {
-                    cmat.set(q, k);
-                }
-            }
-        }
-        let (cmat_rank, perm) = cmat.gauss_elimination_with_perm(None, false);
+        let mut cmat = stab.slice(s![rank..n, n..2 * n]).t().to_owned();
+        let perm = gauss_elimination_with_perm_inner(cmat.view_mut(), None, Some(false));
 
         if validate {
-            if cmat_rank != deficit {
+            if compute_rank_after_gauss_elim_inner(cmat.view()) != deficit {
                 return Err("The matrix Cmat after Gauss elimination has wrong rank.".to_string());
             }
-            for i in rank..n {
-                for q in 0..n {
-                    if stab.get(i, q) {
-                        return Err(
-                            "After Gauss elimination, the final num_qubits - rank rows \
-                             contain non-zero elements"
-                                .to_string(),
-                        );
-                    }
-                }
+            if stab.slice(s![rank..n, 0..n]).iter().any(|&v| v) {
+                return Err(
+                    "After Gauss elimination, the final num_qubits - rank rows \
+                     contain non-zero elements"
+                        .to_string(),
+                );
             }
         }
 
@@ -161,16 +152,13 @@ pub(crate) fn create_graph_state(
         }
 
         if validate {
-            let mut stabh_x = BitMatrix::new(n, n);
+            let mut stabh_x = Array2::<bool>::from_elem((n, n), false);
             for i in 0..n {
                 for q in 0..n {
-                    if cliffh.tableau.get_pauli_x(n + i, q) {
-                        stabh_x.set(i, q);
-                    }
+                    stabh_x[[i, q]] = cliffh.tableau.get_pauli_x(n + i, q);
                 }
             }
-            let (new_rank, _) = stabh_x.gauss_elimination_with_perm(None, false);
-            if new_rank != n {
+            if compute_rank_inner(stabh_x.view()) != n {
                 return Err("The state is not a graph state.".to_string());
             }
         }
@@ -210,22 +198,20 @@ where
     }
 
     // Build augmented [S_X | S_Z] and solve [S_X | S_Z] -> [I | S_X^{-1} S_Z] in one pass.
-    let mut aug = BitMatrix::new(n, 2 * n);
+    let mut aug = Array2::<bool>::from_elem((n, 2 * n), false);
     for i in 0..n {
         for q in 0..n {
-            if cliff.tableau.get_pauli_x(n + i, q) {
-                aug.set(i, q);
-            }
-            if cliff.tableau.get_pauli_z(n + i, q) {
-                aug.set(i, n + q);
-            }
+            aug[[i, q]] = cliff.tableau.get_pauli_x(n + i, q);
+            aug[[i, n + q]] = cliff.tableau.get_pauli_z(n + i, q);
         }
     }
 
-    aug.solve_left_inverse_product()
-        .map_err(|_| "The stabilizer state is not a graph state.".to_string())?;
+    gauss_elimination_with_perm_inner(aug.view_mut(), Some(n), Some(true));
+    if compute_rank_after_gauss_elim_inner(aug.slice(s![.., 0..n])) < n {
+        return Err("The stabilizer state is not a graph state.".to_string());
+    }
 
-    let stabz_update = aug.slice_cols_to_array2(n, n);
+    let stabz_update = aug.slice(s![.., n..2 * n]).to_owned();
 
     if validate {
         for i in 0..n {
@@ -299,66 +285,33 @@ where
     Ok((h2, cz1, s1, cliff2.unwrap()))
 }
 
-/// Solve `A * C = phase_diff` over GF(2) in `O(n^2)` time using the symplectic inverse
-/// identity `A^{-1} = Omega * A^T * Omega` and return the corresponding Pauli layer.
-///
-/// Given a `(2n) x (2n + 1)` Clifford tableau `[D_X | D_Z | p_D; S_X | S_Z | p_S]` and
-/// a `2n`-bit `phase_diff = [phase_destab; phase_stab]`:
-/// - `C[0..n]   = S_Z^T * phase_destab ^ D_Z^T * phase_stab` (Z component)
-/// - `C[n..2n]  = S_X^T * phase_destab ^ D_X^T * phase_stab` (X component)
-///
-/// Works for both stabilizer synthesis (`phase_destab = 0`) and full Clifford synthesis
-/// (`_calc_pauli_diff` in `synth_clifford_layers`).
-pub(crate) fn calc_pauli_diff_from_phase(
-    tableau: ArrayView2<bool>,
-    phase_diff: &[bool],
-) -> Result<CliffordGatesVec, String> {
-    let nrows = tableau.nrows();
-    if !nrows.is_multiple_of(2) || tableau.ncols() != nrows + 1 {
-        return Err(format!(
-            "Invalid Clifford tableau dimensions ({}, {}); expected (2n, 2n + 1).",
-            nrows,
-            tableau.ncols()
-        ));
+/// Apply the inverse of a Clifford gate to a [`Clifford`] tableau.
+fn append_inverse_clifford_gate(
+    sim: &mut Clifford,
+    gate: StandardGate,
+    qubits: &[Qubit],
+) -> Result<(), String> {
+    match gate {
+        StandardGate::H => sim.append_h(qubits[0].index()),
+        StandardGate::S => sim.append_sdg(qubits[0].index()),
+        StandardGate::Sdg => sim.append_s(qubits[0].index()),
+        StandardGate::SX => sim.append_sxdg(qubits[0].index()),
+        StandardGate::SXdg => sim.append_sx(qubits[0].index()),
+        StandardGate::X => sim.append_x(qubits[0].index()),
+        StandardGate::Y => sim.append_y(qubits[0].index()),
+        StandardGate::Z => sim.append_z(qubits[0].index()),
+        StandardGate::CZ => sim.append_cz(qubits[0].index(), qubits[1].index()),
+        StandardGate::CX => sim.append_cx(qubits[0].index(), qubits[1].index()),
+        StandardGate::Swap => sim.append_swap(qubits[0].index(), qubits[1].index()),
+        other => return Err(format!("Unsupported Clifford gate {other:?} in CZ layer.")),
     }
-    let n = nrows / 2;
-    if phase_diff.len() != 2 * n {
-        return Err(format!(
-            "Invalid phase_diff length {}; expected {}.",
-            phase_diff.len(),
-            2 * n
-        ));
-    }
-
-    let mut pauli_gates: CliffordGatesVec = Vec::new();
-    for k in 0..n {
-        let mut destab = false;
-        let mut stab_bit = false;
-        for i in 0..n {
-            if phase_diff[i] {
-                destab ^= tableau[[n + i, n + k]];
-                stab_bit ^= tableau[[n + i, k]];
-            }
-            if phase_diff[n + i] {
-                destab ^= tableau[[i, n + k]];
-                stab_bit ^= tableau[[i, k]];
-            }
-        }
-        if stab_bit && destab {
-            pauli_gates.push((StandardGate::Y, smallvec![], smallvec![Qubit::new(k)]));
-        } else if stab_bit {
-            pauli_gates.push((StandardGate::X, smallvec![], smallvec![Qubit::new(k)]));
-        } else if destab {
-            pauli_gates.push((StandardGate::Z, smallvec![], smallvec![Qubit::new(k)]));
-        }
-    }
-
-    Ok(pauli_gates)
+    Ok(())
 }
 
 /// Compute the Pauli layer fixing stabilizer phase signs directly from the four synthesized
 /// gate layers `(H2, S1, CZ, H1)` by conjugating `cliff_tableau` with
-/// `U^dag = H2 * S1^dag * CZ^dag * H1^dag` using Qiskit's SIMD `Clifford` tableau.
+/// `U^dag = H2 * S1^dag * CZ^dag * H1^dag` using Qiskit's SIMD [`Clifford`] tableau, then
+/// solving `A * C = phase_diff` via [`calc_pauli_diff_from_phase`].
 pub(crate) fn calc_pauli_diff_stabilizer_from_layers(
     cliff_tableau: ArrayView2<bool>,
     h2_gates: &CliffordGatesVec,
@@ -381,14 +334,7 @@ pub(crate) fn calc_pauli_diff_stabilizer_from_layers(
         sim.append_h(qubits[0].index());
     }
     for (gate, _params, qubits) in cz_gates.iter().rev() {
-        match *gate {
-            StandardGate::CZ => sim.append_cz(qubits[0].index(), qubits[1].index()),
-            StandardGate::CX => sim.append_cx(qubits[0].index(), qubits[1].index()),
-            StandardGate::Z => sim.append_z(qubits[0].index()),
-            StandardGate::S => sim.append_sdg(qubits[0].index()),
-            StandardGate::Sdg => sim.append_s(qubits[0].index()),
-            other => return Err(format!("Unsupported gate {other:?} in CZ layer.")),
-        }
+        append_inverse_clifford_gate(&mut sim, *gate, qubits)?;
     }
     for (_gate, _params, qubits) in s1_gates.iter().rev() {
         sim.append_sdg(qubits[0].index());
@@ -405,11 +351,9 @@ pub(crate) fn calc_pauli_diff_stabilizer_from_layers(
     calc_pauli_diff_from_phase(cliff_tableau, &phase_diff)
 }
 
-/// Given two Clifford tableaus whose stabilizer states differ only by a Pauli operator,
-/// compute the Pauli layer that maps `target_tableau |0>` to `cliff_tableau |0>`.
-///
-/// Mirrors Python's `_calc_pauli_diff_stabilizer(cliff, cliff_target)` in
-/// `stabilizer_decompose.py` (used when a custom `cz_synth_func` callback is supplied).
+/// Fallback for custom `cz_synth_func` circuits containing non-standard / nested gates:
+/// given two Clifford tableaus whose stabilizer states differ only by a Pauli operator,
+/// compute the stabilizer phase differences and delegate to [`calc_pauli_diff_from_phase`].
 pub(crate) fn calc_pauli_diff_stabilizer(
     cliff_tableau: ArrayView2<bool>,
     target_tableau: ArrayView2<bool>,
@@ -432,10 +376,6 @@ pub(crate) fn calc_pauli_diff_stabilizer(
         return Ok(Vec::new());
     }
 
-    // For each stabilizer generator G_i of `cliff`, decompose G_i = (-1)^{delta_i} * prod_{j: c_{ij}=1} S_j^{tgt},
-    // where c_{ij} = <G_i, D_j^{tgt}>_symp because destabilizers D_j^{tgt} anticommute uniquely with S_j^{tgt}.
-    // Using Qiskit's convention P(x, z) = i^{x . z} X^x Z^z, the product phase modulo 4 is:
-    //   2 * sum(p_j) + sum(x_j . z_j) + 2 * sum_{a < b} (z_a . x_b) - (xor x_j) . (xor z_j) (mod 4).
     let mut phase_diff = vec![false; 2 * n];
     let mut acc_x = vec![false; n];
     let mut acc_z = vec![false; n];
@@ -446,7 +386,6 @@ pub(crate) fn calc_pauli_diff_stabilizer(
         let mut phase_mod4: u32 = 0;
 
         for j in 0..n {
-            // Symplectic inner product <G_i, D_j^{tgt}>
             let mut anticomm = false;
             for q in 0..n {
                 let gx = cliff_tableau[[n + i, q]];
@@ -561,55 +500,90 @@ pub fn synth_stabilizer_layers_inner(
     })
 }
 
-/// Synthesize a stabilizer state into its five circuit layers `(H2, S1, CZ, H1, Pauli)`
-/// using either the default all-to-all CZ synthesis or the LNN Maslov-Roetteler CZ synthesis.
+/// Convert a Python `QuantumCircuit` into a `PyInstruction` and append it to `layered`.
+fn append_py_subcircuit(
+    layered: &mut CircuitData,
+    sub_qc: &Bound<PyAny>,
+    qubits: &[Qubit],
+) -> PyResult<()> {
+    let inst_obj = sub_qc.call_method0("to_instruction")?;
+    let op_name: String = inst_obj.getattr("name")?.extract()?;
+    let inst = PyInstruction {
+        qubits: qubits.len() as u32,
+        clbits: 0,
+        params: 0,
+        op_name,
+        ob: inst_obj.into(),
+        kind: PyOpKind::Instruction,
+    };
+    layered.push_packed_operation(inst.into(), None, qubits, &[])?;
+    Ok(())
+}
+
+/// Build a named `QuantumCircuit` layer from `CliffordGatesVec` and append it to `layered`.
+fn append_gates_layer(
+    py: Python,
+    layered: &mut CircuitData,
+    nq: u32,
+    gates: CliffordGatesVec,
+    name: Option<&str>,
+    qubits: &[Qubit],
+) -> PyResult<()> {
+    let layer_data: PyCircuitData =
+        CircuitData::from_standard_gates(nq, gates, Param::Float(0.0))?.into();
+    let qc_cls = QUANTUM_CIRCUIT.get_bound(py);
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("legacy_qubits", true)?;
+    if let Some(layer_name) = name {
+        kwargs.set_item("name", layer_name)?;
+    }
+    let sub_qc = qc_cls.call_method("_from_circuit_data", (layer_data,), Some(&kwargs))?;
+    append_py_subcircuit(layered, &sub_qc, qubits)
+}
+
+/// Try to extract a flat `CliffordGatesVec` from a custom `cz_synth_func` Python `QuantumCircuit`.
+/// Returns `None` if the circuit contains non-standard or nested instructions.
+fn try_extract_clifford_gates(cz_circ: &Bound<PyAny>) -> Option<CliffordGatesVec> {
+    let data_obj = cz_circ.getattr("_data").ok()?;
+    let py_data: PyRef<PyCircuitData> = data_obj.extract().ok()?;
+    let cd = &py_data.inner;
+    let mut gates: CliffordGatesVec = Vec::with_capacity(cd.data().len());
+    for inst in cd.data() {
+        let std_gate = inst.op.try_standard_gate()?;
+        match std_gate {
+            StandardGate::H
+            | StandardGate::S
+            | StandardGate::Sdg
+            | StandardGate::SX
+            | StandardGate::SXdg
+            | StandardGate::X
+            | StandardGate::Y
+            | StandardGate::Z
+            | StandardGate::CZ
+            | StandardGate::CX
+            | StandardGate::Swap => {
+                let qargs: SmallVec<[Qubit; 2]> = cd.get_qargs(inst.qubits).iter().copied().collect();
+                gates.push((std_gate, smallvec![], qargs));
+            }
+            _ => return None,
+        }
+    }
+    Some(gates)
+}
+
+/// Synthesize a stabilizer state into its assembled 5-layer `PyCircuitData`
+/// (`H2 -> S1 -> CZ -> H1 -> Pauli`), supporting default all-to-all CZ synthesis,
+/// LNN Maslov-Roetteler CZ synthesis, or a custom Python `cz_synth_func` callback.
 #[pyfunction]
-#[pyo3(signature = (tableau, use_lnn_cz=false, cz_func_reverse_qubits=false, validate=false))]
-fn synth_stabilizer_layers(
+#[pyo3(signature = (tableau, use_lnn_cz=false, cz_func_reverse_qubits=false, validate=false, custom_cz_synth_func=None))]
+pub(crate) fn synth_stabilizer_layers(
+    py: Python,
     tableau: PyReadonlyArray2<bool>,
     use_lnn_cz: bool,
     cz_func_reverse_qubits: bool,
     validate: bool,
-) -> PyResult<(
-    PyCircuitData,
-    PyCircuitData,
-    PyCircuitData,
-    PyCircuitData,
-    PyCircuitData,
-)> {
-    let layers = synth_stabilizer_layers_inner(
-        tableau.as_array(),
-        use_lnn_cz,
-        cz_func_reverse_qubits,
-        validate,
-    )
-    .map_err(QiskitError::new_err)?;
-
-    let nq = layers.num_qubits as u32;
-    let h2 = CircuitData::from_standard_gates(nq, layers.h2_gates, Param::Float(0.0))?.into();
-    let s1 = CircuitData::from_standard_gates(nq, layers.s1_gates, Param::Float(0.0))?.into();
-    let cz = CircuitData::from_standard_gates(nq, layers.cz_gates, Param::Float(0.0))?.into();
-    let h1 = CircuitData::from_standard_gates(nq, layers.h1_gates, Param::Float(0.0))?.into();
-    let pauli = CircuitData::from_standard_gates(nq, layers.pauli_gates, Param::Float(0.0))?.into();
-
-    Ok((h2, s1, cz, h1, pauli))
-}
-
-/// Synthesize the `(H2, S1, cz_matrix, H1)` layers for a stabilizer state when a custom
-/// Python `cz_synth_func` callback is provided.
-#[pyfunction]
-#[pyo3(signature = (tableau, cz_func_reverse_qubits=false, validate=false))]
-fn synth_stabilizer_layers_custom_cz(
-    py: Python,
-    tableau: PyReadonlyArray2<bool>,
-    cz_func_reverse_qubits: bool,
-    validate: bool,
-) -> PyResult<(
-    PyCircuitData,
-    PyCircuitData,
-    Py<PyArray2<bool>>,
-    PyCircuitData,
-)> {
+    custom_cz_synth_func: Option<&Bound<PyAny>>,
+) -> PyResult<PyCircuitData> {
     let arr = tableau.as_array();
     let nrows = arr.nrows();
     if !nrows.is_multiple_of(2) || arr.ncols() != nrows + 1 {
@@ -620,66 +594,97 @@ fn synth_stabilizer_layers_custom_cz(
         )));
     }
     let n = nrows / 2;
-    if n == 0 {
-        let empty = Array2::<bool>::from_elem((0, 0), false);
-        let h2 = CircuitData::from_standard_gates(0, Vec::new(), Param::Float(0.0))?.into();
-        let s1 = CircuitData::from_standard_gates(0, Vec::new(), Param::Float(0.0))?.into();
-        let h1 = CircuitData::from_standard_gates(0, Vec::new(), Param::Float(0.0))?.into();
-        return Ok((h2, s1, empty.into_pyarray(py).unbind(), h1));
-    }
-
-    let cliff = Clifford::from_array(arr);
-    let cliff0 = if cz_func_reverse_qubits {
-        reverse_clifford(&cliff)
-    } else {
-        cliff
-    };
-    let (mut h1_gates, cliff1) = create_graph_state(&cliff0, validate).map_err(QiskitError::new_err)?;
-
-    let mut captured_mat: Option<Array2<bool>> = None;
-    let (h2_gates, _cz_unused, s1_gates, _) = decompose_graph_state_inner(
-        &cliff1,
-        validate,
-        |sym_mat| {
-            captured_mat = Some(sym_mat.to_owned());
-            Ok(Vec::new())
-        },
-        false,
-    )
-    .map_err(QiskitError::new_err)?;
-
-    if cz_func_reverse_qubits {
-        reverse_gates_qubits(&mut h1_gates, n);
-    }
-
     let nq = n as u32;
-    let h2 = CircuitData::from_standard_gates(nq, h2_gates, Param::Float(0.0))?.into();
-    let s1 = CircuitData::from_standard_gates(nq, s1_gates, Param::Float(0.0))?.into();
-    let h1 = CircuitData::from_standard_gates(nq, h1_gates, Param::Float(0.0))?.into();
+    let qubits: Vec<Qubit> = (0..nq).map(Qubit).collect();
+    let mut layered = CircuitData::with_capacity(nq, 0, 5, Param::Float(0.0))?;
 
-    Ok((h2, s1, captured_mat.unwrap().into_pyarray(py).unbind(), h1))
-}
+    if let Some(py_cz_fn) = custom_cz_synth_func {
+        let (h2_gates, s1_gates, cz_mat, h1_gates) = if n == 0 {
+            (
+                Vec::new(),
+                Vec::new(),
+                Array2::<bool>::from_elem((0, 0), false),
+                Vec::new(),
+            )
+        } else {
+            let cliff = Clifford::from_array(arr);
+            let cliff0 = if cz_func_reverse_qubits {
+                reverse_clifford(&cliff)
+            } else {
+                cliff
+            };
+            let (mut h1_gates, cliff1) =
+                create_graph_state(&cliff0, validate).map_err(QiskitError::new_err)?;
+            let mut captured_mat: Option<Array2<bool>> = None;
+            let (h2_gates, _cz_unused, s1_gates, _) = decompose_graph_state_inner(
+                &cliff1,
+                validate,
+                |sym_mat| {
+                    captured_mat = Some(sym_mat.to_owned());
+                    Ok(Vec::new())
+                },
+                false,
+            )
+            .map_err(QiskitError::new_err)?;
+            if cz_func_reverse_qubits {
+                reverse_gates_qubits(&mut h1_gates, n);
+            }
+            (h2_gates, s1_gates, captured_mat.unwrap(), h1_gates)
+        };
 
-/// Compute the Pauli layer fixing stabilizer phase signs between two Clifford tableaus.
-#[pyfunction]
-#[pyo3(name = "calc_pauli_diff_stabilizer")]
-fn py_calc_pauli_diff_stabilizer(
-    cliff_tableau: PyReadonlyArray2<bool>,
-    target_tableau: PyReadonlyArray2<bool>,
-) -> PyResult<PyCircuitData> {
-    let arr = cliff_tableau.as_array();
-    let n = arr.nrows() / 2;
-    let pauli_gates = calc_pauli_diff_stabilizer(arr, target_tableau.as_array())
-        .map_err(QiskitError::new_err)?;
-    Ok(CircuitData::from_standard_gates(n as u32, pauli_gates, Param::Float(0.0))?.into())
-}
+        let cz_circ = py_cz_fn.call1((cz_mat.into_pyarray(py),))?;
 
-#[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
-pub mod stabilizer {
-    #[pymodule_export]
-    use super::{
-        py_calc_pauli_diff_stabilizer, synth_stabilizer_layers, synth_stabilizer_layers_custom_cz,
-    };
+        let pauli_gates = if let Some(cz_gates) = try_extract_clifford_gates(&cz_circ) {
+            append_gates_layer(py, &mut layered, nq, h2_gates.clone(), Some("H2"), &qubits)?;
+            append_gates_layer(py, &mut layered, nq, s1_gates.clone(), Some("S1"), &qubits)?;
+            append_py_subcircuit(&mut layered, &cz_circ, &qubits)?;
+            append_gates_layer(py, &mut layered, nq, h1_gates.clone(), Some("H1"), &qubits)?;
+            calc_pauli_diff_stabilizer_from_layers(
+                arr, &h2_gates, &s1_gates, &cz_gates, &h1_gates,
+            )
+            .map_err(QiskitError::new_err)?
+        } else {
+            append_gates_layer(py, &mut layered, nq, h2_gates, Some("H2"), &qubits)?;
+            append_gates_layer(py, &mut layered, nq, s1_gates, Some("S1"), &qubits)?;
+            append_py_subcircuit(&mut layered, &cz_circ, &qubits)?;
+            append_gates_layer(py, &mut layered, nq, h1_gates, Some("H1"), &qubits)?;
+
+            let qc_cls = QUANTUM_CIRCUIT.get_bound(py);
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("legacy_qubits", true)?;
+            let py_partial: PyCircuitData = layered.clone().into();
+            let partial_qc =
+                qc_cls.call_method("_from_circuit_data", (py_partial,), Some(&kwargs))?;
+            let target_cliff = CLIFFORD.get_bound(py).call1((partial_qc,))?;
+            let target_tab_obj = target_cliff
+                .getattr("tableau")?
+                .call_method1("astype", (py.import("numpy")?.getattr("bool_")?,))?;
+            let target_tab: PyReadonlyArray2<bool> = target_tab_obj.extract()?;
+            calc_pauli_diff_stabilizer(arr, target_tab.as_array()).map_err(QiskitError::new_err)?
+        };
+
+        append_gates_layer(py, &mut layered, nq, pauli_gates, Some("Pauli"), &qubits)?;
+    } else {
+        let layers =
+            synth_stabilizer_layers_inner(arr, use_lnn_cz, cz_func_reverse_qubits, validate)
+                .map_err(QiskitError::new_err)?;
+        let nq = layers.num_qubits as u32;
+        let cz_name = if use_lnn_cz { None } else { Some("CZ") };
+        append_gates_layer(py, &mut layered, nq, layers.h2_gates, Some("H2"), &qubits)?;
+        append_gates_layer(py, &mut layered, nq, layers.s1_gates, Some("S1"), &qubits)?;
+        append_gates_layer(py, &mut layered, nq, layers.cz_gates, cz_name, &qubits)?;
+        append_gates_layer(py, &mut layered, nq, layers.h1_gates, Some("H1"), &qubits)?;
+        append_gates_layer(
+            py,
+            &mut layered,
+            nq,
+            layers.pauli_gates,
+            Some("Pauli"),
+            &qubits,
+        )?;
+    }
+
+    Ok(layered.into())
 }
 
 #[cfg(test)]
@@ -720,25 +725,13 @@ mod tests {
         let n = layers.num_qubits;
         let mut sim = Clifford::from_array(tableau);
         for (gate, _params, qubits) in layers.pauli_gates.iter().rev() {
-            match *gate {
-                StandardGate::X => sim.append_x(qubits[0].index()),
-                StandardGate::Y => sim.append_y(qubits[0].index()),
-                StandardGate::Z => sim.append_z(qubits[0].index()),
-                other => panic!("Unexpected Pauli gate {other:?}"),
-            }
+            append_inverse_clifford_gate(&mut sim, *gate, qubits).unwrap();
         }
         for (_gate, _params, qubits) in layers.h1_gates.iter().rev() {
             sim.append_h(qubits[0].index());
         }
         for (gate, _params, qubits) in layers.cz_gates.iter().rev() {
-            match *gate {
-                StandardGate::CZ => sim.append_cz(qubits[0].index(), qubits[1].index()),
-                StandardGate::CX => sim.append_cx(qubits[0].index(), qubits[1].index()),
-                StandardGate::Z => sim.append_z(qubits[0].index()),
-                StandardGate::S => sim.append_sdg(qubits[0].index()),
-                StandardGate::Sdg => sim.append_s(qubits[0].index()),
-                other => panic!("Unexpected CZ-layer gate {other:?}"),
-            }
+            append_inverse_clifford_gate(&mut sim, *gate, qubits).unwrap();
         }
         for (_gate, _params, qubits) in layers.s1_gates.iter().rev() {
             sim.append_sdg(qubits[0].index());
@@ -787,12 +780,10 @@ mod tests {
                 let tableau = random_clifford_tableau_inner(n, Some(900 + seed + 10 * n as u64));
                 let cliff = Clifford::from_array(tableau.view());
 
-                // 1. create_graph_state + decompose_graph_state must yield a Hadamard-free Clifford
                 let (h1_gates, cliff1) = create_graph_state(&cliff, true).unwrap();
                 let (h2_gates, cz_gates, s1_gates, cliff2) =
                     decompose_graph_state(&cliff1, true, |sym| Ok(default_cz_synth(sym))).unwrap();
 
-                // cliff2 must be Hadamard-free (stab_x == 0)
                 for i in 0..n {
                     for q in 0..n {
                         assert!(
@@ -802,15 +793,14 @@ mod tests {
                     }
                 }
 
-                // 2. calc_pauli_diff_stabilizer (tableau-based) must match layer-based Pauli diff
-                let mut fwd = Clifford::identity(n);
-                apply_gates_to_clifford(&mut fwd, &h2_gates);
-                apply_gates_to_clifford(&mut fwd, &s1_gates);
-                apply_gates_to_clifford(&mut fwd, &cz_gates);
-                apply_gates_to_clifford(&mut fwd, &h1_gates);
-                let target_arr = clifford_to_array(&fwd);
+                let mut target_cliff = Clifford::identity(n);
+                apply_gates_to_clifford(&mut target_cliff, &h2_gates);
+                apply_gates_to_clifford(&mut target_cliff, &s1_gates);
+                apply_gates_to_clifford(&mut target_cliff, &cz_gates);
+                apply_gates_to_clifford(&mut target_cliff, &h1_gates);
+                let target_arr = clifford_to_array(&target_cliff);
 
-                let pauli_from_tableaus =
+                let pauli_from_tab =
                     calc_pauli_diff_stabilizer(tableau.view(), target_arr.view()).unwrap();
                 let pauli_from_layers = calc_pauli_diff_stabilizer_from_layers(
                     tableau.view(),
@@ -820,13 +810,10 @@ mod tests {
                     &h1_gates,
                 )
                 .unwrap();
-                let sig = |gates: &CliffordGatesVec| -> Vec<(StandardGate, Vec<usize>)> {
-                    gates
-                        .iter()
-                        .map(|(g, _p, qs)| (*g, qs.iter().map(|q| q.index()).collect()))
-                        .collect()
+                let sig = |gs: &CliffordGatesVec| -> Vec<_> {
+                    gs.iter().map(|(g, _, q)| (*g, q.clone())).collect()
                 };
-                assert_eq!(sig(&pauli_from_tableaus), sig(&pauli_from_layers));
+                assert_eq!(sig(&pauli_from_tab), sig(&pauli_from_layers));
             }
         }
     }

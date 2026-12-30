@@ -21,13 +21,11 @@ import numpy as np
 
 from qiskit.circuit import QuantumCircuit
 from qiskit.exceptions import QiskitError
-from qiskit.quantum_info import StabilizerState, Clifford
+from qiskit.quantum_info import StabilizerState
 from qiskit.synthesis.linear_phase import synth_cz_depth_line_mr
 from qiskit.synthesis.clifford.clifford_decompose_layers import _default_cz_synth_func
-from qiskit._accelerate.synthesis.stabilizer import (
-    calc_pauli_diff_stabilizer as _calc_pauli_diff_stabilizer_rs,
+from qiskit._accelerate.synthesis.clifford import (
     synth_stabilizer_layers as _synth_stabilizer_layers_rs,
-    synth_stabilizer_layers_custom_cz as _synth_stabilizer_layers_custom_cz_rs,
 )
 
 
@@ -82,61 +80,21 @@ def synth_stabilizer_layers(
     if not isinstance(stab, StabilizerState):
         raise QiskitError("The input is not a StabilizerState.")
 
-    cliff = stab.clifford
-    num_qubits = cliff.num_qubits
-    tableau = cliff.tableau.astype(bool, copy=False)
-    qubit_list = list(range(num_qubits))
-    layered_circuit = QuantumCircuit(num_qubits)
-
-    if cz_synth_func is _default_cz_synth_func or cz_synth_func is synth_cz_depth_line_mr:
-        use_lnn_cz = cz_synth_func is synth_cz_depth_line_mr
-        h2_data, s1_data, cz_data, h1_data, pauli_data = _synth_stabilizer_layers_rs(
-            tableau,
-            use_lnn_cz,
-            cz_func_reverse_qubits,
-            validate,
+    tableau = stab.clifford.tableau.astype(bool, copy=False)
+    if cz_synth_func is _default_cz_synth_func:
+        circuit_data = _synth_stabilizer_layers_rs(
+            tableau, False, cz_func_reverse_qubits, validate, None
         )
-        h2_circ = QuantumCircuit._from_circuit_data(h2_data, legacy_qubits=True, name="H2")
-        s1_circ = QuantumCircuit._from_circuit_data(s1_data, legacy_qubits=True, name="S1")
-        cz_circ = (
-            QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True)
-            if use_lnn_cz
-            else QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True, name="CZ")
+    elif cz_synth_func is synth_cz_depth_line_mr:
+        circuit_data = _synth_stabilizer_layers_rs(
+            tableau, True, cz_func_reverse_qubits, validate, None
         )
-        h1_circ = QuantumCircuit._from_circuit_data(h1_data, legacy_qubits=True, name="H1")
-        pauli_circ = QuantumCircuit._from_circuit_data(
-            pauli_data, legacy_qubits=True, name="Pauli"
-        )
-        layered_circuit.append(h2_circ, qubit_list, copy=False)
-        layered_circuit.append(s1_circ, qubit_list, copy=False)
-        layered_circuit.append(cz_circ, qubit_list, copy=False)
-        layered_circuit.append(h1_circ, qubit_list, copy=False)
-        layered_circuit.append(pauli_circ, qubit_list, copy=False)
     else:
-        h2_data, s1_data, cz_mat, h1_data = _synth_stabilizer_layers_custom_cz_rs(
-            tableau,
-            cz_func_reverse_qubits,
-            validate,
+        circuit_data = _synth_stabilizer_layers_rs(
+            tableau, False, cz_func_reverse_qubits, validate, cz_synth_func
         )
-        h2_circ = QuantumCircuit._from_circuit_data(h2_data, legacy_qubits=True, name="H2")
-        s1_circ = QuantumCircuit._from_circuit_data(s1_data, legacy_qubits=True, name="S1")
-        cz_circ = cz_synth_func(cz_mat)
-        h1_circ = QuantumCircuit._from_circuit_data(h1_data, legacy_qubits=True, name="H1")
-        layered_circuit.append(h2_circ, qubit_list, copy=False)
-        layered_circuit.append(s1_circ, qubit_list, copy=False)
-        layered_circuit.append(cz_circ, qubit_list, copy=False)
-        layered_circuit.append(h1_circ, qubit_list, copy=False)
 
-        clifford_target = Clifford(layered_circuit)
-        pauli_data = _calc_pauli_diff_stabilizer_rs(
-            tableau, clifford_target.tableau.astype(bool, copy=False)
-        )
-        pauli_circ = QuantumCircuit._from_circuit_data(
-            pauli_data, legacy_qubits=True, name="Pauli"
-        )
-        layered_circuit.append(pauli_circ, qubit_list, copy=False)
-
-    return layered_circuit
+    return QuantumCircuit._from_circuit_data(circuit_data, legacy_qubits=True)
 
 
 def synth_stabilizer_depth_lnn(stab: StabilizerState) -> QuantumCircuit:

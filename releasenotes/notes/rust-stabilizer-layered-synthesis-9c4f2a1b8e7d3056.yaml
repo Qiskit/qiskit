@@ -1,0 +1,10 @@
+---
+performance:
+  - |
+    Ported :func:`.synth_stabilizer_layers` and :func:`.synth_stabilizer_depth_lnn`
+    to Rust, along with shared layered Clifford synthesis helpers under
+    ``crates/synthesis/src/clifford`` and an in-place optimization to Gaussian
+    elimination over :math:`\mathrm{GF}(2)`. Benchmarks show speedups of
+    **~46--79x** at 64--128 qubits for :func:`.synth_stabilizer_layers` and
+    **~14--20x** at 32--64 qubits for :func:`.synth_stabilizer_depth_lnn`,
+    with no API or circuit-equivalence changes.

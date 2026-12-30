@@ -130,6 +130,30 @@ class TestStabDecomposeLayers(QiskitTestCase):
             self.assertTrue(stab.equiv(stab_target))
             self.assertEqual(stab.probabilities_dict(), stab_target.probabilities_dict())
 
+    def test_decompose_stab_custom_cz_nested_instruction(self):
+        """Test synth_stabilizer_layers when custom cz_synth_func returns nested subcircuits."""
+
+        def nested_cz(symmetric_mat):
+            nq = symmetric_mat.shape[0]
+            inner = QuantumCircuit(nq, name="InnerCZ")
+            for i in range(nq):
+                for j in range(i + 1, nq):
+                    if symmetric_mat[i, j]:
+                        inner.cz(i, j)
+            outer = QuantumCircuit(nq, name="NestedCZ")
+            outer.append(inner.to_instruction(), list(range(nq)))
+            return outer
+
+        rng = np.random.default_rng(9876)
+        for num_qubits in [1, 3, 5]:
+            cliff = random_clifford(num_qubits, seed=rng)
+            stab = StabilizerState(cliff)
+            circ = synth_stabilizer_layers(stab, cz_synth_func=nested_cz, validate=True)
+            stab_target = StabilizerState(circ)
+            self.assertTrue(stab.equiv(stab_target))
+            self.assertEqual(stab.probabilities_dict(), stab_target.probabilities_dict())
+            self.assertEqual(circ.data[2].operation.name, "NestedCZ")
+
     def test_invalid_input_raises(self):
         """Test that passing a non-StabilizerState raises QiskitError."""
         with self.assertRaises(QiskitError):
