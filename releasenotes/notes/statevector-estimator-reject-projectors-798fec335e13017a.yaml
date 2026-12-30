@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed incorrect expectation values from :class:`.StatevectorEstimator` for
+    observables with projector labels such as ``1``, ``+``, and ``-``.
+    The job now raises :exc:`ValueError` when you call ``result()`` if an observable
+    contains a projector. Use Pauli labels ``I``, ``X``, ``Y``, and ``Z`` only.

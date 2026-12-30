@@ -23,7 +23,7 @@ from qiskit.primitives import StatevectorEstimator
 from qiskit.primitives.containers.bindings_array import BindingsArray
 from qiskit.primitives.containers.estimator_pub import EstimatorPub
 from qiskit.primitives.containers.observables_array import ObservablesArray
-from qiskit.quantum_info import SparsePauliOp
+from qiskit.quantum_info import SparseObservable, SparsePauliOp
 
 
 class TestStatevectorEstimator(QiskitTestCase):
@@ -221,6 +221,33 @@ class TestStatevectorEstimator(QiskitTestCase):
 
         result = est.run([(qc2, op3)]).result()
         np.testing.assert_allclose(result[0].data.evs, [-1])
+
+    def test_reject_projectors(self):
+        """Reject projectors on any qubit, including labels that look like Pauli phases."""
+        estimator = StatevectorEstimator()
+        for label in ("0", "1", "+", "-", "r", "l", "1Z", "X+", "I-Y"):
+            with self.subTest(label=label):
+                circuit = QuantumCircuit(len(label))
+                job = estimator.run([(circuit, SparseObservable(label))])
+                with self.assertRaisesRegex(ValueError, "projector"):
+                    job.result()
+
+    def test_reject_projectors_in_mixed_observables(self):
+        """Check every term in a sum and every observable in an array."""
+        estimator = StatevectorEstimator()
+        for observables in ({"Z": 1, "+": 0.5}, [["X", "Y"], ["Z", "1"]]):
+            with self.subTest(observables=observables):
+                job = estimator.run([(QuantumCircuit(1), observables)])
+                with self.assertRaisesRegex(ValueError, "projector"):
+                    job.result()
+
+    def test_pauli_only_sparse_observable(self):
+        """Evaluate a weighted sum of Pauli terms supplied as a SparseObservable."""
+        circuit = QuantumCircuit(2)
+        circuit.x(0)
+        observable = SparseObservable.from_list([("IZ", 2.0), ("XY", 0.5)])
+        result = StatevectorEstimator().run([(circuit, observable)]).result()
+        self.assertEqual(result[0].data.evs, -2.0)
 
     def test_run_errors(self):
         """Test for errors"""
