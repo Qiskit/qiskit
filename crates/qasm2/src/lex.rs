@@ -271,12 +271,13 @@ impl Token {
     }
 
     /// If the token is an integer (by type, not just by value), this method can be called to
-    /// evaluate its value.  Panics if the token is not an integer type.
-    pub fn int(&self, context: &TokenContext) -> usize {
+    /// evaluate its value.  Returns `None` if the integer does not fit in a `usize`.
+    /// Panics if the token is not an integer type.
+    pub fn int(&self, context: &TokenContext) -> Option<usize> {
         if self.ttype != TokenType::Integer {
             panic!()
         }
-        context.text[self.index].parse().unwrap()
+        context.text[self.index].parse().ok()
     }
 
     /// If the token is an integer (by type, not just by value), this method can be called to
@@ -301,22 +302,23 @@ impl Token {
     }
 
     /// If the token is a version-information token, this method can be called to evaluate the
-    /// version information.  Panics if the token was not of the correct type.
-    pub fn version(&self, context: &TokenContext) -> Version {
+    /// version information.  Returns `None` if the major or minor version does not fit in a
+    /// `usize`.  Panics if the token was not of the correct type.
+    pub fn version(&self, context: &TokenContext) -> Option<Version> {
         if self.ttype != TokenType::Version {
             panic!()
         }
         // Everything in the version token is a valid ASCII character, so must be a one-byte token.
         let text = &context.text[self.index];
         match text.chars().position(|c| c == '.') {
-            Some(pos) => Version {
-                major: text[0..pos].parse().unwrap(),
-                minor: Some(text[pos + 1..text.len()].parse().unwrap()),
-            },
-            None => Version {
-                major: text.parse().unwrap(),
+            Some(pos) => Some(Version {
+                major: text[0..pos].parse().ok()?,
+                minor: Some(text[pos + 1..text.len()].parse().ok()?),
+            }),
+            None => Some(Version {
+                major: text.parse().ok()?,
                 minor: None,
-            },
+            }),
         }
     }
 }
@@ -382,10 +384,12 @@ impl TokenStream {
 
     /// Create a [TokenStream] from a path containing the OpenQASM 2 program.
     pub fn from_path<P: AsRef<Path>>(path: P, strict: bool) -> Result<Self, std::io::Error> {
-        let file = std::fs::File::open(path.as_ref())?;
+        let path = path.as_ref();
+        let file = std::fs::File::open(path)?;
+        let filename = path.file_name().unwrap_or(path.as_os_str()).into();
         Ok(TokenStream::new(
             Box::new(std::io::BufReader::new(file)),
-            Path::file_name(path.as_ref()).unwrap().into(),
+            filename,
             strict,
         ))
     }
