@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed OpenQASM 2 parsing in :func:`.qasm2.loads`, :func:`.qasm2.load`,
+    :meth:`.QuantumCircuit.from_qasm_str`, and :meth:`.QuantumCircuit.from_qasm_file`
+    so an ``opaque`` declaration for a custom or built-in instruction (such as
+    ``delay``) no longer emits a duplicate gate declaration bytecode instruction.
+    Previously, the extra declaration shifted the gate IDs of all subsequent
+    gates in the program and bound them to earlier definitions.
