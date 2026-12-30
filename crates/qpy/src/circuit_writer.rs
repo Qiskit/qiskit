@@ -36,7 +36,7 @@ use qiskit_circuit::circuit_instruction::{CircuitInstruction, OperationFromPytho
 use qiskit_circuit::converters::QuantumCircuitData;
 use qiskit_circuit::duration::Duration;
 use qiskit_circuit::imports;
-use qiskit_circuit::instruction::Parameters;
+use qiskit_circuit::instruction::{Parameters, create_py_op};
 use qiskit_circuit::operations::{
     BoxDuration, CaseSpecifier, Condition, ControlFlow, ControlFlowInstruction, LoopParam,
     Operation, OperationRef, Param, PauliProductMeasurement, PauliProductRotation, PyInstruction,
@@ -271,9 +271,15 @@ fn pack_instruction(
             pack_control_flow_inst(control_flow_inst, instruction, qpy_data)?
         }
         OperationRef::CustomOperation(_) => {
-            return Err(QpyError::SerializationError(
-                "compiled custom operations are not yet supported in QPY".to_owned(),
-            ));
+            // TODO: QPY has no format for compiled custom operations yet. Until it does, write
+            // them as the Python object they convert to, as the writers for QPY 16 and below do.
+            let converted = custom_operation_as_py_instruction(instruction, qpy_data)?;
+            return pack_instruction(
+                &converted,
+                custom_operations,
+                new_custom_operations,
+                qpy_data,
+            );
         }
         OperationRef::Store(store) => pack_store(store, instruction, qpy_data)?,
     };
@@ -320,6 +326,50 @@ fn pack_instruction(
         custom_operations.insert(new_name.clone(), instruction.op.clone());
     };
     Ok(instruction_pack)
+}
+
+/// Replace the compiled custom operation in `instruction` with the Python object it converts to.
+///
+/// The Python object is wrapped in a [PyInstruction] directly, rather than extracted with
+/// [OperationFromPython], because extraction would turn it back into the compiled operation.
+fn custom_operation_as_py_instruction(
+    instruction: &PackedInstruction,
+    qpy_data: &QPYWriteData,
+) -> Result<PackedInstruction, QpyError> {
+    let OperationRef::CustomOperation(op) = instruction.op.view() else {
+        return Err(QpyError::SerializationError(format!(
+            "internal logic error: {} is not a compiled custom operation",
+            instruction.op.name()
+        )));
+    };
+    let ob = qpy_data
+        .caller
+        .attach("compiled custom operations", |py| -> Result<_, QpyError> {
+            Ok(create_py_op(
+                py,
+                instruction.op.view(),
+                Some(Parameters::Params(
+                    instruction.params_view().iter().cloned().collect(),
+                )),
+                instruction.label.as_deref().map(String::as_str),
+            )?)
+        })?;
+    let py_instruction = PyInstruction {
+        kind: if op.is_unitary() {
+            PyOpKind::Gate
+        } else {
+            PyOpKind::Instruction
+        },
+        qubits: op.num_qubits(),
+        clbits: op.num_clbits(),
+        params: op.num_params(),
+        op_name: op.name().to_owned(),
+        ob,
+    };
+    Ok(PackedInstruction {
+        op: PackedOperation::from_py_instruction(Box::new(py_instruction)),
+        ..instruction.clone()
+    })
 }
 
 fn pack_standard_gate(

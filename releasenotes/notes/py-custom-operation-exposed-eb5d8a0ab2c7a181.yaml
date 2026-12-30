@@ -1,0 +1,8 @@
+---
+features_circuits:
+  - |
+    Custom operations defined in Rust or through the C API can now be accessed from Python. For
+    example, a C API extension module can return a ``QkCircuit`` that contains a custom operation
+    to Python. When you access one of these operations from Python, it is a ``GateFromRust`` if it
+    is unitary, or an ``InstructionFromRust`` otherwise. Previously, accessing these operations
+    raised a :exc:`NotImplementedError`.

@@ -18,6 +18,7 @@ import struct
 from ddt import ddt, data, idata
 
 from qiskit.circuit import QuantumCircuit, QuantumRegister, Qubit, Parameter, Gate, annotation
+from qiskit.circuit.library import RVGate
 from qiskit.circuit.random import random_circuit
 from qiskit.providers.fake_provider import GenericBackendV2
 from qiskit.exceptions import QiskitError
@@ -700,3 +701,26 @@ class TestOutputStreamProperties(QpyCircuitTestCase):
                 unseekable = TestOutputStreamProperties.UnseekableStream(internal_buffer)
                 dump(circuits, unseekable)
                 self.assertEqual(internal_buffer.getbuffer(), seekable.getbuffer())
+
+
+@ddt
+class TestRustCustomOperations(QpyCircuitTestCase):
+    """Test QPY with gates that are stored in the circuit as Rust custom operations."""
+
+    @idata(range(QPY_COMPATIBILITY_VERSION, QPY_VERSION + 1))
+    def test_rv_gate(self, version):
+        """Test that a circuit with RVGates round-trips."""
+        theta = Parameter("θ")
+        qc = QuantumCircuit(2)
+        qc.append(RVGate(0.1, 0.2, 0.3), [0])
+        qc.append(RVGate(theta, 2 * theta, 0.6, label="my_rv"), [1])
+        self.assert_roundtrip_equal(qc, version=version)
+
+    @idata(range(QPY_COMPATIBILITY_VERSION, QPY_VERSION + 1))
+    def test_rv_gate_in_control_flow(self, version):
+        """Test that an RVGate in a control-flow block round-trips."""
+        qc = QuantumCircuit(1, 1)
+        qc.measure(0, 0)
+        with qc.if_test((qc.clbits[0], True)):
+            qc.append(RVGate(0.1, 0.2, 0.3), [0])
+        self.assert_roundtrip_equal(qc, version=version)

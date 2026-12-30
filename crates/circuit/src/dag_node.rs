@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use crate::TupleLikeArg;
 use crate::circuit_data::CircuitData;
 use crate::circuit_instruction::{CircuitInstruction, OperationFromPython, extract_params};
-use crate::operations::{Operation, OperationRef, Param};
+use crate::operations::{Operation, OperationRef, Param, dyn_err_to_pyerr};
 
 use ahash::AHasher;
 use approx::relative_eq;
@@ -423,9 +423,13 @@ impl DAGOpNode {
 
     #[getter]
     fn definition<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let params = self.instruction.params_view();
         let definition = match self.instruction.operation.view() {
-            OperationRef::StandardGate(g) => g.definition(self.instruction.params_view()),
+            OperationRef::StandardGate(g) => g.definition(params),
             OperationRef::PyCustom(i) => i.definition(),
+            OperationRef::CustomOperation(op) => op
+                .definition(params)
+                .map_err(|err| dyn_err_to_pyerr(op.name(), "definition", err))?,
             _ => None,
         };
         definition

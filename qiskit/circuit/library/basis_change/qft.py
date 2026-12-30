@@ -13,8 +13,8 @@
 """Define a Quantum Fourier Transform circuit (QFT) and a native gate (QFTGate)."""
 
 from __future__ import annotations
-import numpy as np
 
+from qiskit._accelerate.circuit_library.library import qft_gate
 from qiskit.circuit.quantumcircuit import QuantumRegister, CircuitInstruction, Gate
 from qiskit.utils.deprecation import deprecate_func
 from ..blueprintcircuit import BlueprintCircuit
@@ -300,17 +300,17 @@ class QFTGate(Gate):
         """
         super().__init__(name="qft", num_qubits=num_qubits, params=[])
 
+    @property
+    def _rust_operation(self):
+        # The native Rust representation of this gate.
+        return qft_gate(self.num_qubits)
+
     def __array__(self, dtype=complex, copy=None):
         """Return a numpy array for the QFTGate."""
         if copy is False:
             raise ValueError("unable to avoid copy while creating an array as requested")
-        n = self.num_qubits
-        nums = np.arange(2**n)
-        outer = np.outer(nums, nums)
-        return np.exp(2j * np.pi * outer * (0.5**n), dtype=dtype) * (0.5 ** (n / 2))
+        return self._rust_operation.to_matrix(self.params, dtype)
 
     def _define(self):
         """Provide a specific decomposition of the QFTGate into a quantum circuit."""
-        from qiskit.synthesis.qft import synth_qft_full
-
-        self.definition = synth_qft_full(num_qubits=self.num_qubits)
+        self.definition = self._rust_operation.definition(self.params)

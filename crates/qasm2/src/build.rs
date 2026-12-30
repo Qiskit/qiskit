@@ -186,7 +186,20 @@ impl CustomOperation for DefinedGate {
         &self,
         params: &[Param],
     ) -> Result<Option<CircuitData>, Box<qiskit_circuit::operations::DynError>> {
-        Ok(self.template.build_definition(params)?)
+        // With Python available, box the error as a `QASM2ParseError` so that it reaches Python
+        // as the same exception that the Python importer raises.
+        self.template.build_definition(params).map_err(
+            |err| -> Box<qiskit_circuit::operations::DynError> {
+                #[cfg(feature = "py")]
+                {
+                    Box::new(pyo3::PyErr::from(err))
+                }
+                #[cfg(not(feature = "py"))]
+                {
+                    Box::new(err)
+                }
+            },
+        )
     }
 }
 
@@ -771,6 +784,11 @@ mod tests {
         let Err(err) = custom.definition(circuit.data()[0].params_view()) else {
             panic!("expected the definition to fail");
         };
+        // With Python available the error is a `QASM2ParseError`, which can't be formatted without
+        // an interpreter, so only check its type.
+        #[cfg(feature = "py")]
+        assert!(err.is::<pyo3::PyErr>());
+        #[cfg(not(feature = "py"))]
         assert!(err.to_string().contains("cannot divide by zero"), "{err}");
     }
 

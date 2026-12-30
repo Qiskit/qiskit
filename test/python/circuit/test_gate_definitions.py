@@ -19,7 +19,9 @@ import numpy as np
 from ddt import ddt, data, idata, unpack
 
 from qiskit import QuantumCircuit, QuantumRegister
+from qiskit.converters import circuit_to_dag, dag_to_circuit
 from qiskit.quantum_info import Operator
+from qiskit.synthesis.one_qubit.one_qubit_decompose import ONE_QUBIT_EULER_BASIS_GATES
 from qiskit.circuit import ParameterVector, Gate, ControlledGate
 from qiskit.circuit.singleton import SingletonGate, SingletonControlledGate
 from qiskit.circuit.library import standard_gates
@@ -180,6 +182,53 @@ class TestGateDefinitions(QiskitTestCase):
         """Test R(v) gate with zero vector returns identity"""
         rv = RVGate(0, 0, 0)
         self.assertTrue(np.array_equal(rv.to_matrix(), np.array([[1, 0], [0, 1]])))
+
+    def test_rv_circuit_equality(self):
+        """Test circuit equality with R(v) gates compares params and basis."""
+
+        def rv_circuit(params, basis="U"):
+            circuit = QuantumCircuit(1)
+            circuit.append(RVGate(*params, basis=basis), [0])
+            return circuit
+
+        circuit = rv_circuit([0.1, 0.2, 0.3])
+        self.assertEqual(circuit, circuit.copy())
+        self.assertEqual(circuit, rv_circuit([0.1, 0.2, 0.3]))
+        self.assertNotEqual(circuit, rv_circuit([0.3, 0.2, 0.1]))
+        self.assertNotEqual(circuit, rv_circuit([0.1, 0.2, 0.3], basis="ZYZ"))
+
+    def test_rv_matches_rust_operation(self):
+        """Test the Python and Rust R(v) gates give the same matrix and definition."""
+        params = [0.4, -1.1, 0.7]
+        for basis in ONE_QUBIT_EULER_BASIS_GATES:
+            with self.subTest(basis=basis):
+                gate = RVGate(*params, basis=basis)
+                rust_operation = gate._rust_operation
+                np.testing.assert_allclose(
+                    rust_operation.to_matrix(params, complex), gate.to_matrix(), atol=1e-12
+                )
+                self.assertEqual(
+                    Operator(rust_operation.definition(params)), Operator(gate.definition)
+                )
+
+    def test_rv_dag_round_trip(self):
+        """Test an R(v) gate keeps its params, label, and basis through a DAG."""
+        circuit = QuantumCircuit(1)
+        circuit.append(RVGate(0.1, 0.2, 0.3, basis="ZYZ", label="rv"), [0])
+        gate = dag_to_circuit(circuit_to_dag(circuit)).data[0].operation
+        self.assertIsInstance(gate, RVGate)
+        self.assertEqual(gate.params, [0.1, 0.2, 0.3])
+        self.assertEqual(gate.label, "rv")
+        self.assertEqual(gate._decomposer.basis, "ZYZ")
+
+    def test_rv_dag_node_definition(self):
+        """Test a DAG node holding an R(v) gate returns the gate's definition."""
+        gate = RVGate(0.1, 0.2, 0.3, basis="ZYZ")
+        circuit = QuantumCircuit(1)
+        circuit.append(gate, [0])
+        node = circuit_to_dag(circuit).op_nodes()[0]
+        self.assertIsNotNone(node.definition)
+        self.assertEqual(Operator(node.definition), Operator(gate.definition))
 
     def test_xx_minus_yy_definition(self):
         """Test XX-YY gate decomposition."""
@@ -356,6 +405,7 @@ class TestGateEquivalenceEqual(QiskitTestCase):
         "SingletonControlledGate",
         "_U0Gate",
         "_DefinedGate",
+        "GateFromRust",
         "_SingletonGateOverrides",
         "_SingletonControlledGateOverrides",
         "QFTGate",
