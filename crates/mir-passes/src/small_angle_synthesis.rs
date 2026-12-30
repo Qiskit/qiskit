@@ -115,7 +115,7 @@ impl SmallAngleSynthesis {
         // then clone the clone to write back each new instruction
         let inst = ir.instructions()[idx].weight();
         let MirOp::PauliRotation(rot) = inst.op() else {
-            panic!("caller must ensure a Pauli rotation");
+            unreachable!("`run` checks that the instruction is a Pauli rotation");
         };
         let qids = inst.qids().clone();
         let p_paulis = rot.paulis().as_slice();
