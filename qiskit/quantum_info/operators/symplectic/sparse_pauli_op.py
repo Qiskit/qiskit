@@ -33,6 +33,7 @@ from qiskit._accelerate.sparse_pauli_op import (
 from qiskit._accelerate.sparse_observable import SparseObservable
 from qiskit.circuit.parameter import Parameter
 from qiskit.circuit.parameterexpression import ParameterExpression
+from qiskit.circuit.parametervector import ParameterVectorElement
 from qiskit.circuit.parametertable import ParameterView
 from qiskit.circuit import QuantumCircuit
 from qiskit.exceptions import QiskitError
@@ -1233,7 +1234,13 @@ class SparsePauliOp(LinearOp):
 
         # turn the parameters to a dictionary
         if isinstance(parameters, Sequence):
-            free_parameters = bound.parameters
+
+            def key(parameter):
+                if isinstance(parameter, ParameterVectorElement):
+                    return (parameter.vector.name, parameter.index, parameter.uuid)
+                return (parameter.name, -1, parameter.uuid)
+
+            free_parameters = sorted(bound.parameters, key=key)
             if len(parameters) != len(free_parameters):
                 raise ValueError(
                     f"Mismatching number of values ({len(parameters)}) and parameters "

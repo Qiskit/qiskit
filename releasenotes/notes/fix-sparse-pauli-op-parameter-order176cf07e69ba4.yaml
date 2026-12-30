@@ -1,0 +1,5 @@
+fixes:
+  - |
+    Fixed :attr:`.SparsePauliOp.assign_parameters` to conform to the class:`.QuantumCircuit`
+    parameter order, with :class:`.ParameterVector` elements sorted numerically by index, matching
+    :attr:`.QuantumCircuit.parameters`.
