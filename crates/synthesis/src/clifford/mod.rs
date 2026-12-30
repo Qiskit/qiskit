@@ -12,7 +12,7 @@
 
 mod bm_synthesis;
 pub(crate) mod greedy_synthesis;
-mod random_clifford;
+pub(crate) mod random_clifford;
 pub(crate) mod utils;
 
 use crate::QiskitError;

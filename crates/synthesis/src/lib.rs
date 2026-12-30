@@ -33,6 +33,8 @@ mod permutation;
 mod qft;
 pub mod qsd;
 pub mod ross_selinger;
+#[cfg(feature = "py")]
+pub mod stabilizer;
 pub mod two_qubit_decompose;
 mod uc_gate;
 mod ucrz;
@@ -54,6 +56,6 @@ pub mod synthesis {
         discrete_basis::discrete_basis, evolution::evolution, linear::linear,
         linear_phase::linear_phase, mcg_up_to_diagonal::mcg_up_to_diagonal,
         multi_controlled::multi_controlled, pauli_products::pauli_products_mod,
-        permutation::permutation, qft::qft, uc_gate::uc_gate,
+        permutation::permutation, qft::qft, stabilizer::stabilizer, uc_gate::uc_gate,
     };
 }

@@ -18,10 +18,13 @@ from ddt import ddt
 
 import numpy as np
 
+from qiskit.circuit import QuantumCircuit
+from qiskit.exceptions import QiskitError
 from qiskit.quantum_info.states import StabilizerState
 from qiskit.quantum_info import random_clifford
 from qiskit.synthesis.stabilizer import synth_stabilizer_layers, synth_stabilizer_depth_lnn
 from qiskit.synthesis.linear.linear_circuits_utils import check_lnn_connectivity
+from qiskit.synthesis.linear_phase import synth_cz_depth_line_mr
 from test import combine
 from test import QiskitTestCase
 
@@ -95,6 +98,42 @@ class TestStabDecomposeLayers(QiskitTestCase):
             # Verify that we get back the ground state |0...0> with probability 1
             target_probs = {"0" * num_qubits: 1}
             self.assertEqual(stab.probabilities_dict(), target_probs)
+
+    @combine(num_qubits=[0, 1, 2, 3, 5], reverse_qubits=[False, True])
+    def test_decompose_stab_custom_cz_func(self, num_qubits, reverse_qubits):
+        """Test synth_stabilizer_layers with a custom cz_synth_func callback."""
+
+        def custom_cz(symmetric_mat):
+            if reverse_qubits:
+                return synth_cz_depth_line_mr(symmetric_mat)
+            nq = symmetric_mat.shape[0]
+            qc = QuantumCircuit(nq, name="CustomCZ")
+            for i in range(nq):
+                for j in range(i + 1, nq):
+                    if symmetric_mat[i, j]:
+                        qc.h(j)
+                        qc.cx(i, j)
+                        qc.h(j)
+            return qc
+
+        rng = np.random.default_rng(4321)
+        for _ in range(5):
+            cliff = random_clifford(num_qubits, seed=rng)
+            stab = StabilizerState(cliff)
+            circ = synth_stabilizer_layers(
+                stab,
+                cz_synth_func=custom_cz,
+                cz_func_reverse_qubits=reverse_qubits,
+                validate=True,
+            )
+            stab_target = StabilizerState(circ)
+            self.assertTrue(stab.equiv(stab_target))
+            self.assertEqual(stab.probabilities_dict(), stab_target.probabilities_dict())
+
+    def test_invalid_input_raises(self):
+        """Test that passing a non-StabilizerState raises QiskitError."""
+        with self.assertRaises(QiskitError):
+            synth_stabilizer_layers(random_clifford(2, seed=42))
 
 
 if __name__ == "__main__":

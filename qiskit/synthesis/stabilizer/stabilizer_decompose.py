@@ -21,14 +21,13 @@ import numpy as np
 
 from qiskit.circuit import QuantumCircuit
 from qiskit.exceptions import QiskitError
-from qiskit.quantum_info import StabilizerState, Clifford, Pauli
-from qiskit.synthesis.linear import calc_inverse_matrix
+from qiskit.quantum_info import StabilizerState, Clifford
 from qiskit.synthesis.linear_phase import synth_cz_depth_line_mr
-from qiskit.synthesis.clifford.clifford_decompose_layers import (
-    _default_cz_synth_func,
-    _reverse_clifford,
-    _create_graph_state,
-    _decompose_graph_state,
+from qiskit.synthesis.clifford.clifford_decompose_layers import _default_cz_synth_func
+from qiskit._accelerate.synthesis.stabilizer import (
+    calc_pauli_diff_stabilizer as _calc_pauli_diff_stabilizer_rs,
+    synth_stabilizer_layers as _synth_stabilizer_layers_rs,
+    synth_stabilizer_layers_custom_cz as _synth_stabilizer_layers_custom_cz_rs,
 )
 
 
@@ -85,79 +84,59 @@ def synth_stabilizer_layers(
 
     cliff = stab.clifford
     num_qubits = cliff.num_qubits
-
-    if cz_func_reverse_qubits:
-        cliff0 = _reverse_clifford(cliff)
-    else:
-        cliff0 = cliff
-
-    H1_circ, cliff1 = _create_graph_state(cliff0, validate=validate)
-
-    H2_circ, CZ1_circ, S1_circ, _ = _decompose_graph_state(
-        cliff1, validate=validate, cz_synth_func=cz_synth_func
-    )
-
+    tableau = cliff.tableau.astype(bool, copy=False)
     qubit_list = list(range(num_qubits))
-    layeredCircuit = QuantumCircuit(num_qubits)
+    layered_circuit = QuantumCircuit(num_qubits)
 
-    layeredCircuit.append(H2_circ, qubit_list)
-    layeredCircuit.append(S1_circ, qubit_list)
-    layeredCircuit.append(CZ1_circ, qubit_list)
+    if cz_synth_func is _default_cz_synth_func or cz_synth_func is synth_cz_depth_line_mr:
+        use_lnn_cz = cz_synth_func is synth_cz_depth_line_mr
+        h2_data, s1_data, cz_data, h1_data, pauli_data = _synth_stabilizer_layers_rs(
+            tableau,
+            use_lnn_cz,
+            cz_func_reverse_qubits,
+            validate,
+        )
+        h2_circ = QuantumCircuit._from_circuit_data(h2_data, legacy_qubits=True, name="H2")
+        s1_circ = QuantumCircuit._from_circuit_data(s1_data, legacy_qubits=True, name="S1")
+        cz_circ = (
+            QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True)
+            if use_lnn_cz
+            else QuantumCircuit._from_circuit_data(cz_data, legacy_qubits=True, name="CZ")
+        )
+        h1_circ = QuantumCircuit._from_circuit_data(h1_data, legacy_qubits=True, name="H1")
+        pauli_circ = QuantumCircuit._from_circuit_data(
+            pauli_data, legacy_qubits=True, name="Pauli"
+        )
+        layered_circuit.append(h2_circ, qubit_list, copy=False)
+        layered_circuit.append(s1_circ, qubit_list, copy=False)
+        layered_circuit.append(cz_circ, qubit_list, copy=False)
+        layered_circuit.append(h1_circ, qubit_list, copy=False)
+        layered_circuit.append(pauli_circ, qubit_list, copy=False)
+    else:
+        h2_data, s1_data, cz_mat, h1_data = _synth_stabilizer_layers_custom_cz_rs(
+            tableau,
+            cz_func_reverse_qubits,
+            validate,
+        )
+        h2_circ = QuantumCircuit._from_circuit_data(h2_data, legacy_qubits=True, name="H2")
+        s1_circ = QuantumCircuit._from_circuit_data(s1_data, legacy_qubits=True, name="S1")
+        cz_circ = cz_synth_func(cz_mat)
+        h1_circ = QuantumCircuit._from_circuit_data(h1_data, legacy_qubits=True, name="H1")
+        layered_circuit.append(h2_circ, qubit_list, copy=False)
+        layered_circuit.append(s1_circ, qubit_list, copy=False)
+        layered_circuit.append(cz_circ, qubit_list, copy=False)
+        layered_circuit.append(h1_circ, qubit_list, copy=False)
 
-    if cz_func_reverse_qubits:
-        H1_circ = H1_circ.reverse_bits()
-    layeredCircuit.append(H1_circ, qubit_list)
+        clifford_target = Clifford(layered_circuit)
+        pauli_data = _calc_pauli_diff_stabilizer_rs(
+            tableau, clifford_target.tableau.astype(bool, copy=False)
+        )
+        pauli_circ = QuantumCircuit._from_circuit_data(
+            pauli_data, legacy_qubits=True, name="Pauli"
+        )
+        layered_circuit.append(pauli_circ, qubit_list, copy=False)
 
-    # Add Pauli layer to fix the Clifford phase signs
-
-    clifford_target = Clifford(layeredCircuit)
-    pauli_circ = _calc_pauli_diff_stabilizer(cliff, clifford_target)
-    layeredCircuit.append(pauli_circ, qubit_list)
-
-    return layeredCircuit
-
-
-def _calc_pauli_diff_stabilizer(cliff, cliff_target):
-    """Given two Cliffords whose stabilizers differ by a Pauli, we find this Pauli."""
-
-    num_qubits = cliff.num_qubits
-    if cliff.num_qubits != cliff_target.num_qubits:
-        raise QiskitError("num_qubits is not the same for the original clifford and the target.")
-
-    # stabilizer generators of the original clifford
-    stab_gen = StabilizerState(cliff).clifford.to_dict()["stabilizer"]
-
-    # stabilizer state of the target clifford
-    ts = StabilizerState(cliff_target)
-
-    phase_destab = [False] * num_qubits
-    phase_stab = [ts.expectation_value(Pauli(stab_gen[i])) == -1 for i in range(num_qubits)]
-
-    phase = []
-    phase.extend(phase_destab)
-    phase.extend(phase_stab)
-    phase = np.array(phase, dtype=int)
-
-    A = cliff.symplectic_matrix.astype(bool, copy=False)
-    Ainv = calc_inverse_matrix(A)
-
-    # By carefully writing how X, Y, Z gates affect each qubit, all we need to compute
-    # is A^{-1} * (phase)
-    C = np.matmul(Ainv, phase) % 2
-
-    # Create the Pauli
-    pauli_circ = QuantumCircuit(num_qubits, name="Pauli")
-    for k in range(num_qubits):
-        destab = C[k]
-        stab = C[k + num_qubits]
-        if stab and destab:
-            pauli_circ.y(k)
-        elif stab:
-            pauli_circ.x(k)
-        elif destab:
-            pauli_circ.z(k)
-
-    return pauli_circ
+    return layered_circuit
 
 
 def synth_stabilizer_depth_lnn(stab: StabilizerState) -> QuantumCircuit:
