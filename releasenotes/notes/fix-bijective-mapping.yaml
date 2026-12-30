@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    :meth:`.Layout.from_dict` (and the :class:`.Layout` constructor) now raises
+    :class:`.LayoutError` when the input dictionary is not a bijective mapping,
+    for example when two virtual qubits are mapped to the same physical qubit.
+    Previously such input was silently accepted, leaving the :class:`.Layout`
+    in an inconsistent internal state.
