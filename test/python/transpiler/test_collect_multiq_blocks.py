@@ -19,8 +19,9 @@ import unittest
 
 from qiskit.circuit import QuantumCircuit, QuantumRegister
 from qiskit.converters import circuit_to_dag
+from qiskit.quantum_info import Clifford
 from qiskit.transpiler import PassManager
-from qiskit.transpiler.passes import CollectMultiQBlocks
+from qiskit.transpiler.passes import CollectCliffords, CollectMultiQBlocks
 from test import QiskitTestCase
 
 
@@ -96,6 +97,37 @@ class TestCollect2qBlocks(QiskitTestCase):
         pass_nodes = [set(bl) for bl in pass_.property_set["block_list"]]
 
         self.assertEqual(dag_nodes, pass_nodes)
+
+    def test_after_collect_cliffords(self):
+        """A Clifford created by an earlier pass is left out of gate blocks."""
+        qc = QuantumCircuit(2)
+        qc.h(0)
+        qc.cx(0, 1)
+        qc.s(1)
+
+        pm = PassManager([CollectCliffords(), CollectMultiQBlocks()])
+        result = pm.run(qc)
+
+        self.assertEqual(len(result.data), 1)
+        self.assertIsInstance(result.data[0].operation, Clifford)
+        self.assertEqual(pm.property_set["block_list"], [])
+
+    def test_clifford_separates_gate_blocks(self):
+        """An explicitly appended Clifford separates gates on the same qubits."""
+        clifford_circuit = QuantumCircuit(2)
+        clifford_circuit.h(0)
+        clifford_circuit.cx(0, 1)
+        qc = QuantumCircuit(2)
+        qc.cx(0, 1)
+        qc.append(Clifford(clifford_circuit), [0, 1])
+        qc.cz(0, 1)
+
+        pm = PassManager([CollectMultiQBlocks()])
+        self.assertEqual(pm.run(qc), qc)
+        self.assertEqual(
+            [[node.name for node in block] for block in pm.property_set["block_list"]],
+            [["cx"], ["cz"]],
+        )
 
     def test_block_with_classical_register(self):
         """Test that only blocks that share quantum wires are added to the block.
