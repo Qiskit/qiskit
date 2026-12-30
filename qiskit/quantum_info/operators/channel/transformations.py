@@ -175,19 +175,35 @@ def _from_operator(rep, data, input_dim, output_dim):
     raise QiskitError(f"Invalid QuantumChannel {rep}")
 
 
-def _kraus_to_operator(data):
+def _kraus_to_operator(data, atol=ATOL_DEFAULT):
     """Transform Kraus representation to Operator representation."""
-    if data[1] is not None or len(data[0]) > 1:
+    if data[1] is not None:
         raise QiskitError("Channel cannot be converted to Operator representation")
-    return data[0][0]
+    kraus = data[0]
+    if len(kraus) == 1:
+        return kraus[0]
+    # Proportional Kraus operators correspond to a rank-1 (single-operator) channel.
+    ref = max(kraus, key=lambda mat: np.sum(np.abs(mat) ** 2))
+    ref_norm_sq = np.sum(np.abs(ref) ** 2)
+    if ref_norm_sq <= atol**2:
+        return np.zeros_like(ref)
+    norm_sq = 0.0
+    for mat in kraus:
+        coeff = np.vdot(ref, mat) / ref_norm_sq
+        if not np.allclose(mat, coeff * ref, atol=atol):
+            raise QiskitError("Channel cannot be converted to Operator representation")
+        norm_sq += float(np.abs(coeff) ** 2)
+    return np.sqrt(norm_sq) * ref
 
 
 def _stinespring_to_operator(data, output_dim):
     """Transform Stinespring representation to Operator representation."""
     trace_dim = data[0].shape[0] // output_dim
-    if data[1] is not None or trace_dim != 1:
+    if data[1] is not None:
         raise QiskitError("Channel cannot be converted to Operator representation")
-    return data[0]
+    if trace_dim == 1:
+        return data[0]
+    return _kraus_to_operator(_stinespring_to_kraus(data, output_dim))
 
 
 def _superop_to_choi(data, input_dim, output_dim):

@@ -318,6 +318,28 @@ class TestTransformations(ChannelTestCase):
             self.assertTrue(matrix_equal(chan2.data, chan1.data, ignore_phase=True))
         self.assertRaises(QiskitError, Operator, Kraus(self.depol_kraus(0.5)))
 
+        # Proportional Kraus operators represent a single operator up to global phase.
+        kraus = Kraus([0.6 * self.UX, 0.8j * self.UX])
+        self.assertTrue(kraus.is_unitary())
+        self.assertTrue(matrix_equal(kraus.to_operator().data, self.UX, ignore_phase=True))
+        self.assertTrue(Stinespring(kraus).is_unitary())
+        self.assertTrue(
+            matrix_equal(Stinespring(kraus).to_operator().data, self.UX, ignore_phase=True)
+        )
+        self.assertTrue(Choi(kraus).is_unitary())
+        self.assertRaises(
+            QiskitError,
+            lambda: Kraus([np.sqrt(0.8) * self.UI, np.sqrt(0.2) * self.UX]).to_operator(),
+        )
+        # Zero Kraus operator alongside a unitary operator should still reduce.
+        self.assertTrue(
+            matrix_equal(
+                Kraus([np.zeros_like(self.UX), self.UX]).to_operator().data,
+                self.UX,
+                ignore_phase=True,
+            )
+        )
+
     def test_kraus_to_choi(self):
         """Test Kraus to Choi transformation."""
         # Test unitary channels
