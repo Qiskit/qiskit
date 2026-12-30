@@ -14,7 +14,7 @@
 
 use hashbrown::HashMap;
 
-use qiskit_mir::prelude::*;
+use qiskit_mir::{ops::pbc::AngleType, prelude::*};
 use qiskit_passmanager::{PassContext, StaticPass};
 
 /// Decompose PBC operations (non-Clifford rotations and measurements) that span more
@@ -52,6 +52,7 @@ pub struct LocalizePbc {
     // TODO: where should this come from? `SmallAngleToAncilla` needs the same map.
     // keeps this pass target-agnostic, read the target/ancilla_for map from the `PassContext`?
     // for now, assume the caller builds this mapping
+    // Related, issue #17337 asks whether qid metadata can identity pivots
     _ancilla_for: HashMap<Qid, Qid>,
 }
 
@@ -59,7 +60,32 @@ impl LocalizePbc {
     pub fn new(_ancilla_for: HashMap<Qid, Qid>) -> Self {
         Self { _ancilla_for }
     }
-    fn localize(&self, _ir: &mut Mir, _idx: Index) -> anyhow::Result<bool> {
+
+    /// Decompose the operation at `idx` into in-module operations linked by `ZZ` projections.
+    ///
+    /// Returns whether `ir` was modified.
+    ///
+    /// **Panics** if the instruction at `idx` is not a Pauli rotation or measurement on two or more
+    /// modules.
+    fn localize(&self, ir: &mut Mir, idx: Index) -> anyhow::Result<bool> {
+        let inst = ir.instructions()[idx].weight();
+        let _qids @ &[_, _, ..] = inst.qids().inner() else {
+            unreachable!("`run` checks that the instruction spans modules");
+        };
+        let _paulis = match inst.op() {
+            MirOp::PauliRotation(rot) => rot.paulis(),
+            MirOp::PauliMeasure(ppm) => ppm.paulis(),
+            _ => unreachable!("`run` checks that the instruction is a rotation or measurement"),
+        };
+
+        // TODO: use `AngleType::is_clifford` from #17853
+        if let MirOp::PauliRotation(rot) = inst.op()
+            && rot.angle().get() % AngleType::S_LIKE.get() == 0.0
+        {
+            return Ok(false);
+        }
+
+        // TODO: split into one piece per module
         Ok(false)
     }
 }
@@ -68,9 +94,23 @@ impl StaticPass<Mir> for LocalizePbc {
     fn run(&self, mut ir: Box<Mir>, context: &mut PassContext) -> anyhow::Result<Box<Mir>> {
         let mut modified = false;
         let mut next_index = ir.instructions().head_index();
+
         while let Some(cur_index) = next_index {
-            next_index = ir.instructions()[cur_index].next();
-            modified |= self.localize(&mut ir, cur_index)?;
+            let node = &ir.instructions()[cur_index];
+            next_index = node.next();
+            let inst = node.weight();
+
+            // only operations on two or more modules need splitting
+            if inst.qids().inner().len() < 2 {
+                continue;
+            }
+
+            match inst.op() {
+                MirOp::PauliRotation(_) | MirOp::PauliMeasure(_) => {
+                    modified |= self.localize(&mut ir, cur_index)?
+                }
+                _ => (),
+            }
         }
         context.ir_modified = modified;
         Ok(ir)
