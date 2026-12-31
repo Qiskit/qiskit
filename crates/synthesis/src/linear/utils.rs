@@ -78,53 +78,50 @@ pub fn gauss_elimination_with_perm_inner(
     if let Some(ncols_val) = ncols {
         n = usize::min(n, ncols_val); // no. of active columns
     }
+    let full = full_elim == Some(true);
     let mut perm: Vec<usize> = Vec::from_iter(0..m);
 
     let mut r = 0; // current rank
-    let k = 0; // current pivot column
-    let mut new_k = 0;
+    let mut k = 0; // current pivot column search start
     while (r < m) && (k < n) {
-        let mut is_non_zero = false;
-        let mut new_r = r;
-        for j in k..n {
-            new_k = k;
+        let mut pivot = None;
+        'outer: for j in k..n {
             for i in r..m {
                 if mat[(i, j)] {
-                    is_non_zero = true;
-                    new_k = j;
-                    new_r = i;
-                    break;
+                    pivot = Some((i, j));
+                    break 'outer;
                 }
             }
-            if is_non_zero {
-                break;
-            }
         }
-        if !is_non_zero {
+        let Some((new_r, new_k)) = pivot else {
             return perm; // A is in the canonical form
-        }
+        };
 
         if new_r != r {
-            let temp_r = mat.slice_mut(s![r, ..]).to_owned();
-            let temp_new_r = mat.slice_mut(s![new_r, ..]).to_owned();
-            mat.slice_mut(s![r, ..]).assign(&temp_new_r);
-            mat.slice_mut(s![new_r, ..]).assign(&temp_r);
+            let (mut row_r, mut row_new_r) = mat.multi_slice_mut((s![r, ..], s![new_r, ..]));
+            azip!((a in &mut row_r, b in &mut row_new_r) std::mem::swap(a, b));
             perm.swap(r, new_r);
         }
 
-        // Copy source row to avoid trying multiple borrows at once
-        let row0 = mat.row(r).to_owned();
-        mat.axis_iter_mut(Axis(0))
-            .enumerate()
-            .filter(|(i, row)| {
-                (full_elim == Some(true) && (*i < r) && row[new_k])
-                    || (*i > r && *i < m && row[new_k])
-            })
-            .for_each(|(_i, mut row)| {
-                row.zip_mut_with(&row0, |x, &y| *x ^= y);
-            });
+        if full && r > 0 {
+            let (mut top, pivot_row) = mat.multi_slice_mut((s![0..r, ..], s![r, ..]));
+            for mut row in top.axis_iter_mut(Axis(0)) {
+                if row[new_k] {
+                    row.zip_mut_with(&pivot_row, |x, &y| *x ^= y);
+                }
+            }
+        }
+        if r + 1 < m {
+            let (pivot_row, mut below) = mat.multi_slice_mut((s![r, ..], s![r + 1..m, ..]));
+            for mut row in below.axis_iter_mut(Axis(0)) {
+                if row[new_k] {
+                    row.zip_mut_with(&pivot_row, |x, &y| *x ^= y);
+                }
+            }
+        }
 
         r += 1;
+        k = new_k + 1;
     }
     perm
 }
@@ -260,4 +257,77 @@ pub fn replace_row_inner(mut mat: ArrayViewMut2<bool>, i: usize, row: ArrayView1
     let mut x = mat.slice_mut(s![i, ..]);
     let y = row.slice(s![..]);
     Zip::from(&mut x).and(&y).for_each(|x, &y| *x = y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_gauss_elimination_with_perm_inner_canonical_form() {
+        let mut rng = Pcg64Mcg::seed_from_u64(12345);
+        for &(m, n, ncols, full_elim) in &[
+            (4, 4, None, false),
+            (4, 4, None, true),
+            (6, 12, Some(6), false),
+            (6, 12, Some(6), true),
+            (10, 7, None, false),
+            (17, 34, Some(17), false),
+            (70, 140, Some(70), false),
+        ] {
+            let orig = Array2::from_shape_fn((m, n), |_| rng.random_bool(0.5));
+            let mut mat = orig.clone();
+            let perm = gauss_elimination_with_perm_inner(mat.view_mut(), ncols, Some(full_elim));
+            let active = ncols.unwrap_or(n);
+            let rank = compute_rank_after_gauss_elim_inner(mat.slice(s![.., 0..active]));
+
+            // Pivot columns must be strictly increasing, zero below (and above if full_elim)
+            let mut prev_col = None;
+            for r in 0..rank {
+                let pivot_col = (0..active)
+                    .find(|&c| mat[[r, c]])
+                    .expect("non-zero row must have pivot in active columns");
+                if let Some(pc) = prev_col {
+                    assert!(pivot_col > pc);
+                }
+                prev_col = Some(pivot_col);
+                for i in (r + 1)..m {
+                    assert!(!mat[[i, pivot_col]]);
+                }
+                if full_elim {
+                    for i in 0..r {
+                        assert!(!mat[[i, pivot_col]]);
+                    }
+                }
+            }
+            for r in rank..m {
+                assert!((0..active).all(|c| !mat[[r, c]]));
+            }
+            // perm must be a valid permutation of 0..m
+            let mut sorted_perm = perm.clone();
+            sorted_perm.sort_unstable();
+            assert_eq!(sorted_perm, (0..m).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn test_gauss_elimination_left_inverse_product() {
+        let mut rng = Pcg64Mcg::seed_from_u64(67890);
+        for n in [1usize, 4, 16, 65] {
+            let a = random_invertible_binary_matrix_inner(n, Some(42 + n as u64));
+            let b = Array2::from_shape_fn((n, n), |_| rng.random_bool(0.5));
+
+            let a_inv = calc_inverse_matrix_inner(a.view(), false).unwrap();
+            let expected = binary_matmul_inner(a_inv.view(), b.view()).unwrap();
+
+            let mut aug = concatenate(Axis(1), &[a.view(), b.view()]).unwrap();
+            gauss_elimination_with_perm_inner(aug.view_mut(), Some(n), Some(true));
+            assert_eq!(
+                compute_rank_after_gauss_elim_inner(aug.slice(s![.., 0..n])),
+                n
+            );
+            let actual = aug.slice(s![.., n..2 * n]).to_owned();
+            assert_eq!(actual, expected);
+        }
+    }
 }

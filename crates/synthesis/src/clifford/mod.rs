@@ -12,7 +12,8 @@
 
 mod bm_synthesis;
 pub(crate) mod greedy_synthesis;
-mod random_clifford;
+pub(crate) mod layered_synthesis;
+pub(crate) mod random_clifford;
 pub(crate) mod utils;
 
 use crate::QiskitError;
@@ -88,6 +89,8 @@ fn synth_clifford_bm(clifford: PyReadonlyArray2<bool>) -> PyResult<PyCircuitData
 
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod clifford {
+    #[pymodule_export]
+    use super::layered_synthesis::synth_stabilizer_layers;
     #[pymodule_export]
     use super::{random_clifford_tableau, synth_clifford_bm, synth_clifford_greedy};
 }

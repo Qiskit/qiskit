@@ -10,8 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
-use crate::linear::utils::calc_inverse_matrix_inner;
-use ndarray::{Array1, Array2, ArrayView2, azip, s};
+use ndarray::{Array2, ArrayView2, azip, s};
 use qiskit_circuit::Qubit;
 use qiskit_circuit::operations::{Param, StandardGate};
 use qiskit_quantum_info::clifford::Clifford;
@@ -126,6 +125,62 @@ impl SymplecticMatrix {
 /// Represents the return type of Clifford synthesis algorithms.
 pub type CliffordGatesVec = Vec<(StandardGate, SmallVec<[Param; 3]>, SmallVec<[Qubit; 2]>)>;
 
+/// Solve `A * C = phase_diff` over GF(2) in `O(n^2)` time using the symplectic inverse
+/// identity `A^{-1} = Omega * A^T * Omega` and return the corresponding Pauli layer.
+///
+/// Given a `(2n) x (2n + 1)` Clifford tableau `[D_X | D_Z | p_D; S_X | S_Z | p_S]` and
+/// a `2n`-bit `phase_diff = [phase_destab; phase_stab]`:
+/// - `C[0..n]   = S_Z^T * phase_destab ^ D_Z^T * phase_stab` (Z component)
+/// - `C[n..2n]  = S_X^T * phase_destab ^ D_X^T * phase_stab` (X component)
+///
+/// Works for both stabilizer synthesis (`phase_destab = 0`) and full Clifford synthesis.
+pub(crate) fn calc_pauli_diff_from_phase(
+    tableau: ArrayView2<bool>,
+    phase_diff: &[bool],
+) -> Result<CliffordGatesVec, String> {
+    let nrows = tableau.nrows();
+    if !nrows.is_multiple_of(2) || tableau.ncols() != nrows + 1 {
+        return Err(format!(
+            "Invalid Clifford tableau dimensions ({}, {}); expected (2n, 2n + 1).",
+            nrows,
+            tableau.ncols()
+        ));
+    }
+    let n = nrows / 2;
+    if phase_diff.len() != 2 * n {
+        return Err(format!(
+            "Invalid phase_diff length {}; expected {}.",
+            phase_diff.len(),
+            2 * n
+        ));
+    }
+
+    let mut pauli_gates: CliffordGatesVec = Vec::new();
+    for k in 0..n {
+        let mut destab = false;
+        let mut stab_bit = false;
+        for i in 0..n {
+            if phase_diff[i] {
+                destab ^= tableau[[n + i, n + k]];
+                stab_bit ^= tableau[[n + i, k]];
+            }
+            if phase_diff[n + i] {
+                destab ^= tableau[[i, n + k]];
+                stab_bit ^= tableau[[i, k]];
+            }
+        }
+        if stab_bit && destab {
+            pauli_gates.push((StandardGate::Y, smallvec![], smallvec![Qubit::new(k)]));
+        } else if stab_bit {
+            pauli_gates.push((StandardGate::X, smallvec![], smallvec![Qubit::new(k)]));
+        } else if destab {
+            pauli_gates.push((StandardGate::Z, smallvec![], smallvec![Qubit::new(k)]));
+        }
+    }
+
+    Ok(pauli_gates)
+}
+
 /// Given a sequence of Clifford gates that correctly implements the symplectic matrix
 /// of the target clifford tableau, adds the Pauli gates to also match the phase of
 /// the tableau.
@@ -141,31 +196,14 @@ pub fn adjust_final_pauli_gates(
     let target_phase = target_tableau.column(2 * num_qubits);
     let sim_phase = simulated_clifford.tableau.get_phase();
 
-    let delta_phase = target_phase
+    let delta_phase: Vec<bool> = target_phase
         .iter()
         .zip((0..sim_phase.len()).map(|i| sim_phase[i]))
-        .map(|(&a, b)| a ^ b);
+        .map(|(&a, b)| a ^ b)
+        .collect();
 
-    // compute inverse of the symplectic matrix
-    let smat = target_tableau.slice(s![.., ..2 * num_qubits]);
-    let smat_inv = calc_inverse_matrix_inner(smat, false)?;
-
-    // compute smat_inv * delta_phase
-    let arr1 = smat_inv.map(|v| *v as usize);
-    let vec2: Vec<usize> = delta_phase.map(|v| v as usize).collect();
-    let arr2 = Array1::from(vec2);
-    let delta_phase_pre = arr1.dot(&arr2).map(|v| v % 2 == 1);
-
-    // add pauli gates
-    for qubit in 0..num_qubits {
-        if delta_phase_pre[qubit] && delta_phase_pre[qubit + num_qubits] {
-            gate_seq.push((StandardGate::Y, smallvec![], smallvec![Qubit::new(qubit)]));
-        } else if delta_phase_pre[qubit] {
-            gate_seq.push((StandardGate::Z, smallvec![], smallvec![Qubit::new(qubit)]));
-        } else if delta_phase_pre[qubit + num_qubits] {
-            gate_seq.push((StandardGate::X, smallvec![], smallvec![Qubit::new(qubit)]));
-        }
-    }
+    let pauli_gates = calc_pauli_diff_from_phase(target_tableau, &delta_phase)?;
+    gate_seq.extend(pauli_gates);
 
     Ok(())
 }
