@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :func:`.transpile` failing on a two-qubit gate that the :class:`.Target`
+    only supports in the opposite direction, when the target uses different
+    two-qubit gates on different couplers. :class:`.BasisTranslator` now leaves
+    such gates unchanged so :class:`.GateDirection` can flip them.
+
+    Fixed `#17442 <https://github.com/Qiskit/qiskit/issues/17442>`__.
