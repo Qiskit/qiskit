@@ -14,11 +14,25 @@
 
 import unittest
 
+import numpy as np
+
 from qiskit import QuantumRegister, QuantumCircuit, ClassicalRegister
 from qiskit.circuit import Qubit
 from qiskit.passmanager.flow_controllers import DoWhileController
-from qiskit.transpiler import PassManager, Layout
-from qiskit.transpiler.passes import OptimizeSwapBeforeMeasure, DAGFixedPoint, SetLayout
+from qiskit.quantum_info import Operator
+from qiskit.transpiler import PassManager, Layout, CouplingMap
+from qiskit.transpiler.passes import (
+    ApplyLayout,
+    BasicSwap,
+    DAGFixedPoint,
+    ElidePermutations,
+    EnlargeWithAncilla,
+    FullAncillaAllocation,
+    OptimizeSwapBeforeMeasure,
+    SabreSwap,
+    SetLayout,
+    TrivialLayout,
+)
 from qiskit.converters import circuit_to_dag
 from test import QiskitTestCase
 
@@ -492,6 +506,117 @@ class TestOptimizeSwapBeforeMeasureFixedPoint(QiskitTestCase):
 
         self.assertEqual(circuit, after)
         self.assertIsNone(after.layout)
+
+
+class TestOptimizeSwapBeforeMeasureOutputPermutation(QiskitTestCase):
+    """Test that the permutation caused by the removed swaps is tracked correctly when the pass is
+    combined with other layout and routing passes.
+
+    The circuits have no measurements, so that they have a well-defined unitary. All trailing swaps
+    are removed by the pass, which permutes the output state of the circuit, and the recorded
+    permutation must make the transpiled circuit equivalent to the original one.
+    """
+
+    NUM_CIRCUITS = 25
+
+    @staticmethod
+    def _circuit(seed):
+        """A small pseudo-random circuit followed by a few trailing swaps."""
+        rng = np.random.default_rng(seed)
+        num_qubits = int(rng.integers(3, 6))
+        circuit = QuantumCircuit(num_qubits)
+        for _ in range(int(rng.integers(3, 10))):
+            kind = rng.random()
+            a, b = (int(x) for x in rng.choice(num_qubits, size=2, replace=False))
+            if kind < 0.4:
+                circuit.cx(a, b)
+            elif kind < 0.6:
+                circuit.h(a)
+            else:
+                circuit.rz(float(rng.random()), a)
+        for _ in range(int(rng.integers(1, 4))):
+            a, b = (int(x) for x in rng.choice(num_qubits, size=2, replace=False))
+            circuit.swap(a, b)
+        return circuit
+
+    @staticmethod
+    def _layout_passes(coupling_map):
+        return [
+            TrivialLayout(coupling_map),
+            FullAncillaAllocation(coupling_map),
+            EnlargeWithAncilla(),
+            ApplyLayout(),
+        ]
+
+    def _assert_equivalent(self, make_pass_manager):
+        """Check that the transpiled circuits are equivalent to the original ones."""
+        for seed in range(self.NUM_CIRCUITS):
+            circuit = self._circuit(seed)
+            coupling_map = CouplingMap.from_line(circuit.num_qubits)
+            with self.subTest(seed=seed):
+                transpiled = make_pass_manager(coupling_map).run(circuit)
+                self.assertTrue(Operator.from_circuit(transpiled).equiv(Operator(circuit)))
+
+    def test_after_routing(self):
+        """The permutation is composed into the final layout set by routing."""
+
+        def make_pass_manager(coupling_map):
+            return PassManager(
+                self._layout_passes(coupling_map)
+                + [BasicSwap(coupling_map), OptimizeSwapBeforeMeasure()]
+            )
+
+        self._assert_equivalent(make_pass_manager)
+
+    def test_after_sabre_routing(self):
+        """The permutation is composed into the final layout set by ``SabreSwap``."""
+
+        def make_pass_manager(coupling_map):
+            return PassManager(
+                self._layout_passes(coupling_map)
+                + [SabreSwap(coupling_map, seed=1), OptimizeSwapBeforeMeasure()]
+            )
+
+        self._assert_equivalent(make_pass_manager)
+
+    def test_before_layout(self):
+        """The permutation is recorded as a virtual permutation if no layout is set yet."""
+
+        def make_pass_manager(coupling_map):
+            return PassManager(
+                [OptimizeSwapBeforeMeasure()]
+                + self._layout_passes(coupling_map)
+                + [BasicSwap(coupling_map)]
+            )
+
+        self._assert_equivalent(make_pass_manager)
+
+    def test_before_elide_permutations(self):
+        """The recorded permutation composes with the one from a later ``ElidePermutations``."""
+
+        def make_pass_manager(coupling_map):
+            return PassManager(
+                [OptimizeSwapBeforeMeasure(), ElidePermutations()]
+                + self._layout_passes(coupling_map)
+                + [BasicSwap(coupling_map)]
+            )
+
+        self._assert_equivalent(make_pass_manager)
+
+    def test_repeated_runs(self):
+        """Running the pass more than once does not lose the recorded permutation."""
+
+        def make_pass_manager(coupling_map):
+            return PassManager(
+                self._layout_passes(coupling_map)
+                + [
+                    BasicSwap(coupling_map),
+                    OptimizeSwapBeforeMeasure(),
+                    OptimizeSwapBeforeMeasure(),
+                ]
+            )
+
+        self._assert_equivalent(make_pass_manager)
 
 
 if __name__ == "__main__":
