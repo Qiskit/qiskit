@@ -20,7 +20,7 @@ from qiskit.utils import optionals
 from qiskit.transpiler.passes import HoareOptimizer
 from qiskit.converters import circuit_to_dag
 from qiskit import QuantumCircuit
-from qiskit.circuit.library import XGate, RZGate, CSwapGate, SwapGate
+from qiskit.circuit.library import XGate, RZGate, CSwapGate, SwapGate, UnitaryGate
 from qiskit.dagcircuit import DAGOpNode
 from qiskit.quantum_info import Statevector
 from test import QiskitTestCase
@@ -638,6 +638,64 @@ class TestHoareOptimizer(QiskitTestCase):
         seq = [DAGOpNode(op=CSwapGate()), DAGOpNode(op=SwapGate())]
         with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
             self.assertTrue(HoareOptimizer()._is_identity(seq))
+
+    def test_controlled_unitary_relative_phase(self):
+        """Controlled unitaries must preserve relative phases."""
+        for num_controls in (1, 2):
+            with self.subTest(num_controls=num_controls):
+                circuit = QuantumCircuit(num_controls + 1)
+                circuit.h(range(num_controls))
+
+                x = UnitaryGate([[0, 1], [1, 0]])
+                ix = UnitaryGate([[0, 1j], [1j, 0]])
+
+                qubits = list(range(num_controls + 1))
+
+                circuit.append(x.control(num_controls), qubits)
+                circuit.append(ix.control(num_controls), qubits)
+
+                circuit.h(range(num_controls))
+
+                with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+                    result = HoareOptimizer()(circuit)
+
+                self.assertTrue(Statevector(circuit).equiv(Statevector(result)))
+
+    def test_unitary_identity_cases(self):
+        """Verify phase-sensitive unitary cancellation."""
+        x = UnitaryGate([[0, 1], [1, 0]])
+        ix = UnitaryGate([[0, 1j], [1j, 0]])
+        z = UnitaryGate([[1, 0], [0, -1]])
+
+        cx = x.control(1, annotated=False)
+        cix = ix.control(1, annotated=False)
+        cz = z.control(1, annotated=False)
+
+        cases = [
+            ("Uncontrolled exact inverse", x, x, True),
+            ("Uncontrolled global phase", x, ix, True),
+            ("Uncontrolled different gates", x, z, False),
+            ("Controlled exact inverse", cx, cx, True),
+            ("Controlled relative phase", cx, cix, False),
+            ("Controlled complex inverse", cix, cix.inverse(), True),
+            ("Controlled different gates", cx, cz, False),
+            ("First gate controlled", cx, ix, False),
+            ("Second gate controlled", x, cix, False),
+            ("Mixed exact inverse", cx, x, True),
+            ("Multiple controls", x.control(2), ix.control(2), False),
+            ("Multiple controls inverse", x.control(2), x.control(2), True),
+        ]
+
+        with self.assertWarnsRegex(DeprecationWarning, "HoareOptimizer"):
+            optimizer = HoareOptimizer()
+
+        for name, first, second, expected in cases:
+            with self.subTest(case=name):
+                sequence = [
+                    DAGOpNode(op=first),
+                    DAGOpNode(op=second),
+                ]
+                self.assertEqual(optimizer._is_identity(sequence), expected)
 
     def test_multiple_pass(self):
         """Verify that multiple pass can be run
