@@ -270,6 +270,24 @@ class TestSabreSwap(QiskitTestCase):
 
         self.assertEqual(new_qc.num_nonlocal_gates(), 7)
 
+    def test_fake_run(self):
+        """A fake run leaves the circuit unchanged but sets the same final layout as a real run.
+        See https://github.com/Qiskit/qiskit/issues/17759"""
+        circuit = QuantumCircuit(3)
+        circuit.cx(0, 2)
+        coupling = CouplingMap.from_line(3)
+
+        fake_pm = PassManager(SabreSwap(coupling, "decay", seed=5, fake_run=True, trials=1))
+        real_pm = PassManager(SabreSwap(coupling, "decay", seed=5, fake_run=False, trials=1))
+        fake_out = fake_pm.run(circuit)
+        real_out = real_pm.run(circuit)
+
+        self.assertEqual(fake_out, circuit)
+        self.assertNotIn("swap", fake_out.count_ops())
+        self.assertEqual(real_out.count_ops().get("swap", 0), 1)
+        self.assertIsInstance(fake_pm.property_set["final_layout"], Layout)
+        self.assertEqual(fake_pm.property_set["final_layout"], real_pm.property_set["final_layout"])
+
     def test_do_not_change_cm(self):
         """Coupling map should not change.
         See https://github.com/Qiskit/qiskit-terra/issues/5675"""
