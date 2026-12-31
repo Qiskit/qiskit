@@ -15,8 +15,9 @@ use hashbrown::HashSet;
 use pyo3::prelude::*;
 use qiskit_circuit::dag_circuit::{DAGCircuit, NodeType, PyDAGCircuit};
 use qiskit_circuit::operations::Operation;
-use qiskit_circuit::operations::StandardGate;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
+
+use super::common::DIAGONAL_GATES;
 
 /// Run the RemoveDiagonalGatesBeforeMeasure pass on `dag`.
 /// Args:
@@ -37,28 +38,6 @@ pub fn py_run_remove_diagonal_before_measure(dag: &mut PyDAGCircuit) -> PyResult
 /// # Returns:
 /// The optimized DAG.
 pub fn run_remove_diagonal_before_measure(dag: &mut DAGCircuit) {
-    static DIAGONAL_GATES: [StandardGate; 16] = [
-        // 1Q gates
-        StandardGate::RZ,
-        StandardGate::Z,
-        StandardGate::T,
-        StandardGate::S,
-        StandardGate::Tdg,
-        StandardGate::Sdg,
-        StandardGate::U1,
-        StandardGate::Phase,
-        // 2Q gates
-        StandardGate::CZ,
-        StandardGate::CRZ,
-        StandardGate::CU1,
-        StandardGate::RZZ,
-        StandardGate::CPhase,
-        StandardGate::CS,
-        StandardGate::CSdg,
-        // 3Q gates
-        StandardGate::CCZ,
-    ];
-
     let is_measure = |node: NodeIndex| -> bool {
         matches!(&dag[node], NodeType::Operation(inst) if inst.op.name() == "measure")
     };

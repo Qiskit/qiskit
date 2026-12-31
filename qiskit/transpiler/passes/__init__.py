@@ -91,6 +91,7 @@ Optimizations
    OptimizeCliffordT
    OptimizeCliffords
    OptimizeSwapBeforeMeasure
+   OptimizeToffoliPairs
    RemoveDiagonalGatesBeforeMeasure
    RemoveFinalReset
    RemoveIdentityEquivalent

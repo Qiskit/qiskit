@@ -17,6 +17,28 @@ use std::f64::consts::PI;
 use crate::gate_metrics::rotation_trace_and_dim;
 use qiskit_circuit::operations::StandardGate;
 
+pub(super) const DIAGONAL_GATES: [StandardGate; 16] = [
+    // 1Q gates
+    StandardGate::RZ,
+    StandardGate::Z,
+    StandardGate::T,
+    StandardGate::S,
+    StandardGate::Tdg,
+    StandardGate::Sdg,
+    StandardGate::U1,
+    StandardGate::Phase,
+    // 2Q gates
+    StandardGate::CZ,
+    StandardGate::CRZ,
+    StandardGate::CU1,
+    StandardGate::RZZ,
+    StandardGate::CPhase,
+    StandardGate::CS,
+    StandardGate::CSdg,
+    // 3Q gates
+    StandardGate::CCZ,
+];
+
 // Default value for tolerance level. It is used to check the fidely tolerance.
 pub const MINIMUM_TOL: f64 = 1e-12;
 
