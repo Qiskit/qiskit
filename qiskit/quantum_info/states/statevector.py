@@ -981,9 +981,10 @@ class Statevector(QuantumState, TolerancesMixin):
         tensor_shape = tensor.shape
 
         # Perform contraction
+        out_tensor_shape = tuple(reversed(oper._op_shape.dims_l())) + tensor_shape[len(indices) :]
         tensor = np.reshape(
             np.dot(oper.data, np.reshape(tensor, contract_shape)),
-            tensor_shape,
+            out_tensor_shape,
         )
 
         # Transpose back to  original subsystem spec and flatten
