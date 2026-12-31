@@ -60,15 +60,18 @@ class ShapedMixin(Shaped):
         return f"{type(self).__name__}(<{self.shape}>)"
 
     @property
-    def shape(self):
+    def shape(self) -> tuple[int, ...]:
+        """The array shape of this object."""
         return self._shape
 
     @property
-    def ndim(self):
+    def ndim(self) -> int:
+        """The number of array dimensions of this object."""
         return len(self._shape)
 
     @property
-    def size(self):
+    def size(self) -> int:
+        """The total dimension of this object, i.e. the product of the entries of :attr:`~shape`."""
         return int(np.prod(self._shape, dtype=int))
 
 
