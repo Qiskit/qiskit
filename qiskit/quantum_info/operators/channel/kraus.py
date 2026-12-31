@@ -159,7 +159,7 @@ class Kraus(QuantumChannel):
             # Standard Kraus map
             data = (kraus[0], None)
         else:
-            # General (non-CPTP) Kraus map
+            # Generalized Kraus map
             data = kraus
         super().__init__(data, op_shape=op_shape)
 
@@ -177,7 +177,7 @@ class Kraus(QuantumChannel):
     def is_cptp(self, atol=None, rtol=None):
         """Return True if completely-positive trace-preserving."""
         if self._data[1] is not None:
-            return False
+            return super().is_cptp(atol=atol, rtol=rtol)
         if atol is None:
             atol = self.atol
         if rtol is None:

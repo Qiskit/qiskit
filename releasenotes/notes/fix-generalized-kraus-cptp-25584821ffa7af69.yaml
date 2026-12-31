@@ -1,0 +1,8 @@
+fixes:
+  - |
+    Fixed :meth:`.Kraus.is_cptp` incorrectly rejecting generalized
+    Kraus representations that define completely positive,
+    trace-preserving channels. Instruction conversion now converts
+    generalized CPTP channels to a standard Kraus representation
+    before constructing the instruction.
+

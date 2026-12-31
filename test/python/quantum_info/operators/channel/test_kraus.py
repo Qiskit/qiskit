@@ -19,7 +19,7 @@ from numpy.testing import assert_allclose
 
 from qiskit import QiskitError
 from qiskit.quantum_info.states import DensityMatrix
-from qiskit.quantum_info import Kraus, Operator
+from qiskit.quantum_info import Kraus, Operator, Choi
 from .channel_test_case import ChannelTestCase
 
 
@@ -116,6 +116,42 @@ class TestKraus(ChannelTestCase):
         # Non-CPTP should return false
         self.assertFalse(Kraus(([self.UI], [self.UX])).is_cptp())
         self.assertFalse(Kraus([self.UI, self.UX]).is_cptp())
+
+    def test_is_cptp_generalized(self):
+        """Test CPTP validation for generalized Kraus maps."""
+        zero = np.zeros_like(self.UI)
+
+        with self.subTest("CPTP"):
+            chan = Kraus(([self.UI, self.UX], [self.UI, zero]))
+            self.assertTrue(Choi(chan).is_cptp())
+            self.assertTrue(chan.is_cptp())
+
+        with self.subTest("TP but not CP"):
+            chan = Kraus(([self.UI, self.UX], [2 * self.UI, -self.UX]))
+            self.assertTrue(chan.is_tp())
+            self.assertFalse(chan.is_cp())
+            self.assertFalse(chan.is_cptp())
+
+        with self.subTest("CP but not TP"):
+            chan = Kraus(([self.UI, self.UX], [0.5 * self.UI, zero]))
+            self.assertTrue(chan.is_cp())
+            self.assertFalse(chan.is_tp())
+            self.assertFalse(chan.is_cptp())
+
+        with self.subTest("Custom tolerance"):
+            chan = Kraus(([self.UI, self.UX], [(1 + 1e-4) * self.UI, zero]))
+            self.assertFalse(chan.is_cptp(atol=1e-8, rtol=0))
+            self.assertTrue(chan.is_cptp(atol=1e-3, rtol=0))
+
+    def test_to_instruction_generalized(self):
+        """Test instruction conversion of generalized CPTP maps."""
+        with self.subTest("Unitary channel"):
+            chan = Kraus(([self.UI, self.UX], [self.UI, np.zeros_like(self.UI)]))
+            self.assertEqual(Choi(chan.to_instruction()), Choi(chan))
+
+        with self.subTest("Non-unitary channel"):
+            chan = Kraus(([self.UI, self.UX], [0.5 * self.UI, 0.5 * self.UX]))
+            self.assertEqual(Choi(chan.to_instruction()), Choi(chan))
 
     def test_conjugate(self):
         """Test conjugate method."""
