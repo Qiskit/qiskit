@@ -2203,6 +2203,7 @@ version = "2.7.0-dev"
 dependencies = [
  "anyhow",
  "hashbrown 0.17.1",
+ "num-complex",
  "pyo3",
  "qiskit-circuit",
  "qiskit-mir",
