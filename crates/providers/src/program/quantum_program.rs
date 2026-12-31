@@ -829,7 +829,7 @@ mod test {
         let mut unreachable = ProgramFunction::new();
         let x = unreachable.add_parameter(f64_1d(1)).unwrap();
         let out = unreachable
-            .add_op(Elsewhere { builtin: true }, &[x])
+            .add_custom_op(Elsewhere { builtin: true }, &[x])
             .unwrap()[0];
         unreachable.add_result(out).unwrap();
 
@@ -1196,7 +1196,7 @@ mod test {
     fn vendor_function(builtin: bool) -> ProgramFunction {
         let mut function = ProgramFunction::new();
         let x = function.add_parameter(f64_1d(1)).unwrap();
-        let out = function.add_op(Elsewhere { builtin }, &[x]).unwrap()[0];
+        let out = function.add_custom_op(Elsewhere { builtin }, &[x]).unwrap()[0];
         function.add_result(out).unwrap();
         function
     }
