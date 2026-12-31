@@ -25,6 +25,7 @@ from qiskit.converters.circuit_to_dag import circuit_to_dag
 from qiskit.circuit.instruction import Instruction
 
 from ..synthesis import HighLevelSynthesis
+from qiskit.circuit.store import Store
 
 
 class Decompose(TransformationPass):
@@ -32,9 +33,7 @@ class Decompose(TransformationPass):
 
     def __init__(
         self,
-        gates_to_decompose: (
-            str | type[Instruction] | Sequence[str | type[Instruction]] | None
-        ) = None,
+        gates_to_decompose: (str | type[Instruction] | Sequence[str | type[Instruction]] | None) = None,
         apply_synthesis: bool = False,
     ) -> None:
         """
@@ -72,7 +71,7 @@ class Decompose(TransformationPass):
 
             elif getattr(node.op, "definition", None) is None:
                 # if we try to synthesize, turn the node into a DAGCircuit and run HLS
-                if self.apply_synthesis:
+                if self.apply_synthesis and not isinstance(node.op, Store):
                     node_as_dag = _node_to_dag(node)
                     synthesized = hls.run(node_as_dag)
                     dag.substitute_node_with_dag(node, synthesized)
