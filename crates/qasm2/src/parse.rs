@@ -632,20 +632,22 @@ impl State {
         let index_token = self.expect(TokenType::Integer, "an integer index", &lbracket_token)?;
         let index = index_token.int(&self.context);
         self.expect(TokenType::RBracket, "a closing bracket", &lbracket_token)?;
-        if index < register_size as usize {
-            Ok(Operand::Single(register_start + index as u32))
-        } else {
-            Err(ParseError::new(message_generic(
-                Some(&Position::new(
-                    self.current_filename(),
-                    index_token.line,
-                    index_token.col,
-                )),
-                &format!(
-                    "index {index} is out-of-range for register '{name}' of size {register_size}"
-                ),
-            )))
+        if let Some(index) = index {
+            if index < register_size as usize {
+                return Ok(Operand::Single(register_start + index as u32));
+            }
         }
+        Err(ParseError::new(message_generic(
+            Some(&Position::new(
+                self.current_filename(),
+                index_token.line,
+                index_token.col,
+            )),
+            &format!(
+                "index {} is out-of-range for register '{name}' of size {register_size}",
+                index_token.text(&self.context),
+            ),
+        )))
     }
 
     /// Parse an `OPENQASM <version>;` statement completely.  This function does not need to take
@@ -657,10 +659,10 @@ impl State {
         let openqasm_token = self.expect_known(TokenType::OpenQASM);
         let version_token = self.expect(TokenType::Version, "version number", &openqasm_token)?;
         match version_token.version(&self.context) {
-            Version {
+            Some(Version {
                 major: 2,
                 minor: Some(0) | None,
-            } => Ok(()),
+            }) => Ok(()),
             _ => Err(ParseError::new(message_generic(
                 Some(&Position::new(
                     self.current_filename(),
@@ -1542,8 +1544,10 @@ impl State {
         let size_token = self.expect(TokenType::Integer, "an integer", &lbracket_token)?;
         self.expect(TokenType::RBracket, "']'", &lbracket_token)?;
         self.expect(TokenType::Semicolon, "';'", &creg_token)?;
-        let size = u32::try_from(size_token.int(&self.context))
-            .map_err(|_| self.register_too_large(&size_token))?;
+        let size = size_token
+            .int(&self.context)
+            .and_then(|size| u32::try_from(size).ok())
+            .ok_or_else(|| self.register_too_large(&size_token))?;
         let start = self.register_start(self.num_clbits, size, &size_token)?;
         let symbol = GlobalSymbol::Creg {
             size,
@@ -1578,8 +1582,10 @@ impl State {
         let size_token = self.expect(TokenType::Integer, "an integer", &lbracket_token)?;
         self.expect(TokenType::RBracket, "']'", &lbracket_token)?;
         self.expect(TokenType::Semicolon, "';'", &qreg_token)?;
-        let size = u32::try_from(size_token.int(&self.context))
-            .map_err(|_| self.register_too_large(&size_token))?;
+        let size = size_token
+            .int(&self.context)
+            .and_then(|size| u32::try_from(size).ok())
+            .ok_or_else(|| self.register_too_large(&size_token))?;
         let start = self.register_start(self.num_qubits, size, &size_token)?;
         let symbol = GlobalSymbol::Qreg {
             size,
@@ -1847,5 +1853,69 @@ impl State {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ClassicalEvaluator;
+
+    fn parse_all(source: &str, strict: bool) -> Result<(), ParseError> {
+        let mut state = State::new(
+            TokenStream::from_string(source.to_owned(), strict),
+            vec![],
+            &[],
+            &[],
+            strict,
+        )?;
+        let mut bc = Vec::new();
+        while state
+            .parse_next(&mut bc, ClassicalEvaluator::detached())?
+            .is_some()
+        {}
+        Ok(())
+    }
+
+    #[test]
+    fn test_oversized_integers_return_parse_error() {
+        let huge = "99999999999999999999";
+        let cases = [
+            (
+                format!("OPENQASM {huge}.0;\nqreg q[1];\n"),
+                format!("can only handle OpenQASM 2.0, but given {huge}.0"),
+            ),
+            (
+                format!("OPENQASM 2.{huge};\nqreg q[1];\n"),
+                format!("can only handle OpenQASM 2.0, but given 2.{huge}"),
+            ),
+            (
+                format!("OPENQASM {huge};\nqreg q[1];\n"),
+                format!("can only handle OpenQASM 2.0, but given {huge}"),
+            ),
+            (
+                format!("OPENQASM 2.0;\nqreg q[{huge}];\n"),
+                format!("a register of size {huge} does not fit in a circuit"),
+            ),
+            (
+                format!("OPENQASM 2.0;\ncreg c[{huge}];\n"),
+                format!("a register of size {huge} does not fit in a circuit"),
+            ),
+            (
+                format!("OPENQASM 2.0;\nqreg q[1];\nU(0,0,0) q[{huge}];\n"),
+                format!("index {huge} is out-of-range for register 'q' of size 1"),
+            ),
+        ];
+
+        for strict in [false, true] {
+            for (source, expected) in &cases {
+                let err = parse_all(source, strict)
+                    .expect_err("expected ParseError instead of panic");
+                assert!(
+                    err.to_string().contains(expected),
+                    "strict={strict}, source={source:?}, got: {err}"
+                );
+            }
+        }
     }
 }
