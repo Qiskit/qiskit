@@ -1,0 +1,5 @@
+features_visualization:
+  - |
+    Added a `count_threshold` parameter to :func:`.plot_histogram` that
+    ignores data values strictly lower than the specified threshold.
+    This will solve the sparsity problem faced by the function when the data contains a lot of small values returning an unreadable histogram.

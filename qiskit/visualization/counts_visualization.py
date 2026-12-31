@@ -68,6 +68,7 @@ def plot_histogram(
     title=None,
     ax=None,
     filename=None,
+    count_threshold=None,
 ):
     """Plot a histogram of input counts data.
 
@@ -97,6 +98,8 @@ def plot_histogram(
             Figure will be created and used. Additionally, if specified there
             will be no returned Figure since it is redundant.
         filename (str): file path to save image to.
+        count_threshold (int): The count of values below which to ignore the bitstrings.
+            It will return only those bitstrings which have count greater or equal to ``count_threshold``.
 
     Returns:
         matplotlib.Figure:
@@ -138,6 +141,8 @@ def plot_histogram(
             # one bitstring to the other) from a target string.
             hist2 = plot_histogram(counts, sort='hamming', target_string='001')
     """
+    if count_threshold is not None:
+        data = {key: count for key, count in data.items() if count > (count_threshold - 1)}
     if not isinstance(data, list):
         data = [data]
 
