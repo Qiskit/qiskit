@@ -443,6 +443,49 @@ class TestGateDirection(QiskitTestCase):
         with self.assertRaisesRegex(TranspilerError, "my_2q_gate.*not supported on qubits .*"):
             pass_(circuit)
 
+    def test_disconnected_qubits_message_in_control_flow(self):
+        """The error message for a disconnected gate in a control-flow block names the qubits of
+        the outer circuit."""
+        circuit = QuantumCircuit(3, 1)
+        with circuit.if_test((circuit.clbits[0], True)):
+            circuit.cx(1, 2)
+
+        pass_ = GateDirection(CouplingMap([[0, 1], [0, 2]]))
+        with self.assertRaisesRegex(TranspilerError, r"qubits \[Qubit\(1\), Qubit\(2\)\]"):
+            pass_(circuit)
+
+    def test_target_cannot_flip_message_in_control_flow(self):
+        """The error message for a gate in a control-flow block that would be supported if it were
+        flipped names the qubits of the outer circuit."""
+        gate = Gate("my_2q_gate", 2, [])
+        target = Target(num_qubits=3)
+        target.add_instruction(gate, properties={(1, 2): None})
+
+        circuit = QuantumCircuit(3, 1)
+        with circuit.if_test((circuit.clbits[0], True)):
+            circuit.append(gate, (2, 1))
+
+        pass_ = GateDirection(None, target)
+        with self.assertRaisesRegex(TranspilerError, r"supported on \[Qubit\(2\), Qubit\(1\)\] if"):
+            pass_(circuit)
+
+    def test_target_unknown_gate_message_in_control_flow(self):
+        """The error message for a gate in a control-flow block that isn't valid in either
+        direction names the qubits of the outer circuit."""
+        gate = Gate("my_2q_gate", 2, [])
+        target = Target(num_qubits=3)
+        target.add_instruction(CXGate(), properties={(1, 2): None})
+
+        circuit = QuantumCircuit(3, 1)
+        with circuit.if_test((circuit.clbits[0], True)):
+            circuit.append(gate, (1, 2))
+
+        pass_ = GateDirection(None, target)
+        with self.assertRaisesRegex(
+            TranspilerError, r"on qubits \[Qubit\(1\), Qubit\(2\)\] in either"
+        ):
+            pass_(circuit)
+
 
 if __name__ == "__main__":
     unittest.main()

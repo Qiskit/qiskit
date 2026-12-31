@@ -375,6 +375,13 @@ class TestLinearFunctions(QiskitTestCase):
         self.assertTrue(np.all(linear_function_1.linear == linear_function_2.linear))
         self.assertEqual(linear_function_1, linear_function_2)
 
+    def test_equality_different_qubit_counts(self):
+        """Linear functions on different numbers of qubits compare unequal."""
+        two_qubits = LinearFunction(np.eye(2, dtype=bool))
+        three_qubits = LinearFunction(np.eye(3, dtype=bool))
+        self.assertNotEqual(two_qubits, three_qubits)
+        self.assertNotEqual(three_qubits, two_qubits)
+
     def test_extend_with_identity(self):
         """Test extending linear function with identity."""
         lf = LinearFunction([[1, 1, 1], [0, 1, 1], [0, 0, 1]])

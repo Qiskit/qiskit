@@ -264,6 +264,8 @@ class TestVF2LayoutSimple(LayoutTestCase):
         n_qubits = 15
         target = Target()
         target.add_instruction(CXGate(), {(i, i + 1): None for i in range(n_qubits - 1)})
+        # A zero-qubit instruction has no physical qubits to score.
+        target.add_instruction(lib.GlobalPhaseGate(0.5), {(): InstructionProperties(duration=0)})
         vf2_pass = VF2Layout(target=target)
         circuit = QuantumCircuit(2)
         circuit.cx(0, 1)
