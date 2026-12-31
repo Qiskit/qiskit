@@ -56,6 +56,16 @@ class TestXXDecomposer(unittest.TestCase):
 
             self.assertTrue(np.all(unitary - decomposed_unitary < EPSILON))
 
+    @ddt.data(False, True)
+    def test_compilation_without_solution_near_boundary(self, approximate):
+        """Test compilation of a target for which some Weyl reflections and shifts nearly, but not
+        exactly, have a solution (gh-17938)."""
+        unitary = canonical_matrix(-3 * np.pi / 16, -np.pi / 16, np.pi / 16)
+
+        circuit = self.decomposer(unitary, approximate=approximate)
+
+        np.testing.assert_allclose(Operator(circuit).data, unitary, atol=EPSILON)
+
     def test_compilation_determinism(self):
         """Test that compilation is stable under multiple calls."""
         for _ in range(10):
