@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed a bug in :class:`.BasePadding` that caused :class:`.PadDelay` and :class:`PadDynamicalDecoupling` 
+    to drop standalone classical bits from the output circuit.
+
+    See `#17821 <https://github.com/Qiskit/qiskit/issues/17821>`__.
+
+

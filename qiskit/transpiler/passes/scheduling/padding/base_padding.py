@@ -116,21 +116,14 @@ class BasePadding(TransformationPass):
 
         node_start_time = self.property_set["node_start_time"].copy()
 
-        new_dag = DAGCircuit()
-        for qreg in dag.qregs.values():
-            new_dag.add_qreg(qreg)
-        for creg in dag.cregs.values():
-            new_dag.add_creg(creg)
+        new_dag = dag.copy_empty_like()
 
         # Update start time dictionary for the new_dag.
         # This information may be used for further scheduling tasks,
         # but this is immediately invalidated because node id is updated in the new_dag.
         self.property_set["node_start_time"].clear()
 
-        new_dag.name = dag.name
-        new_dag.metadata = dag.metadata
         new_dag._unit = self.property_set["time_unit"]
-        new_dag.global_phase = dag.global_phase
 
         idle_after = dict.fromkeys(dag.qubits, 0)
 
