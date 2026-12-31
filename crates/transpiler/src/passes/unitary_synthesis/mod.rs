@@ -33,7 +33,7 @@ pub(crate) use self::decomposers::Direction2q;
 
 use self::decomposers::{Decomposer2q, DecomposerCache, FlipDirection};
 use crate::QiskitError;
-use crate::target::Target;
+use crate::target::{PyTarget, Target};
 use qiskit_circuit::bit::QuantumRegister;
 use qiskit_circuit::circuit_data::CircuitData;
 use qiskit_circuit::dag_circuit::{
@@ -1164,7 +1164,7 @@ pub fn py_unitary_synthesis(
     py_dag: &PyDAGCircuit,
     qubit_indices: Vec<PhysicalQubit>,
     min_qubits: usize,
-    target: Option<&Target>,
+    target: Option<&PyTarget>,
     basis_gates: HashSet<String>,
     synth_gates: HashSet<String>,
     coupling_edges: HashSet<[PhysicalQubit; 2]>,
@@ -1184,7 +1184,7 @@ pub fn py_unitary_synthesis(
     let mut state = UnitarySynthesisState::new(config);
     let mut basis_gates_set: IndexSet<&str>;
     let constraint = match target {
-        Some(target) => QpuConstraint::Target(target),
+        Some(target) => QpuConstraint::Target(target.inner()),
         None => {
             basis_gates_set = basis_gates.iter().map(String::as_str).collect();
             basis_gates_set.sort();
@@ -1252,7 +1252,7 @@ pub fn py_unitary_synthesis(
 pub fn py_synthesize_unitary_matrix(
     unitary: PyReadonlyArray2<Complex64>,
     qubit_indices: Vec<PhysicalQubit>,
-    target: Option<&Target>,
+    target: Option<&PyTarget>,
     basis_gates: HashSet<String>,
     coupling_edges: HashSet<[PhysicalQubit; 2]>,
     approximation_degree: Option<f64>,
@@ -1270,7 +1270,7 @@ pub fn py_synthesize_unitary_matrix(
     let mut state = UnitarySynthesisState::new(config);
     let mut basis_gates_set: IndexSet<&str>;
     let constraint = match target {
-        Some(target) => QpuConstraint::Target(target),
+        Some(target) => QpuConstraint::Target(target.inner()),
         None => {
             basis_gates_set = basis_gates.iter().map(String::as_str).collect();
             basis_gates_set.sort();
