@@ -2338,6 +2338,43 @@ class TestTranspile(QiskitTestCase):
         # confirm that dt doesn't affect layout.
         self.assertEqual(tqc_no_dt.layout.final_index_layout(), tqc_dt.layout.final_index_layout())
 
+    @data(0, 1, 2, 3)
+    def test_custom_dt_with_loose_constraints(self, optimization_level):
+        """Test that `basis_gates` and `coupling_map` take priority over the `backend` when `dt` is
+        also given."""
+        backend = GenericBackendV2(
+            num_qubits=3,
+            basis_gates=["cx", "rz", "sx", "x"],
+            coupling_map=[[0, 1], [1, 2], [0, 2]],
+            seed=1,
+        )
+        qc = QuantumCircuit(3)
+        qc.cx(0, 1)
+        qc.cx(1, 2)
+        qc.cx(0, 2)
+        qc.delay(100e-9, 0, unit="s")
+
+        with self.assertWarns(UserWarning):
+            out = transpile(
+                qc,
+                backend,
+                basis_gates=["cz", "u"],
+                coupling_map=[[0, 1], [1, 2]],
+                dt=1e-9,
+                optimization_level=optimization_level,
+                seed_transpiler=1,
+            )
+
+        self.assertLessEqual(set(out.count_ops()), {"cz", "u", "delay"})
+        pairs = {
+            tuple(sorted(out.find_bit(q).index for q in instruction.qubits))
+            for instruction in out.data
+            if len(instruction.qubits) == 2
+        }
+        self.assertLessEqual(pairs, {(0, 1), (1, 2)})
+        delays = [instruction.operation for instruction in out.data if instruction.name == "delay"]
+        self.assertEqual([(delay.duration, delay.unit) for delay in delays], [(100, "dt")])
+
     @combine(optimization_level=[0, 1, 2, 3], control_flow=[False, True])
     def test_stretch_integration_with_alignment(self, optimization_level, control_flow):
         """Test that `stretch`es can pass all the way through default transpilation, even when the

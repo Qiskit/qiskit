@@ -601,7 +601,9 @@ def _parse_common_options(
     _no_loose_constraints = basis_gates is None and coupling_map is None and dt is None
 
     # If the only loose constraint is dt => use backend target and modify dt
-    _adjust_dt = backend is not None and dt is not None
+    _adjust_dt = (
+        backend is not None and dt is not None and basis_gates is None and coupling_map is None
+    )
 
     # Warn about inconsistencies in backend + loose constraints path (dt shouldn't be a problem)
     if backend is not None and (coupling_map is not None or basis_gates is not None):
