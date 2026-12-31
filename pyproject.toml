@@ -226,8 +226,8 @@ test-random = [
 # Dependencies to build the documentation.  It's ok if the range of Python versions that can build
 # the docs is more restrictive than Python versions that Qiskit supports.
 doc = [
-    "Sphinx==9.1.0",
-    "docutils==0.22.4",
+    "Sphinx==9.2.0",
+    "docutils==0.23.1",
     "openqasm-pygments",
     "reno>=4.1.0",  # duplicated with `lint`
     "sphinxcontrib-katex==0.9.9",
@@ -578,4 +578,4 @@ exclude_also = [
 # command that attempts to build the lockfile) will fail on some groups, even if you don't attempt
 # to use the group with a bad version of Python.
 [tool.uv.dependency-groups]
-doc = { requires-python = ">=3.12" }
+doc = { requires-python = ">=3.13" }
