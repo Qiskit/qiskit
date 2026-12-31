@@ -819,7 +819,14 @@ fn extract_definition(op: &PackedOperation, params: &[Param]) -> PyResult<Option
         },
         OperationRef::Store(_) => Ok(None),
         OperationRef::ControlFlow(_) => Ok(None),
-        OperationRef::CustomOperation(custom_gate) => Ok(custom_gate.definition(params)),
+        OperationRef::CustomOperation(custom_gate) => {
+            custom_gate.definition(params).map_err(|err| {
+                TranspilerError::new_err(format!(
+                    "failed to build the definition of '{}': {err}",
+                    custom_gate.name()
+                ))
+            })
+        }
     }
 }
 

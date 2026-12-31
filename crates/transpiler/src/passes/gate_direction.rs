@@ -353,7 +353,7 @@ where
                         continue;
                     } else {
                         return Err(GateDirectionError::DisconnectedQubits {
-                            qargs: op_args.to_vec(),
+                            qargs: vec![op_args0, op_args1],
                             name: packed_inst.op.name().to_string(),
                         });
                     }
@@ -365,14 +365,14 @@ where
         if gate_complies(packed_inst, &[op_args1, op_args0]) {
             return Err(GateDirectionError::SwappedDirection {
                 name: packed_inst.op.name().to_string(),
-                qargs: op_args.to_vec(),
+                qargs: vec![op_args0, op_args1],
             });
             // NOTE: Make sure to update the list of the supported gates if adding more replacements
         } else {
             return Err(GateDirectionError::NoDirection {
                 name: packed_inst.op.name().to_string(),
                 params: packed_inst.params.as_deref().cloned(),
-                qargs: op_args.to_vec(),
+                qargs: vec![op_args0, op_args1],
             });
         }
     }

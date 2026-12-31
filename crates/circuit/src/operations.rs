@@ -2403,15 +2403,24 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
         None
     }
 
-    /// Returns an inverted version of this instruction and the computed parameters.
-    fn inverse(&self, _params: &[Param]) -> Option<(PackedOperation, SmallVec<[Param; 3]>)> {
-        None
+    /// Returns an inverted version of this instruction and the computed parameters, or `None`
+    /// by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem creating the inverse.
+    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
+        Ok(None)
     }
 
     /// Returns a circuit representing the possible list of instructions that
-    /// this operation is composed of.
-    fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-        None
+    /// this operation is composed of, or `None` by default if not applicable or unimplemented.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there was a problem building the definition.
+    fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
+        Ok(None)
     }
 
     /// Returns the dense unitary matrix for the operation or `None` by default
@@ -2420,10 +2429,7 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the matrix.
-    fn matrix(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+    fn matrix(&self, _params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
         Ok(None)
     }
 
@@ -2439,6 +2445,20 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
 
     /// Returns whether the operation is based on a unitary matrix.
     fn is_unitary(&self) -> bool;
+}
+
+pub type DynError = dyn error::Error + Send + Sync + 'static;
+
+/// Collection of a [`PackedOperation`] and its parameters.
+pub struct PartialInstruction {
+    pub op: PackedOperation,
+    pub params: SmallVec<[Param; 3]>,
+}
+
+impl PartialInstruction {
+    pub fn new(op: PackedOperation, params: SmallVec<[Param; 3]>) -> Self {
+        Self { op, params }
+    }
 }
 
 impl PartialEq for dyn CustomOperation {
@@ -2593,19 +2613,15 @@ mod test_custom_operations {
     impl_static_operation!(CustomH; "h", 1, 0, 0, false);
 
     impl CustomOperation for CustomH {
-        fn definition(&self, _params: &[Param]) -> Option<CircuitData> {
-            CircuitData::from_standard_gates(
+        fn definition(&self, _params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
+            Ok(Some(CircuitData::from_standard_gates(
                 1,
                 [(StandardGate::H, smallvec![], smallvec![Qubit(0)])],
                 0.0.into(),
-            )
-            .ok()
+            )?))
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             Ok(params.is_empty().then_some(aview2(&H_GATE).to_owned()))
         }
 
@@ -2632,19 +2648,16 @@ mod test_custom_operations {
             true
         }
 
-        fn matrix(
-            &self,
-            params: &[Param],
-        ) -> Result<Option<Array2<Complex64>>, Box<dyn error::Error>> {
+        fn matrix(&self, params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
             match params {
                 [Param::Float(theta)] => Ok(Some(aview2(&rz_gate(*theta)).to_owned())),
                 _ => Ok(None),
             }
         }
 
-        fn definition(&self, params: &[Param]) -> Option<CircuitData> {
+        fn definition(&self, params: &[Param]) -> Result<Option<CircuitData>, Box<DynError>> {
             match params {
-                [Param::Float(theta)] => CircuitData::from_standard_gates(
+                [Param::Float(theta)] => Ok(Some(CircuitData::from_standard_gates(
                     1,
                     [(
                         StandardGate::RZ,
@@ -2652,9 +2665,8 @@ mod test_custom_operations {
                         smallvec![Qubit(0)],
                     )],
                     0.0.into(),
-                )
-                .ok(),
-                _ => None,
+                )?)),
+                _ => Ok(None),
             }
         }
 
@@ -2695,19 +2707,13 @@ mod test_custom_operations {
             false
         }
 
-        fn inverse(
-            &self,
-            params: &[Param],
-        ) -> Option<(
-            crate::packed_instruction::PackedOperation,
-            smallvec::SmallVec<[Param; 3]>,
-        )> {
+        fn inverse(&self, params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
             match params {
-                [] => Some((
+                [] => Ok(Some(PartialInstruction::new(
                     PackedOperation::from_custom_operation(Box::new(Self)),
                     smallvec![],
-                )),
-                _ => None,
+                ))),
+                _ => Ok(None),
             }
         }
     }
@@ -2745,7 +2751,10 @@ mod test_custom_operations {
         let matrix_res = gate.matrix(&[Param::Float(PI)]);
         assert!(matches!(matrix_res, Ok(None)));
 
-        let circuit = gate.definition(&[]).expect("Circuit should exist.");
+        let circuit = gate
+            .definition(&[])
+            .expect("Definition should not fail.")
+            .expect("Circuit should exist.");
         assert_eq!(circuit.len(), 1);
 
         let hgate = circuit.iter().next().expect("Should be H gate");
@@ -2913,7 +2922,11 @@ mod test_custom_operations {
         let reversible = Reversible;
 
         // Retrieve the reverse, should be itself
-        let Some((reversed, params)) = reversible.inverse(&[]) else {
+        let Ok(Some(PartialInstruction {
+            op: reversed,
+            params,
+        })) = reversible.inverse(&[])
+        else {
             panic!("A reverse was not obtained")
         };
 
@@ -2928,7 +2941,7 @@ mod test_custom_operations {
         assert_eq!(roundtrip.downcast_ref::<Reversible>(), Some(&Reversible));
 
         // Try with invalid params
-        assert!(roundtrip.inverse(&[0.0.into()]).is_none());
+        assert!(matches!(roundtrip.inverse(&[0.0.into()]), Ok(None)));
     }
 
     // Adds all custom instructions to a Circuit

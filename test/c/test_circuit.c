@@ -1298,20 +1298,26 @@ static int test_circuit_draw(void) {
     QkPauliProductMeasurement ppm = {z, x, 4, true};
     qk_circuit_pauli_product_measurement(circuit, &ppm, qubits, 0);
 
-    QkCircuitDrawerConfig config = {false, true, 80, 0, false, false};
+    QkCircuitDrawerConfig config = {false, true, 80, 0, false, false, NULL, NULL};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
+
+    int result = Ok;
+    if (circ_str == NULL) {
+        fprintf(stderr, "Circuit drawer failed\n");
+        result = RuntimeError;
+    }
 
     qk_str_free(circ_str);
     qk_param_free(angle);
     qk_circuit_free(circuit);
 
-    return Ok;
+    return result;
 }
 
 static int test_circuit_draw_empty(void) {
     QkCircuit *circuit = qk_circuit_new(0, 0);
-    QkCircuitDrawerConfig config = {false, true, 80, 0, true, false};
+    QkCircuitDrawerConfig config = {false, true, 80, 0, true, false, NULL, NULL};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
     if (circ_str == NULL || strcmp(circ_str, "") != 0) {
@@ -1329,20 +1335,75 @@ static int test_circuit_draw_empty(void) {
 static int test_circuit_draw_reverse_bits(void) {
     QkCircuit *circuit = qk_circuit_new(3, 0);
     qk_circuit_gate(circuit, QkGate_X, (uint32_t[]){0}, NULL);
-    QkCircuitDrawerConfig config = {false, false, 80, 0, true, true};
+    QkCircuitDrawerConfig config = {false, false, 80, 0, true, true, NULL, NULL};
 
     char *circ_str = qk_circuit_draw(circuit, &config);
+
+    int result = Ok;
+    if (circ_str == NULL) {
+        fprintf(stderr, "Circuit drawer failed\n");
+        result = RuntimeError;
+        goto cleanup;
+    }
+
     char *q2 = strstr(circ_str, "q_2:");
     char *q1 = strstr(circ_str, "q_1:");
     char *q0 = strstr(circ_str, "q_0:");
-    int result = Ok;
+
     if (q2 == NULL || q1 == NULL || q0 == NULL || !(q2 < q1 && q1 < q0)) {
         fprintf(stderr, "Circuit drawer did not reverse the qubit wires:\n%s", circ_str);
         result = EqualityError;
     }
 
+cleanup:
     qk_str_free(circ_str);
     qk_circuit_free(circuit);
+    return result;
+}
+
+static int test_circuit_draw_wire_order(void) {
+    QkCircuit *circuit = qk_circuit_new(3, 2);
+    qk_circuit_gate(circuit, QkGate_X, (uint32_t[]){0}, NULL);
+    uint32_t qubit_wire_order[] = {2, 0, 1};
+    uint32_t clbit_wire_order[] = {1, 0};
+    QkCircuitDrawerConfig config = {false,           false, 80, 0, true, false, qubit_wire_order,
+                                    clbit_wire_order};
+
+    int result = Ok;
+
+    char *circ_str = qk_circuit_draw(circuit, &config);
+    if (circ_str == NULL) {
+        fprintf(stderr, "Circuit drawer rejected valid wire orders\n");
+        result = RuntimeError;
+        goto cleanup;
+    }
+
+    char *q2 = strstr(circ_str, "q_2:");
+    char *q0 = strstr(circ_str, "q_0:");
+    char *q1 = strstr(circ_str, "q_1:");
+    char *c1 = strstr(circ_str, "c_1:");
+    char *c0 = strstr(circ_str, "c_0:");
+
+    if (q2 == NULL || q0 == NULL || q1 == NULL || c1 == NULL || c0 == NULL ||
+        !(q2 < q0 && q0 < q1 && q1 < c1 && c1 < c0)) {
+        fprintf(stderr, "Circuit drawer did not apply the wire order:\n%s", circ_str);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    uint32_t invalid_qubit_wire_order[] = {0, 0, 1};
+    config.qubit_wire_order = invalid_qubit_wire_order;
+    qk_str_free(circ_str);
+    circ_str = qk_circuit_draw(circuit, &config);
+    if (circ_str != NULL) {
+        fprintf(stderr, "Circuit drawer accepted an invalid qubit wire order:\n%s", circ_str);
+        result = EqualityError;
+    }
+
+cleanup:
+    qk_str_free(circ_str);
+    qk_circuit_free(circuit);
+
     return result;
 }
 
@@ -1737,6 +1798,127 @@ static int test_estimate_fidelity_non_physical(void) {
 }
 
 /*
+ * Test adding classical variables
+ */
+static int test_circuit_add_var(void) {
+    enum TestResult result = Ok;
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    QkExprTypeInfo ty = {QkExprType_Bool, 0};
+    QkVar *a = qk_var_new("a", ty);
+    QkVar *b = qk_var_new("b", ty);
+
+    uint32_t a_idx, b_idx;
+    QkExitCode a_ec = qk_circuit_add_var(qc, a, QkVarScope_Input, &a_idx);
+    QkExitCode b_ec = qk_circuit_add_var(qc, b, QkVarScope_Declare, &b_idx);
+
+    if (!(a_ec == QkExitCode_Success && b_ec == QkExitCode_Success && a_idx == 0 && b_idx == 1)) {
+        fprintf(stderr, "Expected vars to be added at indices 0 and 1\n");
+        result = EqualityError;
+    }
+
+    qk_var_free(a);
+    qk_var_free(b);
+    qk_circuit_free(qc);
+    return result;
+}
+
+/*
+ * Test adding stretches
+ */
+static int test_circuit_add_stretch(void) {
+    enum TestResult result = Ok;
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    QkStretch *s = qk_stretch_new("s");
+    QkStretch *t = qk_stretch_new("t");
+
+    uint32_t s_idx, t_idx;
+    QkExitCode s_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Capture, &s_idx);
+    QkExitCode t_ec = qk_circuit_add_stretch(qc, t, QkStretchScope_Declare, &t_idx);
+
+    if (!(s_ec == QkExitCode_Success && t_ec == QkExitCode_Success && s_idx == 0 && t_idx == 1)) {
+        fprintf(stderr, "Expected stretches to be added at indices 0 and 1\n");
+        result = EqualityError;
+    }
+
+    qk_stretch_free(s);
+    qk_stretch_free(t);
+    qk_circuit_free(qc);
+    return result;
+}
+
+/*
+ * Test that a failure to add a var is reported with the matching exit code
+ */
+static int test_circuit_add_var_error(void) {
+    enum TestResult result = Ok;
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    QkVar *a = qk_var_new("a", (QkExprTypeInfo){QkExprType_Bool, 0});
+
+    // The out index is optional, so this also checks passing NULL.
+    QkExitCode ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
+    QkExitCode dup_ec = qk_circuit_add_var(qc, a, QkVarScope_Declare, NULL);
+
+    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_DuplicateIdentifier)) {
+        fprintf(stderr, "Adding a var twice should fail with DuplicateIdentifier\n");
+        result = EqualityError;
+    }
+
+    qk_var_free(a);
+    qk_circuit_free(qc);
+    return result;
+}
+
+/*
+ * Test that a failure to add a stretch is reported with the matching exit code
+ */
+static int test_circuit_add_stretch_error(void) {
+    enum TestResult result = Ok;
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    QkStretch *s = qk_stretch_new("s");
+
+    // The out index is optional, so this also checks passing NULL.
+    QkExitCode ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
+    QkExitCode dup_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Declare, NULL);
+
+    if (!(ec == QkExitCode_Success && dup_ec == QkExitCode_DuplicateIdentifier)) {
+        fprintf(stderr, "Adding a stretch twice should fail with DuplicateIdentifier\n");
+        result = EqualityError;
+    }
+
+    qk_stretch_free(s);
+    qk_circuit_free(qc);
+    return result;
+}
+
+/*
+ * Test that unknown scope types are rejected
+ */
+static int test_circuit_add_unknown_type(void) {
+    enum TestResult result = Ok;
+
+    QkCircuit *qc = qk_circuit_new(0, 0);
+    QkVar *a = qk_var_new("a", (QkExprTypeInfo){QkExprType_Bool, 0});
+    QkStretch *s = qk_stretch_new("s");
+
+    QkExitCode var_ec = qk_circuit_add_var(qc, a, QkVarScope_Unknown, NULL);
+    QkExitCode stretch_ec = qk_circuit_add_stretch(qc, s, QkStretchScope_Unknown, NULL);
+
+    if (!(var_ec == QkExitCode_CInputError && stretch_ec == QkExitCode_CInputError)) {
+        fprintf(stderr, "Unknown scope types should fail with CInputError\n");
+        result = EqualityError;
+    }
+
+    qk_var_free(a);
+    qk_stretch_free(s);
+    qk_circuit_free(qc);
+    return result;
+}
+
+/*
  * Test iteration, name and bit queries
  */
 static int test_basic_register_queries(void) {
@@ -1930,6 +2112,7 @@ int test_circuit(void) {
     num_failed += RUN_TEST(test_circuit_draw);
     num_failed += RUN_TEST(test_circuit_draw_empty);
     num_failed += RUN_TEST(test_circuit_draw_reverse_bits);
+    num_failed += RUN_TEST(test_circuit_draw_wire_order);
     num_failed += RUN_TEST(test_get_instruction_params);
     num_failed += RUN_TEST(test_instruction_params_ownership);
     num_failed += RUN_TEST(test_parameterized_circuit);
@@ -1941,6 +2124,11 @@ int test_circuit(void) {
     num_failed += RUN_TEST(test_estimate_fidelity_non_physical);
     num_failed += RUN_TEST(test_basic_register_queries);
     num_failed += RUN_TEST(test_register_bits);
+    num_failed += RUN_TEST(test_circuit_add_var);
+    num_failed += RUN_TEST(test_circuit_add_stretch);
+    num_failed += RUN_TEST(test_circuit_add_var_error);
+    num_failed += RUN_TEST(test_circuit_add_stretch_error);
+    num_failed += RUN_TEST(test_circuit_add_unknown_type);
 
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);

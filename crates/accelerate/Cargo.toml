@@ -21,7 +21,6 @@ rand_distr.workspace = true
 num-complex.workspace = true
 rustworkx-core.workspace = true
 num-bigint.workspace = true
-itertools.workspace = true
 qiskit-circuit = { workspace = true, features = [ "py" ] }
 qiskit-transpiler.workspace = true
 qiskit-quantum-info.workspace = true
@@ -39,10 +38,6 @@ features = ["hashbrown", "num-complex", "num-bigint", "smallvec"]
 [dependencies.ndarray]
 workspace = true
 features = ["rayon", "approx"]
-
-[dependencies.approx]
-workspace = true
-features = ["num-complex"]
 
 [dependencies.hashbrown]
 workspace = true
