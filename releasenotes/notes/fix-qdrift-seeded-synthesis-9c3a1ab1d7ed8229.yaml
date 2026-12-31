@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed :class:`.QDrift` to restart sampling from the supplied seed for each
+    synthesis. Repeated transpilation of the same circuit with seeded QDrift
+    synthesis now uses the same sampled Pauli terms.

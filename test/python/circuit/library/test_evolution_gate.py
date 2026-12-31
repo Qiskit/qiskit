@@ -274,6 +274,23 @@ class TestEvolutionGate(QiskitTestCase):
 
         self.assertTrue(Operator(evo_gate.definition).equiv(expected))
 
+    def test_qdrift_seeded_transpile(self):
+        """Test that repeated transpilation uses the same seeded QDrift samples."""
+        operator = SparsePauliOp(["ZI", "IX"], [0.9, -0.4])
+        gate = PauliEvolutionGate(operator, time=1, synthesis=QDrift(seed=5))
+        circuit = QuantumCircuit(gate.num_qubits)
+        circuit.append(gate, circuit.qubits)
+
+        first = transpile(circuit, basis_gates=["cx", "u"], seed_transpiler=0)
+        second = transpile(circuit, basis_gates=["cx", "u"], seed_transpiler=0)
+        self.assertEqual(first, second)
+
+    def test_qdrift_seed_zero(self):
+        """Test that zero is a reproducible seed for repeated expansions."""
+        gate = PauliEvolutionGate(X + Z, time=1)
+        synthesis = QDrift(seed=0)
+        self.assertEqual(synthesis.expand(gate), synthesis.expand(gate))
+
     def test_qdrift_evolution(self):
         """Test QDrift on an example."""
         op = 0.1 * (Z ^ Z) - 3.2 * (X ^ I) - 1.0 * (I ^ X) + 0.2 * (X ^ X)
