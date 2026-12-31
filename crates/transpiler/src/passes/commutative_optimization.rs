@@ -88,7 +88,9 @@ fn compare_params(
     }
 
     for (p1, p2) in params1.iter().zip(params2.iter()) {
-        let eq = p1.eq(p2).map_err(CommutativeOptimizationError::Python)?;
+        let eq = p1
+            .eval_eq(p2)
+            .map_err(CommutativeOptimizationError::Python)?;
         if !eq {
             return Ok(false);
         }
