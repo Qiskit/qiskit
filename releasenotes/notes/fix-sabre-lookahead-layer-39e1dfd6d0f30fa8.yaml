@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed a bug where the lookahead layers of :class:`.SabreSwap` and :class:`.SabreLayout` could
+    miss gates after a routing step that routed both a gate and a later gate that depends on it.
+    The routed circuit was still correct, but the swaps were chosen without the missing gates.  For
+    a fixed seed, the output of these passes, and so of :func:`.transpile`, can change.
+    See `#17808 <https://github.com/Qiskit/qiskit/issues/17808>`__.
