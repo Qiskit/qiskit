@@ -1,0 +1,9 @@
+---
+features_transpiler:
+  - |
+    Added a new transpiler pass, :class:`.ConstantPropagation`, which assumes that
+    all circuit qubits are initialized to :math:`|0\rangle` and uses this information
+    to remove or simplify gates. In particular, the pass may remove redundant single-qubit
+    gates and resets, simplify controlled operations, and optimize SWAP gates.
+    The resulting circuit produces the same output state as the original circuit on the
+    all-:math:`|0\rangle` input state, but does not in general implement the same unitary.

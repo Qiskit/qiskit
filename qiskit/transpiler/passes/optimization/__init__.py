@@ -46,6 +46,7 @@ from .litinski_transformation import LitinskiTransformation
 from .light_cone import LightCone
 from .substitute_pi4_rotations import SubstitutePi4Rotations
 from .convert_to_pauli_rotations import ConvertToPauliRotations
+from .constant_propagation import ConstantPropagation
 
 __all__ = [
     "Collect1qRuns",
@@ -59,6 +60,7 @@ __all__ = [
     "CommutativeInverseCancellation",
     "CommutativeOptimization",
     "ConsolidateBlocks",
+    "ConstantPropagation",
     "ContractIdleWiresInControlFlow",
     "ConvertToPauliRotations",
     "ElidePermutations",

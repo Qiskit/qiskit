@@ -17,7 +17,7 @@ use ndarray::ArrayView2;
 use thiserror::Error;
 
 /// 1-qubit Paulis
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pauli1q {
     X,
     Y,

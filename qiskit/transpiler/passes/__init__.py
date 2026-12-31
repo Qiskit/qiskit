@@ -77,6 +77,7 @@ Optimizations
    CommutativeInverseCancellation
    CommutativeOptimization
    ConsolidateBlocks
+   ConstantPropagation
    ContractIdleWiresInControlFlow
    ConvertToPauliRotations
    ElidePermutations
