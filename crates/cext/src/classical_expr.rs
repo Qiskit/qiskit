@@ -1150,7 +1150,7 @@ impl CBigUint {
     /// # Safety
     ///
     /// The buffer must be valid for freeing.
-    unsafe fn free(self) {
+    pub(crate) unsafe fn free(self) {
         let slice = ptr::slice_from_raw_parts_mut(self.limbs, self.num_limbs);
         // SAFETY: Caller must pass a valid allocation.
         drop(unsafe { Box::from_raw(slice) });
@@ -1764,6 +1764,44 @@ pub unsafe extern "C" fn inner_test_old_style_vars(
             .add(1)
             .write(Box::into_raw(Box::new(Expr::Var(reg_var))));
     }
+}
+
+/// Build the expression ``expr.less(cr, 2)`` for the given classical register.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``creg`` is not a valid, non-null pointer to a ``QkClassicalRegister``.
+///
+/// cbindgen:qk-vtable-rules=[no-export]
+/// cbindgen:no-export
+#[allow(clippy::missing_safety_doc)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn inner_test_register_less_than_two(
+    creg: *const ClassicalRegister,
+) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let creg = unsafe { &*creg };
+    let width = creg.len() as u32;
+
+    let reg_var = Expr::Var(Var::Register {
+        register: creg.clone(),
+        ty: Type::Uint(width),
+    });
+
+    let two = Expr::Value(Value::Uint {
+        raw: BigUint::from(2u32),
+        ty: Type::Uint(width),
+    });
+
+    let less = Expr::Binary(Box::new(Binary {
+        op: BinaryOp::Less,
+        left: reg_var,
+        right: two,
+        ty: Type::Bool,
+        constant: false,
+    }));
+
+    Box::into_raw(Box::new(less))
 }
 
 /// cbindgen:qk-vtable-rules=[no-export]

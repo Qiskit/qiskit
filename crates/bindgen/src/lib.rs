@@ -148,6 +148,8 @@ pub static EXPORT_RENAME: &[(&str, &str)] = &[
     ("CLoopElements", "LoopElements"),
     ("CLoopParamValue", "LoopParamValue"),
     ("CLoopRange", "LoopRange"),
+    ("CSwitchCaseBigLabels", "SwitchCaseBigLabels"),
+    ("CSwitchCaseEntry", "SwitchCaseEntry"),
 ];
 pub static EXPORT_VERBATIM: &[&str] = &["PyObject"];
 

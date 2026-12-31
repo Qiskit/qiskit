@@ -10,6 +10,7 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#include "bigint.h"
 #include "common.h"
 #include <complex.h>
 #include <inttypes.h>
@@ -49,6 +50,7 @@ bool inner_test_add_input_var(QkCircuit *, const QkVar *);
 // |   9   | Switch           | Target: ClassicalRegister, condition width 80 bits
 // clang-format on
 QkCircuit *inner_test_control_flow_circuit();
+QkExprNode *inner_test_register_less_than_two(const QkClassicalRegister *);
 
 // Build the body shared by the box tests.
 static QkCircuit *build_box_body(void) {
@@ -696,11 +698,46 @@ cleanup:
 //     with case((1 << 64) - 1, case.DEFAULT):
 //         qc.y(2)
 static int test_switch_case_on_register(void) {
+    QkCircuit *circuit = qk_circuit_new(2, 0);
+    QkClassicalRegister *creg = qk_classical_register_new(2, "cr");
+    qk_circuit_add_classical_register(circuit, creg);
+
+    QkSwitchCaseEntry case_entries[3] = {0};
+
+    QkCircuit *body0 = qk_circuit_new(2, 2);
+    qk_circuit_gate(body0, QkGate_X, (uint32_t[]){0}, NULL);
+    case_entries[0].big_labels.labels =
+        (QkBigUint[]){{(uint64_t[]){UINT64_MAX, (1ULL << 16) - 1}, 2}};
+    case_entries[0].big_labels.num_labels = 1;
+    case_entries[0].body = body0;
+
+    QkCircuit *body1 = qk_circuit_new(2, 2);
+    qk_circuit_gate(body1, QkGate_H, (uint32_t[]){1}, NULL);
+    case_entries[1].labels.labels = (uint64_t[]){1, 2, 3};
+    case_entries[1].labels.num_labels = 3;
+    case_entries[1].body = body1;
+
+    QkCircuit *body2 = qk_circuit_new(2, 2);
+    qk_circuit_gate(body2, QkGate_Y, (uint32_t[]){0}, NULL);
+    case_entries[2].labels.labels = (uint64_t[]){UINT64_MAX};
+    case_entries[2].labels.num_labels = 1;
+    case_entries[2].is_default = true;
+    case_entries[2].body = body2;
+
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
     QkControlFlowInstruction *cf_inst = NULL;
 
-    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 2, NULL);
+    QkExitCode exit_code = qk_circuit_switch_reg(circuit, case_entries, 3, (uint32_t[]){0, 1},
+                                                 (uint32_t[]){0, 1}, creg);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        qk_classical_register_free(creg);
+        goto cleanup;
+    }
+    qk_classical_register_free(creg);
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
     if (cf_inst == NULL) {
         fprintf(stderr, "Failed to get control flow instruction\n");
         result = NullptrError;
@@ -734,6 +771,16 @@ static int test_switch_case_on_register(void) {
         result = NullptrError;
         goto cleanup;
     }
+
+    char *reg_name = qk_classical_register_name(cond_creg);
+    if (reg_name == NULL || strcmp(reg_name, "cr")) {
+        fprintf(stderr, "Expected register name to be 'cr', got %s\n",
+                reg_name ? reg_name : "NULL");
+        result = EqualityError;
+        qk_str_free(reg_name);
+        goto cleanup;
+    }
+    qk_str_free(reg_name);
 
     // Test case 0: single label (1<<80) - 1
     uint64_t bit_width = qk_control_flow_switch_case_labels_bit_width(cf_inst, 0);
@@ -1007,11 +1054,24 @@ cleanup:
 //     with case(case.DEFAULT):
 //         qc.x(0)
 static int test_switch_case_on_bit(void) {
+    QkCircuit *circuit = qk_circuit_new(1, 1);
+
+    QkCircuit *body0 = qk_circuit_new(1, 1);
+    qk_circuit_gate(body0, QkGate_X, (uint32_t[]){0}, NULL);
+    QkSwitchCaseEntry case_entry = {.is_default = true, .body = body0};
+
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
     QkControlFlowInstruction *cf_inst = NULL;
 
-    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 6, NULL);
+    QkExitCode exit_code =
+        qk_circuit_switch_bit(circuit, &case_entry, 1, (uint32_t[]){0}, (uint32_t[]){0}, 0);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
     if (cf_inst == NULL) {
         fprintf(stderr, "Failed to get switch instruction\n");
         result = NullptrError;
@@ -1052,11 +1112,29 @@ cleanup:
 //     with case(case.DEFAULT):
 //         qc.y(0)
 static int test_switch_case_on_expr(void) {
+    QkCircuit *circuit = qk_circuit_new(1, 2);
+    QkClassicalRegister *creg = qk_classical_register_new(2, "cr");
+    qk_circuit_add_classical_register(circuit, creg);
+
+    QkCircuit *body0 = qk_circuit_new(1, 2);
+    qk_circuit_gate(body0, QkGate_Y, (uint32_t[]){0}, NULL);
+    QkSwitchCaseEntry case_entry = {.is_default = true, .body = body0};
+
     int result = Ok;
-    QkCircuit *circuit = inner_test_control_flow_circuit();
     QkControlFlowInstruction *cf_inst = NULL;
 
-    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 7, NULL);
+    // The switch takes ownership of the expression and the bodies.
+    QkExprNode *expr_less = inner_test_register_less_than_two(creg);
+    QkExitCode exit_code = qk_circuit_switch_expr(circuit, &case_entry, 1, (uint32_t[]){0},
+                                                  (uint32_t[]){0, 1}, expr_less);
+
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
     if (cf_inst == NULL) {
         fprintf(stderr, "Failed to get switch instruction\n");
         result = NullptrError;
@@ -1089,6 +1167,7 @@ cleanup:
         qk_control_flow_instruction_free(cf_inst);
     }
     qk_circuit_free(circuit);
+    qk_classical_register_free(creg);
     return result;
 }
 
@@ -2042,6 +2121,139 @@ cleanup:
     return result;
 }
 
+// Test label retrieval with combination of labels sizes
+// with qc.switch(cr[0]) as case:
+//     with case((1 << 80) - 1): # a biguint label only
+//         qc.x(0)
+//     with case(1, 2, 3): # regular labels only
+//         qc.h(1)
+//     with case((1 << 64) - 1, (1 << 84) - 1, case.DEFAULT): # mixed sized labels
+//         qc.y(2)
+static int test_switch_case_labels(void) {
+    QkCircuit *circuit = qk_circuit_new(3, 1);
+
+    QkSwitchCaseEntry case_entries[3] = {0};
+
+    // Case 0: (1 << 80) - 1 -> a big label only
+    QkBigUint big_80 = {(uint64_t[]){UINT64_MAX, (1ULL << 16) - 1}, 2};
+    QkCircuit *body0 = qk_circuit_new(3, 1);
+    qk_circuit_gate(body0, QkGate_X, (uint32_t[]){0}, NULL);
+    case_entries[0].big_labels.labels = &big_80;
+    case_entries[0].big_labels.num_labels = 1;
+    case_entries[0].body = body0;
+
+    // Case 1: 1, 2, 3 -> regular labels only
+    QkCircuit *body1 = qk_circuit_new(3, 1);
+    qk_circuit_gate(body1, QkGate_H, (uint32_t[]){1}, NULL);
+    case_entries[1].labels.labels = (uint64_t[]){1, 2, 3};
+    case_entries[1].labels.num_labels = 3;
+    case_entries[1].body = body1;
+
+    // Case 2: (1 << 64) - 1, (1 << 84) - 1, DEFAULT -> mixed labels
+    QkBigUint big_84 = {(uint64_t[]){UINT64_MAX, (1ULL << 20) - 1}, 2};
+    QkCircuit *body2 = qk_circuit_new(3, 1);
+    qk_circuit_gate(body2, QkGate_Y, (uint32_t[]){2}, NULL);
+    case_entries[2].labels.labels = (uint64_t[]){UINT64_MAX};
+    case_entries[2].labels.num_labels = 1;
+    case_entries[2].big_labels.labels = &big_84;
+    case_entries[2].big_labels.num_labels = 1;
+    case_entries[2].is_default = true;
+    case_entries[2].body = body2;
+
+    int result = Ok;
+    QkControlFlowInstruction *cf_inst = NULL;
+    QkSwitchCaseLabels labels = {NULL, 0};
+    QkSwitchCaseBigLabels big_labels = {NULL, 0};
+
+    // The switch takes ownership of the bodies.
+    QkExitCode exit_code =
+        qk_circuit_switch_bit(circuit, case_entries, 3, (uint32_t[]){0, 1, 2}, (uint32_t[]){0}, 0);
+    if (exit_code != QkExitCode_Success) {
+        fprintf(stderr, "Expected QkExitCode_Success, got exit code %d\n", exit_code);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    cf_inst = qk_circuit_get_control_flow_instruction(circuit, 0, NULL);
+    if (cf_inst == NULL) {
+        fprintf(stderr, "Failed to get switch instruction\n");
+        result = NullptrError;
+        goto cleanup;
+    }
+
+    // Case 0: no regular labels, one big label
+    qk_control_flow_switch_case_labels(cf_inst, 0, &labels, &big_labels);
+    if (labels.num_labels != 0 || labels.labels != NULL) {
+        fprintf(stderr, "Expected no regular labels for case 0, got %zu\n", labels.num_labels);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (big_labels.num_labels != 1 || !biguint_eq(big_labels.labels[0], big_80)) {
+        fprintf(stderr, "Expected the single big label (1 << 80) - 1 for case 0\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    qk_control_flow_switch_case_labels_clear(&labels);
+    qk_control_flow_switch_case_big_labels_clear(&big_labels);
+
+    // Case 1: regular labels 1, 2, 3, no big labels
+    qk_control_flow_switch_case_labels(cf_inst, 1, &labels, &big_labels);
+    if (labels.num_labels != 3) {
+        fprintf(stderr, "Expected 3 regular labels for case 1, got %zu\n", labels.num_labels);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    for (size_t i = 0; i < 3; i++) {
+        if (labels.labels[i] != i + 1) {
+            fprintf(stderr, "Expected label %zu for case 1, got %" PRIu64 "\n", i + 1,
+                    labels.labels[i]);
+            result = EqualityError;
+            goto cleanup;
+        }
+    }
+
+    if (big_labels.num_labels != 0 || big_labels.labels != NULL) {
+        fprintf(stderr, "Expected no big labels for case 1, got %zu\n", big_labels.num_labels);
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    qk_control_flow_switch_case_labels_clear(&labels);
+    qk_control_flow_switch_case_big_labels_clear(&big_labels);
+
+    // Case 2: (1 << 64) - 1 fits in 64 bits, (1 << 84) - 1 is big, plus DEFAULT
+    qk_control_flow_switch_case_labels(cf_inst, 2, &labels, &big_labels);
+    if (labels.num_labels != 1 || labels.labels[0] != UINT64_MAX) {
+        fprintf(stderr, "Expected the single regular label (1 << 64) - 1 for case 2\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (big_labels.num_labels != 1 || !biguint_eq(big_labels.labels[0], big_84)) {
+        fprintf(stderr, "Expected the single big label (1 << 84) - 1 for case 2\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+    if (!qk_control_flow_switch_is_case_default(cf_inst, 2)) {
+        fprintf(stderr, "Expected case 2 to be default, but it is not\n");
+        result = EqualityError;
+        goto cleanup;
+    }
+
+cleanup:
+    qk_control_flow_switch_case_labels_clear(&labels);
+    qk_control_flow_switch_case_big_labels_clear(&big_labels);
+    if (cf_inst != NULL) {
+        qk_control_flow_instruction_free(cf_inst);
+    }
+    qk_circuit_free(circuit);
+    return result;
+}
+
 int test_control_flow(void) {
     int num_failed = 0;
 
@@ -2071,6 +2283,7 @@ int test_control_flow(void) {
     num_failed += RUN_TEST(test_if_else_on_expr);
     num_failed += RUN_TEST(test_if_else_on_register_large_condition);
     num_failed += RUN_TEST(test_if_else_errors);
+    num_failed += RUN_TEST(test_switch_case_labels);
 
     fflush(stderr);
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);
