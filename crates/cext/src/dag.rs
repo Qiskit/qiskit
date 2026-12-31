@@ -2455,6 +2455,40 @@ pub unsafe extern "C" fn qk_dag_apply_custom_operation(
     }
 }
 
+/// @ingroup QkDag
+///
+/// Retrieves a ``QkCustomOperation`` from a dag. This operation instance
+/// represents data within the specific instance of ``QkDag`` and should not
+/// be used with ``qk_dag_apply_custom_operation`` or any function that consumes
+/// the data inside this pointer.
+///
+/// @param dag A pointer to the dag instance
+/// @param index The index in which the instruction is located.
+///
+/// @return A pointer to the ``QkCustomOperation`` instance stored within the
+/// ``QkDag`` or a `NULL` pointer if the operation is not custom.
+///
+/// # Safety
+///
+/// Undefined behavior may happen if the `dag` pointer is null or unaligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_dag_get_custom_operation(
+    dag: *mut DAGCircuit,
+    index: u32,
+) -> *const BoxedCustomOperation {
+    let dag_borrowed = unsafe { &*dag };
+
+    let NodeType::Operation(operation) = &dag_borrowed.dag()[NodeIndex::from(index)] else {
+        return ptr::null();
+    };
+
+    let Ok(custom): Result<&'_ BoxedCustomOperation, _> = (&operation.op).try_into() else {
+        return ptr::null();
+    };
+
+    custom
+}
+
 #[cfg(test)]
 mod test {
     use std::mem::MaybeUninit;

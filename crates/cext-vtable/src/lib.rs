@@ -168,6 +168,7 @@ mod circuit {
             export_fn!(qk_circuit_box_duration_expr),
             export_fn!(qk_circuit_for_loop_range),
             export_fn!(qk_circuit_for_loop_elements),
+            export_fn!(qk_circuit_get_custom_operation),
         ]
     });
 
@@ -264,6 +265,7 @@ mod dag {
             export_fn!(qk_dag_apply_pauli_product_measurement),
             export_fn!(qk_dag_op_node_pauli_product_rotation),
             export_fn!(qk_dag_op_node_pauli_product_measurement),
+            export_fn!(qk_dag_get_custom_operation),
         ]
     });
 }
@@ -319,6 +321,18 @@ mod operations {
             export_fn!(qk_custom_operation_vtable_free),
             export_fn!(qk_custom_operation_new),
             export_fn!(qk_custom_operation_free),
+            export_fn!(qk_custom_operation_name),
+            export_fn!(qk_custom_operation_num_qubits),
+            export_fn!(qk_custom_operation_num_clbits),
+            export_fn!(qk_custom_operation_num_params),
+            export_fn!(qk_custom_operation_directive),
+            export_fn!(qk_custom_operation_is_unitary),
+            export_fn!(qk_custom_operation_num_ctrl_qubits),
+            export_fn!(qk_custom_operation_label),
+            export_fn!(qk_custom_operation_definition),
+            export_fn!(qk_custom_operation_eq),
+            export_fn!(qk_custom_operation_type_id),
+            export_fn!(qk_custom_operation_raw),
         ]
     });
 }
