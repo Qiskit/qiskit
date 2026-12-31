@@ -23,7 +23,7 @@ use dyn_clone::DynClone;
 use qiskit_util::dyn_types::DynEq;
 
 use crate::instruction::{InstructionVerificationError, MirInstruction};
-use crate::ops::pbc::{PauliMeasure, PauliRotation};
+use crate::ops::pbc::{PauliMeasure, PauliProjection, PauliRotation};
 use crate::qid::ResourceTable;
 use crate::symbol_table::SymbolTable;
 
@@ -133,6 +133,7 @@ pub enum MirOp {
     // Quantum operations
     PauliRotation(PauliRotation),
     PauliMeasure(PauliMeasure),
+    PauliProjection(PauliProjection),
 
     // Classical operations
     /// Logical NOT of a classical bit.
@@ -152,6 +153,7 @@ impl fmt::Display for MirOp {
         match self {
             MirOp::PauliRotation(rotation) => write!(f, "{rotation}"),
             MirOp::PauliMeasure(measurement) => write!(f, "{measurement}"),
+            MirOp::PauliProjection(proj) => write!(f, "{proj}"),
             MirOp::BoolNot => write!(f, "BoolNot()"),
             MirOp::CustomOperation(op) => write!(f, "{op}"),
         }

@@ -78,7 +78,7 @@ impl fmt::Display for Pauli {
 /// implementation is meant to be quick and dirty to add the necessary
 /// functionality. This will be optimized in future work (see [Issue
 /// 17326](https://github.com/Qiskit/qiskit/issues/17326)).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliString(Vec<Pauli>);
@@ -195,6 +195,9 @@ impl fmt::Display for AngleType {
 ///
 /// This uses the convention `exp(-i P angle / 2)`, where `P` is the Pauli string and `angle` is the
 /// value (in radians) of [`angle`](Self::angle).
+///
+/// Acts on a variable number of qids.  Each qid must have a defined bitwidth, and the sum of the
+/// widths must equal the length of the Pauli string.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
@@ -223,15 +226,13 @@ impl fmt::Display for PauliRotation {
     }
 }
 
-/// A Pauli-product measurement: measures the eigenvalue of a multi-qubit Pauli
-/// operator (the product of all Paulis, one per qid).
-/// This is a multi-qubit operation, which produces a single classical bit.
-/// Unlike a destructive measurement of each qubit individually, this doesn't
-/// collapse each qubit on its own - only the joint parity of the product.
-/// When used in a `MirInstruction`, the instruction `qids` must have the same
-/// length as `paulis` (one qid per Pauli), `args` must be empty, and `returns`
-/// must contain exactly one `SymbolId` for the boolean result.
-#[derive(Clone, Debug, PartialEq)]
+/// Multi-qubit Pauli-product measurement.
+///
+/// Returns a Boolean indicating whether the parity was `+1` (`false`) or `-1` (`true`).
+///
+/// Acts on a variable number of qids.  Each qid must have a defined bitwidth, and the sum of the
+/// widths must equal the length of the Pauli string.
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct PauliMeasure {
@@ -251,6 +252,51 @@ impl PauliMeasure {
 impl fmt::Display for PauliMeasure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "PauliMeasure({})", self.paulis)
+    }
+}
+
+/// Projection of the quantum state onto the `+1` eigenspace of a multi-qubit Pauli string.
+///
+/// If this operation contains a [`PauliString`] of `P`, then the action of this operation is:
+///
+/// * the identity if quantum state incident to this operation is stabilized by `P`.
+/// * the linear map `M := (I + P) / sqrt(2)` that maps a state `ρ` to `M ρ M`, if there exists a
+///   Pauli string `Q` that anticommutes with `P` and stabilizes the quantum state incident to this
+///   operation.
+/// * **undefined** otherwise.
+///
+/// Importantly, the quantum state after this operation (when well defined) is stabilized by `P`.
+///
+/// This operation can be decomposed into a product measurement of `P` ([`PauliMeasure`]) followed
+/// by an application of `Q` if the `-1` result is observed.  The chosen value of `Q` does not
+/// affect the applied map.
+///
+/// Alternatively, if the incident state is stabilized by `Q`, then this corresponds to the Clifford
+/// rotation around `P.Q`.  (If the incident state is stabilized by `P`, it's the identity.)
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+pub struct PauliProjection {
+    paulis: PauliString,
+    // TODO: if needed, we can add a flag to determine whether to project to `+P` or `-P`.
+}
+impl PauliProjection {
+    #[inline]
+    pub fn new(paulis: PauliString) -> Self {
+        Self { paulis }
+    }
+    #[inline]
+    pub fn paulis(&self) -> &PauliString {
+        &self.paulis
+    }
+    #[inline]
+    pub fn paulis_mut(&mut self) -> &mut PauliString {
+        &mut self.paulis
+    }
+}
+impl fmt::Display for PauliProjection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PauliProjection({})", self.paulis)
     }
 }
 
