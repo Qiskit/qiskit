@@ -54,7 +54,7 @@ pub enum OpCode {
 
 /// The custom iterator object that is returned up to Python space for iteration through the
 /// bytecode stream.  This is never constructed on the Python side; it is built in Rust space
-/// by Python calls to [bytecode_from_string] and [bytecode_from_file].
+/// by Python calls to [bytecode_from_bytes] and [bytecode_from_file].
 #[pyclass]
 pub struct BytecodeIterator {
     parser_state: parse::State,

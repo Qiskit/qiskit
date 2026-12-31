@@ -32,12 +32,14 @@ pub use self::ext::{
 
 /// Parse an OpenQASM 2 program directly into a [CircuitData][qiskit_circuit::circuit_data::CircuitData].
 ///
+/// The program is taken as raw bytes; it does not have to be valid UTF-8.
+///
 /// Any `custom_classical` must be callable without an interpreter (see
 /// [ClassicalEvaluator::detached]); a Python callable here is an error, not a panic.
 ///
 /// Custom instructions are not yet supported, so are rejected with an error.
-pub fn circuit_from_string(
-    program: String,
+pub fn circuit_from_bytes(
+    program: Box<[u8]>,
     include_path: Vec<std::path::PathBuf>,
     custom_instructions: &[CustomInstruction],
     custom_classical: &[CustomClassical],
@@ -49,7 +51,7 @@ pub fn circuit_from_string(
         ));
     }
     let state = parse::State::new(
-        lex::TokenStream::from_string(program, strict),
+        lex::TokenStream::from_bytes(program, strict),
         include_path,
         custom_instructions,
         custom_classical,
@@ -58,20 +60,20 @@ pub fn circuit_from_string(
     build::build_circuit(bytecode::Iter::new(state))
 }
 
-/// Create a bytecode iterable from a string containing an OpenQASM 2 program.  The iterable will
+/// Create a bytecode iterable from bytes containing an OpenQASM 2 program.  The iterable will
 /// lex and parse the source lazily; evaluating OpenQASM 2 statements as required, without loading
 /// the entire token and parse tree into memory at once.
 #[cfg(feature = "py")]
 #[pyfunction]
-fn bytecode_from_string(
-    string: String,
+fn bytecode_from_bytes(
+    program: Vec<u8>,
     include_path: Vec<std::path::PathBuf>,
     custom_instructions: Vec<CustomInstruction>,
     custom_classical: Vec<CustomClassical>,
     strict: bool,
 ) -> PyResult<bytecode::BytecodeIterator> {
     bytecode::BytecodeIterator::new(
-        lex::TokenStream::from_string(string, strict),
+        lex::TokenStream::from_bytes(program.into_boxed_slice(), strict),
         include_path,
         &custom_instructions,
         &custom_classical,
@@ -109,7 +111,7 @@ fn bytecode_from_file(
 }
 
 /// An interface to the Rust components of the parser stack, and the types it uses to represent the
-/// output.  The principal entry points for Python are :func:`bytecode_from_string` and
+/// output.  The principal entry points for Python are :func:`bytecode_from_bytes` and
 /// :func:`bytecode_from_file`, which produce iterables of :class:`Bytecode` objects.
 #[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
@@ -118,6 +120,6 @@ pub mod qasm2 {
     use super::{
         CustomClassical, CustomInstruction,
         bytecode::{Bytecode, GateBodyArguments, OpCode},
-        bytecode_from_file, bytecode_from_string,
+        bytecode_from_bytes, bytecode_from_file,
     };
 }

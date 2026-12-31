@@ -143,8 +143,8 @@ pub unsafe extern "C" fn qk_openqasm2_options_append_include_path(
 /// classical functions or custom instructions that ``qiskit.qasm2.loads`` accepts, so a program
 /// relying on those extensions will fail to parse.
 ///
-/// @param program A nul-terminated string containing the OpenQASM 2 program.  The string is
-///     copied, not stored.
+/// @param program A nul-terminated byte string containing the OpenQASM 2 program.  The bytes are
+///     copied, not stored.  They do not have to be valid UTF-8.
 /// @param options A handle to the importer options, which is borrowed only for the duration of the
 ///     call.  If this is a null pointer, the default options are used.
 /// @param circuit On success, receives a newly built circuit, to be released with
@@ -154,8 +154,7 @@ pub unsafe extern "C" fn qk_openqasm2_options_append_include_path(
 ///     itself.
 ///
 /// @return ``QkExitCode_Success`` on success, ``QkExitCode_NullPointerError`` if ``program`` or
-///     ``circuit`` is null, ``QkExitCode_AlignmentError`` if ``circuit`` is misaligned,
-///     ``QkExitCode_CInputError`` if the program is not valid UTF-8, or
+///     ``circuit`` is null, ``QkExitCode_AlignmentError`` if ``circuit`` is misaligned, or
 ///     ``QkExitCode_ParseError`` if the program could not be parsed.
 ///
 /// # Example
@@ -177,9 +176,9 @@ pub unsafe extern "C" fn qk_openqasm2_options_append_include_path(
 ///
 /// # Safety
 ///
-/// ``program`` must be null or a valid pointer to a nul-terminated string for the duration of this
-/// call, ``options`` null or a valid handle, and ``error`` null or valid for a pointer write; any
-/// value ``error`` already points to is overwritten without being released.  ``circuit`` must
+/// ``program`` must be null or a valid pointer to a nul-terminated byte string for the duration of
+/// this call, ``options`` null or a valid handle, and ``error`` null or valid for a pointer write;
+/// any value ``error`` already points to is overwritten without being released.  ``circuit`` must
 /// point to a writable ``QkCircuit *`` slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qk_openqasm2_load_buffer(
@@ -204,18 +203,10 @@ pub unsafe extern "C" fn qk_openqasm2_load_buffer(
     };
 
     // SAFETY: per documentation, `program` points to a nul-terminated string.
-    let Ok(program) = unsafe { CStr::from_ptr(program) }.to_str() else {
-        return unsafe {
-            return_error(
-                error,
-                ExitCode::CInputError,
-                "the OpenQASM 2 program was not valid UTF-8",
-            )
-        };
-    };
+    let program = unsafe { CStr::from_ptr(program) }.to_bytes();
 
-    match qiskit_qasm2::circuit_from_string(
-        program.to_owned(),
+    match qiskit_qasm2::circuit_from_bytes(
+        program.to_vec().into_boxed_slice(),
         options.include_path.clone(),
         &[],
         &[],

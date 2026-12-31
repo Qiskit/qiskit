@@ -166,6 +166,23 @@ static int test_append_include_path(void) {
 }
 
 /**
+ * The program is a raw byte string, not a UTF-8 string; non-ASCII bytes in comments are allowed.
+ */
+static int test_non_utf8_program(void) {
+    QkCircuit *parsed = NULL;
+    char *error = NULL;
+    QkExitCode code =
+        qk_openqasm2_load_buffer("OPENQASM 2.0;\n// \xff\nqreg q[1];\n", NULL, &parsed, &error);
+    if (code != QkExitCode_Success || parsed == NULL) {
+        fprintf(stderr, "%s: a program with non-UTF-8 bytes in a comment was rejected\n", __func__);
+        qk_str_free(error);
+        return EqualityError;
+    }
+    qk_circuit_free(parsed);
+    return Ok;
+}
+
+/**
  * Null arguments are reported by exit code rather than dereferenced, and a null `options` means
  * the defaults.
  */
@@ -205,6 +222,7 @@ int test_qasm2(void) {
     num_failed += RUN_TEST(test_parse_error);
     num_failed += RUN_TEST(test_strict_requires_version);
     num_failed += RUN_TEST(test_append_include_path);
+    num_failed += RUN_TEST(test_non_utf8_program);
     num_failed += RUN_TEST(test_null_arguments);
 
     fprintf(stderr, "=== Number of failed subtests: %i\n", num_failed);

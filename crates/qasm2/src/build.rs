@@ -561,7 +561,7 @@ fn push_conditioned(
 
 #[cfg(test)]
 mod tests {
-    use crate::circuit_from_string;
+    use crate::circuit_from_bytes;
     use num_bigint::BigUint;
     use qiskit_circuit::circuit_data::CircuitData;
     use qiskit_circuit::operations::{
@@ -571,7 +571,7 @@ mod tests {
     use qiskit_circuit::{Clbit, Qubit};
 
     fn build(program: &str) -> CircuitData {
-        circuit_from_string(program.to_owned(), vec![], &[], &[], false)
+        circuit_from_bytes(program.as_bytes().into(), vec![], &[], &[], false)
             .expect("the program is valid OpenQASM 2")
     }
 
@@ -587,7 +587,7 @@ mod tests {
             "my_rz(pi/4) q[1];\n",
             "measure q[0] -> c[0];\n",
         );
-        let circuit = crate::circuit_from_string(program.to_owned(), vec![], &[], &[], false)
+        let circuit = crate::circuit_from_bytes(program.as_bytes().into(), vec![], &[], &[], false)
             .expect("the program is valid OpenQASM 2");
 
         assert_eq!(circuit.num_qubits(), 2);
@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn keeps_trailing_resets() {
         // `parse_next` returns as soon as a statement reports that it emitted an instruction, and
-        // `circuit_from_string` drains its buffer only then, so a statement that under-reports how
+        // `circuit_from_bytes` drains its buffer only then, so a statement that under-reports how
         // much it emitted is silently dropped when nothing follows it in the program.
         for (program, expected) in [
             ("qreg q[1];\nreset q[0];\n", 1),
@@ -648,8 +648,9 @@ mod tests {
                 2,
             ),
         ] {
-            let circuit = crate::circuit_from_string(program.to_owned(), vec![], &[], &[], false)
-                .expect("the program is valid OpenQASM 2");
+            let circuit =
+                crate::circuit_from_bytes(program.as_bytes().into(), vec![], &[], &[], false)
+                    .expect("the program is valid OpenQASM 2");
             assert_eq!(
                 circuit.data().len(),
                 expected,
@@ -783,8 +784,10 @@ mod tests {
             num_qubits: 2,
             builtin: false,
         }];
-        let result = circuit_from_string(
-            "include \"qelib1.inc\";\nqreg q[2];\nx q[0];\n".to_owned(),
+        let result = circuit_from_bytes(
+            b"include \"qelib1.inc\";\nqreg q[2];\nx q[0];\n"
+                .as_slice()
+                .into(),
             vec![],
             &custom,
             &[],
@@ -800,5 +803,13 @@ mod tests {
             "unexpected message: {}",
             error.message
         );
+    }
+
+    #[test]
+    fn accepts_non_utf8_bytes_in_comments() {
+        let program = b"OPENQASM 2.0;\n// \xff\nqreg q[1];\n";
+        let circuit = crate::circuit_from_bytes(program.as_slice().into(), vec![], &[], &[], false)
+            .expect("non-UTF-8 bytes in a comment are valid");
+        assert_eq!(circuit.num_qubits(), 1);
     }
 }
