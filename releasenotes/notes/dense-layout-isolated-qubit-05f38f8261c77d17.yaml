@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed an :exc:`IndexError` in :class:`.DenseLayout` when mapping a
+    one-qubit circuit to a coupling map with a single qubit.
