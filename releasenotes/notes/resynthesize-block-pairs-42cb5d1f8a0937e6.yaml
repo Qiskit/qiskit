@@ -1,0 +1,33 @@
+---
+features_transpiler:
+  - |
+    Added a new transpiler pass, :class:`.ResynthesizeBlockPairs`, that resynthesizes two
+    blocks of gates on the same two qubits together when gates on other qubit pairs separate
+    them, where this lowers their combined two-qubit gate count.
+    :class:`.ConsolidateBlocks` followed by :class:`.UnitarySynthesis` resynthesizes each
+    block by itself, and so cannot find these savings.
+
+    The preset pass managers do not run the pass. Add it to a pass manager yourself::
+
+      from qiskit import QuantumCircuit
+      from qiskit.transpiler import PassManager
+      from qiskit.transpiler.passes import ResynthesizeBlockPairs
+
+      circuit = QuantumCircuit(3)
+      circuit.swap(0, 1)
+      circuit.cx(0, 2)
+      circuit.cx(0, 1)
+
+      pass_manager = PassManager([ResynthesizeBlockPairs(basis_gates=["u", "cx"])])
+      optimized = pass_manager.run(circuit)
+      assert optimized.count_ops()["cx"] == 3
+
+    The two CX gates share a control qubit and commute, so the last one can join the SWAP,
+    and five CX gates become three.
+
+    The pass counts costs in CX gates. Given a target or basis gates, it therefore rewrites a
+    circuit only when every native two-qubit gate is ``cx``, ``cz`` or ``ecr`` and every qubit
+    that these gates act on has single-qubit gates that take any angle, and it returns the
+    circuit unchanged otherwise. Given neither, it leaves the blocks it changes as
+    :class:`.UnitaryGate` instructions. Pairs are searched for in the top-level circuit, not
+    inside control-flow operations.
