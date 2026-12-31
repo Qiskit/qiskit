@@ -13,12 +13,16 @@
 
 use hashbrown::{HashMap, HashSet};
 use ndarray::prelude::*;
+#[cfg(feature = "py")]
 use numpy::IntoPyArray;
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
 use qiskit_util::IndexSet;
 use rayon::prelude::*;
 
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use qiskit_util::getenv_use_multiple_threads;
@@ -96,6 +100,7 @@ fn bfs_sort(adj_matrix: ArrayView2<f64>, start: usize, num_qubits: usize) -> Vec
 ///     mapping found by the function. This can be used to efficiently create
 ///     a sparse matrix that maps the layout of virtual qubits
 ///     (0 to ``num_qubits``) to the physical qubits on the coupling graph.
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "best_subset")]
 pub fn py_best_subset(
@@ -247,6 +252,7 @@ pub fn best_subset(
     [rows, cols, best_map]
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate", name = "dense_layout")]
 pub mod dense_layout_mod {
     #[pymodule_export]

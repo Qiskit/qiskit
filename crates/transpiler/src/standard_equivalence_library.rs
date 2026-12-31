@@ -13,10 +13,9 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use pyo3::prelude::*;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::bit::QuantumRegister;
-use qiskit_circuit::circuit_data::CircuitData;
+use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
 use qiskit_circuit::operations::{Operation, Param, StandardGate};
 use qiskit_circuit::parameter::parameter_expression::ParameterExpression;
 use qiskit_circuit::parameter::symbol_expr::Symbol;
@@ -35,7 +34,7 @@ use crate::equivalence::{EquivalenceError, EquivalenceLibrary};
 /// // Returns
 ///
 /// * The decomposed circuit for CNOT gate (up to global phase).
-fn cnot_rxx_decompose(plus_ry: bool, plus_rxx: bool) -> PyResult<CircuitData> {
+fn cnot_rxx_decompose(plus_ry: bool, plus_rxx: bool) -> Result<CircuitData, CircuitDataError> {
     let sgn_ry: f64 = match plus_ry {
         true => 1.0,
         false => -1.0,
@@ -90,15 +89,13 @@ where
     let qreg = QuantumRegister::new_owning("q", gate.num_qubits());
     circuit.add_qreg(qreg, true).unwrap();
     for (operation, qargs, eq_params) in eq_instructions {
-        circuit
-            .push_standard_gate(*operation, eq_params, qargs)
-            .map_err(|e| EquivalenceError::new_err(format!("{}", e)))?;
+        circuit.push_standard_gate(*operation, eq_params, qargs)?;
     }
     eq_library.add_equivalence(&gate.into(), params, circuit)
 }
 
 pub fn generate_standard_equivalence_library() -> EquivalenceLibrary {
-    let mut equiv = EquivalenceLibrary::new(None);
+    let mut equiv = EquivalenceLibrary::new();
 
     // Import existing gate definitions
     //

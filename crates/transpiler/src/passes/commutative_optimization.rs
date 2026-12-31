@@ -16,11 +16,14 @@ use thiserror::Error;
 use std::f64::consts::PI;
 
 use num_complex::Complex64;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::{PyResult, pyfunction};
 use qiskit_circuit::instruction::Parameters;
 use smallvec::smallvec;
 
+#[cfg(feature = "py")]
 use crate::commutation_checker::PyCommutationChecker;
 use crate::commutation_checker::{
     CommutationChecker, CommutationError, try_matrix_with_definition,
@@ -29,9 +32,12 @@ use crate::passes::common::{
     MINIMUM_TOL, SparsePauliView, average_gate_fidelity_below_tol, sparse_paulis_commute,
 };
 use crate::passes::remove_identity_equiv::is_identity_equiv;
+#[cfg(feature = "py")]
 use qiskit_circuit::circuit_instruction::OperationFromPython;
+#[cfg(feature = "py")]
 use qiskit_circuit::dag_circuit::PyDAGCircuit;
 use qiskit_circuit::dag_circuit::{DAGCircuit, DAGError};
+#[cfg(feature = "py")]
 use qiskit_circuit::imports;
 use qiskit_circuit::operations::{
     Operation, OperationRef, Param, PauliBased, PauliProductMeasurement, PauliProductRotation,
@@ -64,10 +70,12 @@ pub enum CommutativeOptimizationError {
     DAGCircuit(#[from] DAGError),
     #[error(transparent)]
     Analysis(#[from] CommutationError),
+    #[cfg(feature = "py")]
     #[error(transparent)]
     Python(PyErr),
 }
 
+#[cfg(feature = "py")]
 impl From<CommutativeOptimizationError> for PyErr {
     fn from(value: CommutativeOptimizationError) -> Self {
         match value {
@@ -88,6 +96,9 @@ fn compare_params(
     }
 
     for (p1, p2) in params1.iter().zip(params2.iter()) {
+        #[cfg(not(feature = "py"))]
+        let Ok(eq) = p1.eq(p2);
+        #[cfg(feature = "py")]
         let eq = p1.eq(p2).map_err(CommutativeOptimizationError::Python)?;
         if !eq {
             return Ok(false);
@@ -482,14 +493,20 @@ fn try_merge(
             let params = Some(Box::new(smallvec![merged_param]));
             let merged_instruction =
                 PackedInstruction::from_standard_gate(gate1, params, inst1.qubits);
-            if let Some(phase_update) = is_identity_equiv(
+            let phase_update = is_identity_equiv(
                 &merged_instruction,
                 true,
                 Some(matrix_max_num_qubits),
                 error_cutoff_fn,
-            )
-            .map_err(CommutativeOptimizationError::Python)?
-            {
+            );
+
+            // Special handling of result.
+            #[cfg(not(feature = "py"))]
+            let Ok(phase_update) = phase_update;
+            #[cfg(feature = "py")]
+            let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+            if let Some(phase_update) = phase_update {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(merged_instruction), 0.));
@@ -517,9 +534,15 @@ fn try_merge(
                 py_op: std::sync::OnceLock::new(),
             };
 
-            if let Some(phase_update) = is_identity_equiv(&packed, false, None, error_cutoff_fn)
-                .map_err(CommutativeOptimizationError::Python)?
-            {
+            let phase_update = is_identity_equiv(&packed, false, None, error_cutoff_fn);
+
+            // Special handling of result.
+            #[cfg(not(feature = "py"))]
+            let Ok(phase_update) = phase_update;
+            #[cfg(feature = "py")]
+            let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+            if let Some(phase_update) = phase_update {
                 return Ok((true, None, phase_update));
             } else {
                 return Ok((true, Some(packed), 0.));
@@ -528,6 +551,7 @@ fn try_merge(
     }
 
     // Special handling for PauliEvolutionGates.
+    #[cfg(feature = "py")]
     if inst1.op.name() == "PauliEvolution"
         && inst2.op.name() == "PauliEvolution"
         && let (OperationRef::PyCustom(py_gate1), OperationRef::PyCustom(py_gate2)) =
@@ -618,6 +642,7 @@ fn disjoint_instructions(
     !qargs1.iter().any(|e| qargs2.contains(e)) && !cargs1.iter().any(|e| cargs2.contains(e))
 }
 
+#[cfg(feature = "py")]
 #[pyfunction]
 #[pyo3(name = "commutative_optimization")]
 #[pyo3(signature = (py_dag, py_commutation_checker, approximation_degree=1., matrix_max_num_qubits=0))]
@@ -673,9 +698,15 @@ pub fn run_commutative_optimization(
             continue;
         }
 
-        if let Some(phase_update) = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn)
-            .map_err(CommutativeOptimizationError::Python)?
-        {
+        let phase_update = is_identity_equiv(instr1, false, Some(0), error_cutoff_fn);
+
+        // Special handling of result.
+        #[cfg(not(feature = "py"))]
+        let Ok(phase_update) = phase_update;
+        #[cfg(feature = "py")]
+        let phase_update = phase_update.map_err(CommutativeOptimizationError::Python)?;
+
+        if let Some(phase_update) = phase_update {
             node_actions[idx1] = NodeAction::Drop;
             new_global_phase = radd_param(new_global_phase, Param::Float(phase_update));
             modified = true;
@@ -782,6 +813,7 @@ pub fn run_commutative_optimization(
     Ok(Some(new_dag))
 }
 
+#[cfg(feature = "py")]
 #[pymodule(
     submodule,
     module = "qiskit._accelerate",

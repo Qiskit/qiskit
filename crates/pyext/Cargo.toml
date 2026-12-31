@@ -58,8 +58,8 @@ qiskit-qasm3.workspace = true
 qiskit-qpy.workspace = true
 qiskit-cext = { workspace = true, features = ["python_binding"] }
 qiskit-cext-vtable = { workspace = true, features = ["python_binding", "addr"] }
-qiskit-transpiler.workspace = true
+qiskit-transpiler = {workspace = true, features = ["py"]}
 qiskit-providers = { workspace = true, features = ["py"] }
-qiskit-util.workspace = true
+qiskit-util = { workspace = true, features = ["py"] }
 qiskit-quantum-info = { workspace = true, features = ["python"] }
 qiskit-synthesis = { workspace = true, features = ["py"] }

@@ -17,6 +17,7 @@ mod layout;
 pub(crate) mod route;
 mod vec_map;
 
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 pub(crate) use heuristic::Heuristic;
@@ -24,6 +25,7 @@ pub(crate) use heuristic::SetScaling;
 pub use layout::sabre_layout_and_routing;
 pub(crate) use route::sabre_routing;
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate")]
 pub mod sabre {
     #[pymodule_export]
