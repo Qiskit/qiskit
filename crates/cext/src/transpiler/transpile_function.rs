@@ -968,13 +968,28 @@ pub unsafe extern "C" fn qk_transpile(
         return ExitCode::TranspilerError;
     }
 
-    match transpile(
+    #[cfg(feature = "python_binding")]
+    let transpile_out = ::pyo3::Python::attach(|py| {
+        py.detach(|| {
+            transpile(
+                qc,
+                target,
+                options.optimization_level.into(),
+                approximation_degree,
+                seed,
+            )
+        })
+    });
+    #[cfg(not(feature = "python_binding"))]
+    let transpile_out = transpile(
         qc,
         target,
         options.optimization_level.into(),
         approximation_degree,
         seed,
-    ) {
+    );
+
+    match transpile_out {
         Ok(transpile_result) => {
             unsafe {
                 *result = TranspileResult {
