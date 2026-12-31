@@ -250,9 +250,17 @@ class QuantumChannel(LinearOp):
             )
         if not self.is_cptp():
             raise QiskitError("Cannot convert QuantumChannel to Instruction: channel is not CPTP.")
-        # Next we convert to the Kraus representation. Since channel is CPTP we know
-        # that there is only a single set of Kraus operators
-        kraus, _ = _to_kraus(self._channel_rep, self._data, *self.dim)
+        # Convert to standard Kraus representation for instruction construction.
+        kraus, kraus_right = _to_kraus(self._channel_rep, self._data, *self.dim)
+        if kraus_right is not None:
+            choi = _to_choi(self._channel_rep, self._data, *self.dim)
+            kraus, kraus_right = _to_kraus("Choi", choi, *self.dim)
+
+            if kraus_right is not None:
+                raise QiskitError(
+                    "Cannot convert QuantumChannel to Instruction: "
+                    "channel has no standard Kraus representation."
+                )
         # If we only have a single Kraus operator then the channel is
         # a unitary channel so can be converted to a UnitaryGate. We do this by
         # converting to an Operator and using its to_instruction method
