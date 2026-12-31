@@ -13,6 +13,8 @@
 //! Defines the contract of atomic units within a quantum program.
 
 use crate::tensor::{Tensor, TensorType};
+use dyn_clone::DynClone;
+use std::fmt::Debug;
 
 /// The [`ProgramOp::namespace`] of every op Qiskit defines.
 pub const QISKIT: &str = "qiskit";
@@ -52,7 +54,7 @@ macro_rules! unpack_operands {
 ///
 /// An op defined outside this crate lives in its own [`Self::namespace`] and is treated like
 /// any other.
-pub trait ProgramOp {
+pub trait ProgramOp: Debug {
     /// The error this op reports for a rejected operand type or a failed evaluation.
     type Error;
 
@@ -65,6 +67,11 @@ pub trait ProgramOp {
     /// Return the namespace and name as one string.
     fn full_name(&self) -> String {
         format!("{}.{}", self.namespace(), self.name())
+    }
+
+    /// Return a short summary of the content of this op, `axis=0` for instance.
+    fn describe(&self) -> Option<String> {
+        None
     }
 
     /// Return the number of operand tensors this op consumes.
@@ -105,10 +112,11 @@ pub type BoxedOpError = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub type BoxedProgramOp = Box<dyn ErasedProgramOp>;
 
 /// A type-erased [`ProgramOp`].
-pub trait ErasedProgramOp: std::any::Any + Send + Sync + sealed::Clonable {
+pub trait ErasedProgramOp: std::any::Any + Debug + Send + Sync + DynClone {
     fn name(&self) -> &str;
     fn namespace(&self) -> &str;
     fn full_name(&self) -> String;
+    fn describe(&self) -> Option<String>;
     fn arity(&self) -> usize;
     fn has_builtin_eval(&self) -> bool;
     fn infer_output_types(&self, inputs: &[TensorType]) -> Result<Vec<TensorType>, BoxedOpError>;
@@ -131,6 +139,10 @@ where
         ProgramOp::full_name(self)
     }
 
+    fn describe(&self) -> Option<String> {
+        ProgramOp::describe(self)
+    }
+
     fn arity(&self) -> usize {
         ProgramOp::arity(self)
     }
@@ -148,6 +160,8 @@ where
     }
 }
 
+dyn_clone::clone_trait_object!(ErasedProgramOp);
+
 impl dyn ErasedProgramOp + 'static {
     /// Downcast a type-erased program op to the concrete op it holds.
     pub fn downcast_ref<O: ProgramOp + 'static>(&self) -> Option<&O> {
@@ -159,33 +173,7 @@ impl ToOwned for dyn ErasedProgramOp {
     type Owned = BoxedProgramOp;
 
     fn to_owned(&self) -> Self::Owned {
-        self.clone_dyn()
-    }
-}
-
-mod sealed {
-    use super::{BoxedProgramOp, ProgramOp};
-
-    /// Copying an op through a trait object.
-    ///
-    /// [`Clone`] is not dyn-compatible, because it returns `Self`. This trait is sealed and blanket
-    /// implemented, so an implementor supplies only `Clone`.
-    #[diagnostic::on_unimplemented(
-        message = "Clone is required to store {Self} in a program function",
-        note = "Consider annotating {Self} with `#[derive(Clone)]`"
-    )]
-    pub trait Clonable {
-        fn clone_dyn(&self) -> BoxedProgramOp;
-    }
-
-    impl<O> Clonable for O
-    where
-        O: ProgramOp + Clone + Send + Sync + 'static,
-        O::Error: std::error::Error + Send + Sync + 'static,
-    {
-        fn clone_dyn(&self) -> BoxedProgramOp {
-            Box::new(self.clone())
-        }
+        dyn_clone::clone_box(self)
     }
 }
 

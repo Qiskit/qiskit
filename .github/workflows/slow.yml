@@ -1,19 +1,24 @@
 name: Slow nightly tests
 on:
   schedule:
-    - cron:  '42 3 * * *'
+    - cron: "42 3 * * *"
   workflow_dispatch:
 jobs:
+  config:
+    name: Configure
+    uses: ./.github/workflows/config.yml
+
   slow-tests:
+    needs: config
     if: github.repository_owner == 'Qiskit'
     name: Full-test-run-with-slow
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.config.outputs.runner-linux-x86_64 }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         name: Install Python
         with:
-          python-version: '3.11'
+          python-version: ${{ needs.config.outputs.python-old }}
       - name: Install Rust
         run: rustup toolchain install --profile minimal --no-self-update
       - name: Install dependencies
@@ -26,6 +31,16 @@ jobs:
             -e .
         env:
           QISKIT_BUILD_PROFILE: release
+
+      # We put this into the environment so a) we can see it in the log and b) all `stestr` workers
+      # see the same value, which evens out any potential non-determinism in worker discovery.
+      - name: Fix Python hash seed
+        run: |
+          set -e
+          seed=$(python -S -c 'import random; print(random.randint(1, (1 << 32) - 1))')
+          echo "PYTHONHASHSEED=$seed"
+          echo "PYTHONHASHSEED=$seed" >> "$GITHUB_ENV"
+
       - name: Run all tests including slow
         run: stestr run --slowest --abbreviate
         env:

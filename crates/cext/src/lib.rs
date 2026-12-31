@@ -29,18 +29,12 @@ pub mod exit_codes;
 pub mod operations;
 pub mod param;
 pub mod passmanager;
+pub mod qasm2;
 pub mod qpy;
 pub mod sparse_observable;
 pub mod transpiler;
 
 pub use exit_codes::ExitCode;
-
-#[cfg(feature = "mimalloc")]
-use mimalloc::MiMalloc;
-
-#[cfg(feature = "mimalloc")]
-#[global_allocator]
-static GLOBAL: MiMalloc = MiMalloc;
 
 /// Get the C API version of the loaded library.
 ///
@@ -52,7 +46,7 @@ static GLOBAL: MiMalloc = MiMalloc;
 /// @return The version of the compiled Qiskit C API library, in the same format as the
 ///     `QISKIT_VERSION_HEX` header-file macro.
 #[unsafe(no_mangle)]
-pub extern "C" fn qk_api_version() -> u32 {
+pub const extern "C" fn qk_api_version() -> u32 {
     const VERSION: u32 = {
         const fn parse_int(s: &[u8]) -> u32 {
             let mut i = 0;

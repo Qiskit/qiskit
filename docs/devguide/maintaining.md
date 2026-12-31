@@ -8,8 +8,8 @@ The information detailed here is mostly related to Qiskit releases and other int
 
 The version of the Qiskit package and crates is mentioned in a few places:
 
-* `qiskit/VERSION.txt` for defining the Python package and docs
-* `Cargo.toml` for defining the Rust crates
+* `pyproject.toml` (`project.version`) for defining the Python package and docs
+* `Cargo.toml` (`workspace.package.version`) for defining the Rust crates
 * `crates/bindgen/include/qiskit/version.h` for defining the C header file
 * `docs/release_notes.rst` for configuring the release-notes documentation build
 * `.mergify.yml` (implicitly via a branch name) for configuring where Mergify targets backports
@@ -89,7 +89,7 @@ Further reading:
   The response can be one of "accept", "reject" or "investigate further".
   If we need to investigate further, we aim to produce a final response within a week.
 
-* If a report is accepted, a fix or workaround should be prepared and released as soon as possible for all affected [Qiskit versions with active security support](https://quantum.cloud.ibm.com/docs/guides/qiskit-sdk-version-strategy).
+* If a report is accepted, a fix or workaround should be prepared and released as soon as possible for all affected [Qiskit versions with active security support](https://quantum.cloud.ibm.com/docs/qiskit/qiskit-sdk-version-strategy).
 
   We aim to release fixes within a month of accepting a report, and we must release the fix within three months of the report being made.
 

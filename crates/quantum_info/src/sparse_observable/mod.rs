@@ -4337,6 +4337,10 @@ impl<'py> IntoPyObject<'py> for SparseObservable {
     type Output = Bound<'py, Self::Target>;
     type Error = PyErr;
 
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr =
+        <PySparseObservable as pyo3::PyTypeInfo>::TYPE_HINT;
+
     fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
         PySparseObservable::from(self).into_pyobject(py)
     }
@@ -4605,9 +4609,10 @@ fn coerce_to_observable<'py>(
 }
 
 #[cfg(feature = "python")]
-pub fn sparse_observable(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_class::<PySparseObservable>()?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate")]
+pub mod sparse_observable {
+    #[pymodule_export]
+    use super::PySparseObservable;
 }
 
 #[cfg(test)]

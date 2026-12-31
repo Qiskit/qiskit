@@ -11,20 +11,21 @@
 // that they have been altered from the originals.
 
 use pyo3::prelude::*;
-use pyo3::wrap_pyfunction;
 use qiskit_circuit::dag_circuit::DAGError;
 use rustworkx_core::petgraph::stable_graph::NodeIndex;
 
 use crate::QiskitError;
 use crate::target::Target;
 use qiskit_circuit::dag_circuit::{DAGCircuit, PyDAGCircuit};
-use qiskit_circuit::operations::Operation;
+use qiskit_circuit::operations::{DynError, Operation};
 use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum Unroll3qError {
     #[error("Cannot unroll all 3q or more gates. No rule to expand {0}")]
     NoDefinition(String),
+    #[error("Failed to build the definition of {name}: {error}")]
+    DefinitionError { name: String, error: Box<DynError> },
     #[error("Failed to substitute the definition")]
     SubstitutionError(#[from] DAGError),
 }
@@ -37,6 +38,15 @@ pub fn py_unroll_3q_or_more(dag: &mut PyDAGCircuit, target: Option<&Target>) -> 
             "Cannot unroll all 3q or more gates. No rule to expand {}",
             e
         )),
+        Unroll3qError::DefinitionError {
+            name,
+            error: dyn_err,
+        } => match dyn_err.downcast::<PyErr>() {
+            Ok(err) => *err,
+            Err(error) => {
+                QiskitError::new_err(Unroll3qError::DefinitionError { name, error }.to_string())
+            }
+        },
         Unroll3qError::SubstitutionError(e) => e.into(),
     })
 }
@@ -58,9 +68,15 @@ pub fn run_unroll_3q_or_more(
                     return None;
                 }
                 let definition = match inst.try_definition() {
-                    Some(def) => def,
-                    None => {
+                    Ok(Some(def)) => def,
+                    Ok(None) => {
                         return Some(Err(Unroll3qError::NoDefinition(inst.op.name().to_string())));
+                    }
+                    Err(error) => {
+                        return Some(Err(Unroll3qError::DefinitionError {
+                            name: inst.op.name().to_string(),
+                            error,
+                        }));
                     }
                 };
                 let mut decomp_dag =
@@ -82,7 +98,8 @@ pub fn run_unroll_3q_or_more(
     Ok(())
 }
 
-pub fn unroll_3q_or_more_mod(m: &Bound<PyModule>) -> PyResult<()> {
-    m.add_wrapped(wrap_pyfunction!(py_unroll_3q_or_more))?;
-    Ok(())
+#[pymodule(submodule, module = "qiskit._accelerate", name = "unroll_3q_or_more")]
+pub mod unroll_3q_or_more_mod {
+    #[pymodule_export]
+    use super::py_unroll_3q_or_more;
 }

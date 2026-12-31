@@ -15,7 +15,7 @@
 use thiserror::Error;
 
 use super::tensor_type::fmt_shape;
-use super::{DType, Dim};
+use super::{DType, Dim, PrngKind};
 
 /// Errors returned by tensor operations.
 #[derive(Debug, Error)]
@@ -43,10 +43,24 @@ pub enum TensorError {
     /// An exponent of an integer dtype is negative.
     #[error("an exponent of dtype {dtype} cannot be negative")]
     NegativeExponent { dtype: DType },
+    /// A sequence of bits does not hold one bit per element of its shape.
+    #[error("a Bit tensor of shape {shape:?} holds {expected} bit(s), not {actual}")]
+    BitCount {
+        shape: Vec<usize>,
+        expected: usize,
+        actual: usize,
+    },
     /// A [`Dim::Bounded`] axis reached a position that needs a true size.
     #[error(
         "shape {} has an axis whose size is only bounded above, where a true size is required",
         fmt_shape(shape)
     )]
     DynamicDim { shape: Vec<Dim> },
+    /// The trailing axis of a key's words is not the width the generator requires.
+    #[error("a {kind} key needs a trailing axis of {expected} words, got shape {shape:?}")]
+    KeyWords {
+        kind: PrngKind,
+        expected: usize,
+        shape: Vec<usize>,
+    },
 }

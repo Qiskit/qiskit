@@ -276,7 +276,7 @@ def parallel_map(task, values, task_args=(), task_kwargs=None, num_processes=Non
     setting the environment variable ``QISKIT_PARALLEL=TRUE``, or setting
     ``parallel`` in your user configuration file. You can find more details
     on these configuration options here:
-    https://quantum.cloud.ibm.com/docs/guides/configure-qiskit-local
+    https://quantum.cloud.ibm.com/docs/qiskit/configure-qiskit-local
 
     Args:
         task (func): Function that is to be called for each value in ``values``.

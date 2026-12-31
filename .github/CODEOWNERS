@@ -33,6 +33,11 @@ crates/bindgen        @Qiskit/terra-core @Qiskit/terra-c-api
 crates/bindgen-cli    @Qiskit/terra-core @Qiskit/terra-c-api
 docs/cdoc             @Qiskit/terra-core @Qiskit/terra-c-api
 test/c                @Qiskit/terra-core @Qiskit/terra-c-api
-# Override the release notes directories to have _no_ code owners, so any review
-# from somebody with write access is acceptable.
+
+
+# Overrides to no code owners, which allows anybody with "write" permission to approve.
+# Release notes are all re-reviewed during the release process.
 /releasenotes/notes
+# `cargo-deny` protects us from licence issues, and all `Cargo.toml` files are still protected.  If
+# we require terra-core on `Cargo.lock`, it blocks per-team/-crate changes to local `Cargo.toml`s.
+/Cargo.lock

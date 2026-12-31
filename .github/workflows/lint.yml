@@ -46,3 +46,7 @@ jobs:
           make cformat
           make ctidy
           tox -e lint
+      - name: Run Cargo Deny
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          command: check bans licenses sources

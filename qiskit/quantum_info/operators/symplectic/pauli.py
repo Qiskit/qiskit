@@ -325,10 +325,13 @@ class Pauli(BasePauli):
         """Update the Pauli for a subset of qubits."""
         if not isinstance(value, Pauli):
             value = Pauli(value)
+        # The internal phase also counts every Y factor, so remove the
+        # contribution of the Y factors that are about to be overwritten.
+        overwritten_y = np.sum(self._x[0, qubits] & self._z[0, qubits])
         self._z[0, qubits] = value.z
         self._x[0, qubits] = value.x
-        # Add extra phase from new Pauli to current
-        self._phase = self._phase + value._phase
+        # Add extra phase from new Pauli (including its own Y factors) to current
+        self._phase = np.mod(self._phase + value._phase - overwritten_y, 4)
 
     def delete(self, qubits: int | list) -> Pauli:
         """Return a Pauli with qubits deleted.

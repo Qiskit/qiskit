@@ -62,9 +62,23 @@ impl SymbolTableErrorKind {
     }
 }
 
+/// The kind of classical value a symbol holds.
+/// This classifies the data a symbol represents, independent to its id or its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
+pub enum SymbolType {
+    Bool,
+}
+
 /// Symbol represents various types of classical information. This will start
 /// with variables, but likely grow to include other things over time.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct Symbol {
     /// Symbol ID used in the IR. This field should be set when adding to the
@@ -72,17 +86,26 @@ pub struct Symbol {
     /// set method because it should not be set outside of this module.
     sym_id: Option<SymbolId>,
     name: String,
+    symbol_type: SymbolType,
 }
 
 impl Symbol {
     /// Create a new (empty) symbol.
-    pub const fn new(name: String) -> Self {
-        Self { sym_id: None, name }
+    pub const fn new(name: String, symbol_type: SymbolType) -> Self {
+        Self {
+            sym_id: None,
+            name,
+            symbol_type,
+        }
     }
 
     /// Get the name for this symbol.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn symbol_type(&self) -> SymbolType {
+        self.symbol_type
     }
 
     /// Get the symbol id field for this symbol.
@@ -97,21 +120,33 @@ impl Symbol {
 
 impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Symbol: {:?}, {}", self.sym_id, self.name)
+        if let Some(id) = self.sym_id {
+            write!(f, "{id}, {}, {:?}", self.name, self.symbol_type)
+        } else {
+            write!(f, "%?, {}, {:?}", self.name, self.symbol_type)
+        }
     }
 }
 
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-#[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
+/// An opaque, cheap reference to a symbol in the SymbolTable.
+/// Instructions and other constructs refer to symbols by SymbolId.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "mem_dbg",
+    derive(mem_dbg::MemSize, mem_dbg::MemDbg),
+    mem_size(flat)
+)]
 pub struct SymbolId(usize);
 
 impl fmt::Display for SymbolId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "%{}", self.0)
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct SymbolTable {
     sym_table: Vec<Symbol>,
@@ -155,9 +190,15 @@ impl SymbolTable {
     pub fn get_mut(&mut self, sym_id: SymbolId) -> Option<&mut Symbol> {
         self.sym_table.get_mut(sym_id.0)
     }
+
+    /// Iterate over the symbols.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Symbol> {
+        self.sym_table.iter()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "mem_dbg", derive(mem_dbg::MemSize, mem_dbg::MemDbg))]
 pub struct SymbolIdList(Vec<SymbolId>);
 
@@ -178,22 +219,30 @@ impl SymbolIdList {
     }
 }
 
+impl fmt::Display for SymbolIdList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let items: Vec<String> = self.0.iter().map(|s| s.to_string()).collect();
+        write!(f, "[{}]", items.join(","))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_basic_symbol() {
-        let new_sym = Symbol::new(String::from("test"));
+        let new_sym = Symbol::new(String::from("test"), SymbolType::Bool);
 
         assert_eq!(new_sym.sym_id, None);
         assert_eq!(new_sym.name, "test");
+        assert_eq!(new_sym.symbol_type(), SymbolType::Bool);
     }
 
     #[test]
     fn test_sym_table_add_symbols() {
-        let new_sym = Symbol::new(String::from("test"));
-        let mut new_sym2 = Symbol::new(String::from("bad"));
+        let new_sym = Symbol::new(String::from("test"), SymbolType::Bool);
+        let mut new_sym2 = Symbol::new(String::from("bad"), SymbolType::Bool);
 
         new_sym2.sym_id = Some(SymbolId(1));
 
@@ -211,7 +260,7 @@ mod tests {
 
     #[test]
     fn test_get_symbol() {
-        let new_sym = Symbol::new(String::from("test"));
+        let new_sym = Symbol::new(String::from("test"), SymbolType::Bool);
         let mut copy_sym = new_sym.clone();
 
         let mut sym_table = SymbolTable::default();
@@ -220,7 +269,48 @@ mod tests {
         copy_sym.sym_id = Some(sym_id);
 
         assert_eq!(*sym_table.get(sym_id).unwrap(), copy_sym);
+        assert_eq!(
+            sym_table.get(sym_id).unwrap().symbol_type(),
+            SymbolType::Bool
+        );
 
         assert!(sym_table.get(SymbolId(1)).is_none());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn symbol_serde_round_trips() {
+        for sym_id in [None, Some(SymbolId(202))] {
+            let mut sym = Symbol::new("my_symbol".to_string(), SymbolType::Bool);
+            sym.sym_id = sym_id;
+
+            let json_dump = serde_json::to_string(&sym).unwrap();
+            let restored: Symbol = serde_json::from_str(&json_dump).unwrap();
+
+            assert_eq!(sym, restored);
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn symbol_table_serde_round_trip() {
+        let mut table = SymbolTable::default();
+        let id1 = table
+            .add(Symbol::new("first".to_string(), SymbolType::Bool))
+            .unwrap();
+        let id2 = table
+            .add(Symbol::new("second".to_string(), SymbolType::Bool))
+            .unwrap();
+
+        let json_dump = serde_json::to_string(&table).unwrap();
+        let restored: SymbolTable = serde_json::from_str(&json_dump).unwrap();
+
+        let restored_first = restored.get(id1).unwrap();
+        assert_eq!(restored_first.name(), "first");
+        assert_eq!(restored_first.id(), Some(id1));
+
+        let restored_second = restored.get(id2).unwrap();
+        assert_eq!(restored_second.name(), "second");
+        assert_eq!(restored_second.id(), Some(id2));
     }
 }

@@ -10,12 +10,19 @@
 // copyright notice, and modified files need to carry a notice indicating
 // that they have been altered from the originals.
 
+#[cfg(feature = "py")]
 use crate::classical::expr::{ExprKind, PyExpr};
+#[cfg(feature = "py")]
 use crate::classical::types::Type;
+#[cfg(feature = "py")]
 use crate::imports::UUID;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
+#[cfg(feature = "py")]
 use pyo3::types::{IntoPyDict, PyTuple};
+#[cfg(feature = "py")]
 use pyo3::{IntoPyObjectExt, intern};
+#[cfg(feature = "py")]
 use uuid::Uuid;
 
 /// A stretch variable.
@@ -25,18 +32,26 @@ pub struct Stretch {
     pub name: String,
 }
 
+#[cfg(feature = "py")]
 impl<'py> IntoPyObject<'py> for Stretch {
     type Target = PyAny;
     type Output = Bound<'py, PyAny>;
     type Error = PyErr;
+
+    #[cfg(feature = "type_stubs")]
+    const OUTPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyStretch as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
         Ok(Bound::new(py, (PyStretch(self), PyExpr(ExprKind::Stretch)))?.into_any())
     }
 }
 
+#[cfg(feature = "py")]
 impl<'a, 'py> FromPyObject<'a, 'py> for Stretch {
     type Error = <PyStretch as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = <PyStretch as pyo3::PyTypeInfo>::TYPE_HINT;
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         let PyStretch(s) = ob.extract()?;
@@ -48,6 +63,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Stretch {
 ///
 /// In general, construction of stretch variables for use in programs should use :meth:`Stretch.new`
 /// or :meth:`.QuantumCircuit.add_stretch`
+#[cfg(feature = "py")]
 #[pyclass(
     eq,
     hash,
@@ -60,6 +76,7 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Stretch {
 #[derive(PartialEq, Clone, Debug, Hash)]
 pub struct PyStretch(Stretch);
 
+#[cfg(feature = "py")]
 #[pymethods]
 impl PyStretch {
     #[new]

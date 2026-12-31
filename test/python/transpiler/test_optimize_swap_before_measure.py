@@ -17,8 +17,8 @@ import unittest
 from qiskit import QuantumRegister, QuantumCircuit, ClassicalRegister
 from qiskit.circuit import Qubit
 from qiskit.passmanager.flow_controllers import DoWhileController
-from qiskit.transpiler import PassManager
-from qiskit.transpiler.passes import OptimizeSwapBeforeMeasure, DAGFixedPoint
+from qiskit.transpiler import PassManager, Layout
+from qiskit.transpiler.passes import OptimizeSwapBeforeMeasure, DAGFixedPoint, SetLayout
 from qiskit.converters import circuit_to_dag
 from test import QiskitTestCase
 
@@ -234,60 +234,68 @@ class TestOptimizeSwapBeforeMeasure(QiskitTestCase):
         self.assertEqual(circuit_to_dag(circuit), after)
 
     def test_if_else(self):
-        """Test that the pass recurses into a simple if-else."""
+        """Test that the pass does not modify the bodies of a simple if-else."""
         pass_ = OptimizeSwapBeforeMeasure()
 
-        base_test = QuantumCircuit(2, 1)
-        base_test.swap(0, 1)
-        base_test.measure(0, 0)
-
-        base_expected = QuantumCircuit(2, 1)
-        base_expected.measure(1, 0)
+        body = QuantumCircuit(2, 1)
+        body.swap(0, 1)
+        body.measure(0, 0)
 
         test = QuantumCircuit(2, 1)
-        test.if_else(
-            (test.clbits[0], True), base_test.copy(), base_test.copy(), test.qubits, test.clbits
-        )
+        test.if_else((test.clbits[0], True), body.copy(), body.copy(), test.qubits, test.clbits)
 
-        expected = QuantumCircuit(2, 1)
-        expected.if_else(
-            (expected.clbits[0], True),
-            base_expected.copy(),
-            base_expected.copy(),
-            expected.qubits,
-            expected.clbits,
-        )
+        self.assertEqual(pass_(test), test)
 
-        self.assertEqual(pass_(test), expected)
+    def test_swap_in_if_block_is_semantically_preserved(self):
+        """A swap in a block must not be removed if the qubits are used after the block."""
+        circuit = QuantumCircuit(2, 3)
+        circuit.x(0)
+        circuit.measure(0, 0)
+        with circuit.if_test((circuit.clbits[0], True)):
+            circuit.swap(0, 1)
+            circuit.measure(0, 1)
+        circuit.measure(1, 2)
 
-    def test_nested_control_flow(self):
-        """Test that the pass recurses into nested control flow."""
+        self.assertEqual(OptimizeSwapBeforeMeasure()(circuit), circuit)
+
+    def test_control_flow_is_not_modified(self):
+        """Test that the pass does not recurse into control-flow blocks, where removing a
+        swap is not sound because the qubits are used after the block."""
         pass_ = OptimizeSwapBeforeMeasure()
 
-        base_test = QuantumCircuit(2, 1)
-        base_test.swap(0, 1)
-        base_test.measure(0, 0)
+        body = QuantumCircuit(2, 2)
+        body.swap(0, 1)
+        body.measure(0, 1)
 
-        base_expected = QuantumCircuit(2, 1)
-        base_expected.measure(1, 0)
+        nested = QuantumCircuit(2, 2)
+        nested.for_loop((0,), None, body.copy(), nested.qubits, nested.clbits)
 
-        body_test = QuantumCircuit(2, 1)
-        body_test.for_loop((0,), None, base_expected.copy(), body_test.qubits, body_test.clbits)
+        circuit = QuantumCircuit(2, 2)
+        circuit.x(0)
+        circuit.measure(0, 0)
+        circuit.if_else((circuit.clbits[0], True), body, nested, circuit.qubits, circuit.clbits)
+        circuit.while_loop((circuit.clbits[0], True), body, circuit.qubits, circuit.clbits)
+        circuit.measure(1, 0)
 
-        body_expected = QuantumCircuit(2, 1)
-        body_expected.for_loop(
-            (0,), None, base_expected.copy(), body_expected.qubits, body_expected.clbits
-        )
+        self.assertEqual(pass_(circuit), circuit)
 
-        test = QuantumCircuit(2, 1)
-        test.while_loop((test.clbits[0], True), body_test, test.qubits, test.clbits)
+    def test_swap_after_control_flow_is_still_removed(self):
+        """Test that swaps in the tail of the circuit are removed even if there is control flow
+        earlier in the circuit."""
+        body = QuantumCircuit(2, 2)
+        body.swap(0, 1)
+        body.measure(0, 1)
 
-        expected = QuantumCircuit(2, 1)
-        expected.while_loop(
-            (expected.clbits[0], True), body_expected, expected.qubits, expected.clbits
-        )
+        circuit = QuantumCircuit(2, 2)
+        circuit.if_test((circuit.clbits[0], True), body, circuit.qubits, circuit.clbits)
+        circuit.swap(0, 1)
+        circuit.measure(0, 0)
 
-        self.assertEqual(pass_(test), expected)
+        expected = QuantumCircuit(2, 2)
+        expected.if_test((expected.clbits[0], True), body, expected.qubits, expected.clbits)
+        expected.measure(1, 0)
+
+        self.assertEqual(OptimizeSwapBeforeMeasure()(circuit), expected)
 
 
 class TestOptimizeSwapBeforeMeasureFixedPoint(QiskitTestCase):
@@ -381,6 +389,109 @@ class TestOptimizeSwapBeforeMeasureFixedPoint(QiskitTestCase):
         after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
 
         self.assertEqual(expected, after)
+
+    def test_measurement_order_preserved_for_shared_clbit(self):
+        """Measurements writing to the same clbit keep their order (gh-17408).
+
+        The circuit has many pairs of measurements sharing a clbit so that an implementation
+        depending on set/hash iteration order fails regardless of ``PYTHONHASHSEED``.
+        """
+        num_clbits = 12
+        circuit = QuantumCircuit(2, num_clbits)
+        circuit.x(1)
+        circuit.swap(0, 1)
+        expected = QuantumCircuit(2, num_clbits)
+        expected.x(1)
+        for clbit in range(num_clbits):
+            circuit.measure(0, clbit)
+            circuit.measure(1, clbit)
+            expected.measure(1, clbit)
+            expected.measure(0, clbit)
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(expected, after)
+
+    def test_measurement_on_other_qubit_sharing_clbit(self):
+        """A trailing measurement on a qubit outside the swap must not break the pass."""
+        circuit = QuantumCircuit(3, 1)
+        circuit.swap(0, 1)
+        circuit.measure(0, 0)
+        circuit.measure(2, 0)
+
+        expected = QuantumCircuit(3, 1)
+        expected.measure(1, 0)
+        expected.measure(2, 0)
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(expected, after)
+
+    def test_repeated_swaps_and_measurements(self):
+        """All swaps in a trailing swap/measure sequence are removed, and a trailing gate
+        on a measured qubit blocks the optimization."""
+        circuit = QuantumCircuit(2, 1)
+        for _ in range(3):
+            circuit.swap(0, 1)
+            circuit.measure(0, 0)
+            circuit.measure(1, 0)
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+        self.assertNotIn("swap", after.count_ops())
+        self.assertEqual(after.count_ops()["measure"], 6)
+
+        circuit.x(1)
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+        self.assertEqual(circuit, after)
+
+    def test_output_permutation_is_tracked(self):
+        """The permutation of the removed swap is recorded, like ``ElidePermutations`` does."""
+        circuit = QuantumCircuit(3, 1)
+        circuit.x(1)
+        circuit.swap(0, 1)
+        circuit.measure(0, 0)
+
+        expected = QuantumCircuit(3, 1)
+        expected.x(1)
+        expected.measure(1, 0)
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(expected, after)
+        self.assertEqual(after.layout.routing_permutation(), [1, 0, 2])
+
+    def test_output_permutation_of_several_swaps(self):
+        """Non-involutive permutations are recorded with the correct orientation."""
+        circuit = QuantumCircuit(3)
+        circuit.swap(0, 1)
+        circuit.swap(1, 2)
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(after.size(), 0)
+        self.assertEqual(after.layout.routing_permutation(), [1, 2, 0])
+
+    def test_output_permutation_after_layout(self):
+        """After a layout is set, the permutation is recorded in the final layout."""
+        circuit = QuantumCircuit(3)
+        circuit.swap(0, 1)
+        circuit.swap(1, 2)
+        layout = Layout.generate_trivial_layout(*circuit.qubits)
+
+        after = PassManager([SetLayout(layout), OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(after.layout.routing_permutation(), [1, 2, 0])
+
+    def test_no_permutation_recorded_without_swaps(self):
+        """Nothing is recorded if no swap is removed."""
+        circuit = QuantumCircuit(2, 2)
+        circuit.h(0)
+        circuit.measure([0, 1], [0, 1])
+
+        after = PassManager([OptimizeSwapBeforeMeasure()]).run(circuit)
+
+        self.assertEqual(circuit, after)
+        self.assertIsNone(after.layout)
 
 
 if __name__ == "__main__":

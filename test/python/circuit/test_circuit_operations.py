@@ -1518,6 +1518,20 @@ class TestCircuitOperations(QiskitTestCase):
 
         self.assertEqual(qc.reverse_bits(), expected)
 
+    def test_reverse_bits_with_classical_variable(self):
+        """Test reversing order of bits in the presence of classical variables."""
+        qc = QuantumCircuit(2)
+        ready = qc.add_var("ready", True)
+        with qc.if_test(ready):
+            qc.x(0)
+
+        expected = QuantumCircuit(2)
+        ready = expected.add_var(ready, True)
+        with expected.if_test(ready):
+            expected.x(1)
+
+        self.assertEqual(qc.reverse_bits(), expected)
+
     def test_cnot_alias(self):
         """Test that the cnot method alias adds a cx gate."""
         qc = QuantumCircuit(2)

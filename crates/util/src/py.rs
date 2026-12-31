@@ -16,6 +16,8 @@ use pyo3::exceptions::PyIndexError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PySlice;
+#[cfg(feature = "type_stubs")]
+use pyo3::{PyTypeInfo, type_hint_union};
 
 use self::sealed::{Descending, SequenceIndexIter};
 
@@ -83,6 +85,12 @@ pub enum PySequenceIndex<'py> {
 
 impl<'a, 'py> FromPyObject<'a, 'py> for PySequenceIndex<'py> {
     type Error = <isize as FromPyObject<'a, 'py>>::Error;
+
+    #[cfg(feature = "type_stubs")]
+    const INPUT_TYPE: pyo3::inspect::PyStaticExpr = type_hint_union!(
+        <isize as FromPyObject<'a, 'py>>::INPUT_TYPE,
+        <PySlice as PyTypeInfo>::TYPE_HINT
+    );
 
     fn extract(ob: Borrowed<'a, 'py, PyAny>) -> Result<Self, Self::Error> {
         // `slice` can't be subclassed in Python, so it's safe (and faster) to check for it exactly.

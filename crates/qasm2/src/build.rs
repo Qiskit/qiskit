@@ -33,7 +33,7 @@ use crate::bytecode::InternalBytecode;
 use crate::error::ParseError;
 use crate::expr::{Expr, evaluate};
 use crate::ext::ClassicalEvaluator;
-use crate::parse::{ClbitId, CregId, GateId, QELIB1, QubitId};
+use crate::parse::{CregId, GateId, QELIB1};
 
 #[derive(Clone, PartialEq)]
 enum GateEntry {
@@ -71,10 +71,10 @@ enum BodyInstruction {
     Gate {
         entry: GateEntry,
         arguments: Vec<Expr>,
-        qubits: Vec<QubitId>,
+        qubits: Vec<Qubit>,
     },
     Barrier {
-        qubits: Vec<QubitId>,
+        qubits: Vec<Qubit>,
     },
 }
 
@@ -93,21 +93,33 @@ impl DefinedGateTemplate {
     /// The evaluator is detached because [CustomOperation::definition] hands us no interpreter
     /// token, and a C caller may have none to attach.
     ///
-    /// [None] covers every failure, since [CustomOperation::definition] has no error channel, so
-    /// an unevaluable body is indistinguishable from an `opaque` gate's missing one.  Python's
-    /// `_DefinedGate` raises `QASM2ParseError` for the same inputs.
-    fn build_definition(&self, params: &[Param]) -> Option<CircuitData> {
-        let body = self.body.as_ref()?;
-        let float_params: Vec<f64> = params
+    /// Returns `Ok(None)` for an `opaque` gate, or if any parameter isn't a float.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the body can't be evaluated with the given parameters, for example
+    /// because of a division by zero.  Python's `_DefinedGate` raises `QASM2ParseError` for the
+    /// same inputs.
+    fn build_definition(&self, params: &[Param]) -> Result<Option<CircuitData>, ParseError> {
+        let Some(body) = self.body.as_ref() else {
+            return Ok(None);
+        };
+        let Some(float_params) = params
             .iter()
             .map(|p| match p {
                 Param::Float(v) => Some(*v),
                 _ => None,
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<f64>>>()
+        else {
+            return Ok(None);
+        };
 
-        let mut circuit = CircuitData::new(None, None, Param::Float(0.0)).ok()?;
-        circuit.add_anonymous_qubits(self.num_qubits).ok()?;
+        let mut circuit = CircuitData::new(None, None, Param::Float(0.0))
+            .map_err(|err| ParseError::new(format!("failed to create circuit: {err}")))?;
+        circuit
+            .add_anonymous_qubits(self.num_qubits)
+            .map_err(|err| ParseError::new(format!("failed to add qubits: {err}")))?;
 
         for instruction in body {
             match instruction {
@@ -116,27 +128,24 @@ impl DefinedGateTemplate {
                     arguments,
                     qubits,
                 } => {
-                    let arguments: Vec<f64> = arguments
+                    let arguments = arguments
                         .iter()
-                        .map(|expr| {
-                            evaluate(expr, &float_params, ClassicalEvaluator::detached()).ok()
-                        })
-                        .collect::<Option<_>>()?;
-                    push_gate(&mut circuit, entry, &arguments, &to_qubits(qubits)).ok()?;
+                        .map(|expr| evaluate(expr, &float_params, ClassicalEvaluator::detached()))
+                        .collect::<Result<Vec<f64>, _>>()?;
+                    push_gate(&mut circuit, entry, &arguments, qubits)?;
                 }
                 BodyInstruction::Barrier { qubits } => {
                     push_standard_instruction(
                         &mut circuit,
                         StandardInstruction::Barrier(qubits.len() as u32),
-                        &to_qubits(qubits),
+                        qubits,
                         &[],
-                    )
-                    .ok()?;
+                    )?;
                 }
             }
         }
 
-        Some(circuit)
+        Ok(Some(circuit))
     }
 }
 
@@ -173,8 +182,11 @@ impl CustomOperation for DefinedGate {
         true
     }
 
-    fn definition(&self, params: &[Param]) -> Option<CircuitData> {
-        self.template.build_definition(params)
+    fn definition(
+        &self,
+        params: &[Param],
+    ) -> Result<Option<CircuitData>, Box<qiskit_circuit::operations::DynError>> {
+        Ok(self.template.build_definition(params)?)
     }
 }
 
@@ -244,21 +256,21 @@ pub(crate) fn build_circuit(
                 qubits,
             } => {
                 let entry = registry.get(*id)?;
-                push_gate(&mut circuit, &entry, arguments, &to_qubits(qubits))?;
+                push_gate(&mut circuit, &entry, arguments, qubits)?;
             }
             InternalBytecode::Measure { qubit, clbit } => {
                 push_standard_instruction(
                     &mut circuit,
                     StandardInstruction::Measure,
-                    &to_qubits(&[*qubit]),
-                    &to_clbits(&[*clbit]),
+                    std::slice::from_ref(qubit),
+                    std::slice::from_ref(clbit),
                 )?;
             }
             InternalBytecode::Reset { qubit } => {
                 push_standard_instruction(
                     &mut circuit,
                     StandardInstruction::Reset,
-                    &to_qubits(&[*qubit]),
+                    std::slice::from_ref(qubit),
                     &[],
                 )?;
             }
@@ -271,19 +283,19 @@ pub(crate) fn build_circuit(
                     push_standard_instruction(
                         &mut circuit,
                         StandardInstruction::Barrier(qubits.len() as u32),
-                        &to_qubits(qubits),
+                        qubits,
                         &[],
                     )?;
                 }
             }
             InternalBytecode::DeclareQreg { name, size } => {
-                let register = QuantumRegister::new_owning(name.clone(), *size as u32);
+                let register = QuantumRegister::new_owning(name.clone(), *size);
                 circuit.add_qreg(register, true).map_err(|err| {
                     ParseError::new(format!("failed to declare qreg '{name}': {err}"))
                 })?;
             }
             InternalBytecode::DeclareCreg { name, size } => {
-                let register = ClassicalRegister::new_owning(name.clone(), *size as u32);
+                let register = ClassicalRegister::new_owning(name.clone(), *size);
                 cregs.push(register.clone());
                 circuit.add_creg(register, true).map_err(|err| {
                     ParseError::new(format!("failed to declare creg '{name}': {err}"))
@@ -305,7 +317,7 @@ pub(crate) fn build_circuit(
                     &cregs,
                     *creg,
                     value,
-                    &to_qubits(qubits),
+                    qubits,
                     &[],
                     |block, _| {
                         let local_qargs: Vec<Qubit> = (0..qubits.len() as u32).map(Qubit).collect();
@@ -324,8 +336,8 @@ pub(crate) fn build_circuit(
                     &cregs,
                     *creg,
                     value,
-                    &to_qubits(&[*qubit]),
-                    &to_clbits(&[*clbit]),
+                    std::slice::from_ref(qubit),
+                    std::slice::from_ref(clbit),
                     |block, local_cargs| {
                         push_standard_instruction(
                             block,
@@ -342,7 +354,7 @@ pub(crate) fn build_circuit(
                     &cregs,
                     *creg,
                     value,
-                    &to_qubits(&[*qubit]),
+                    std::slice::from_ref(qubit),
                     &[],
                     |block, _| {
                         push_standard_instruction(
@@ -364,12 +376,7 @@ pub(crate) fn build_circuit(
                         "nested gate declaration: missing an EndDeclareGate",
                     ));
                 }
-                current_body = Some((
-                    name.clone(),
-                    *num_qubits as u32,
-                    *num_params as u32,
-                    Vec::new(),
-                ));
+                current_body = Some((name.clone(), *num_qubits, *num_params, Vec::new()));
             }
             InternalBytecode::GateInBody {
                 id,
@@ -403,7 +410,7 @@ pub(crate) fn build_circuit(
                         "opaque declaration nested inside another gate declaration",
                     ));
                 }
-                registry.declare(name.clone(), *num_qubits as u32, *num_params as u32, None);
+                registry.declare(name.clone(), *num_qubits, *num_params, None);
             }
         }
     }
@@ -412,14 +419,6 @@ pub(crate) fn build_circuit(
     }
 
     Ok(circuit)
-}
-
-fn to_qubits(qubits: &[QubitId]) -> Vec<Qubit> {
-    qubits.iter().map(|q| Qubit(q.index() as u32)).collect()
-}
-
-fn to_clbits(clbits: &[ClbitId]) -> Vec<Clbit> {
-    clbits.iter().map(|c| Clbit(c.index() as u32)).collect()
 }
 
 fn push_gate(
@@ -620,6 +619,7 @@ mod tests {
         assert_eq!(custom.name(), "my_rz");
         let definition = custom
             .definition(&[Param::Float(std::f64::consts::PI / 4.0)])
+            .expect("my_rz's definition should build")
             .expect("my_rz has a known definition");
         assert_eq!(definition.data().len(), 1);
         assert!(matches!(
@@ -728,7 +728,10 @@ mod tests {
         };
         assert_eq!(outer.name(), "double_h");
 
-        let outer_definition = outer.definition(&[]).expect("double_h has a definition");
+        let outer_definition = outer
+            .definition(&[])
+            .expect("double_h's definition should build")
+            .expect("double_h has a definition");
         assert_eq!(outer_definition.data().len(), 2);
         for instruction in outer_definition.data() {
             let OperationRef::CustomOperation(inner) = instruction.op.view() else {
@@ -736,7 +739,10 @@ mod tests {
             };
             assert_eq!(inner.name(), "my_h");
 
-            let inner_definition = inner.definition(&[]).expect("my_h has a definition");
+            let inner_definition = inner
+                .definition(&[])
+                .expect("my_h's definition should build")
+                .expect("my_h has a definition");
             assert_eq!(inner_definition.data().len(), 1);
             assert!(matches!(
                 inner_definition.data()[0].op.view(),
@@ -752,7 +758,20 @@ mod tests {
             panic!("expected a custom operation");
         };
         assert_eq!(custom.name(), "black_box");
-        assert!(custom.definition(&[]).is_none());
+        assert!(matches!(custom.definition(&[]), Ok(None)));
+    }
+
+    #[test]
+    fn invalid_arithmetic_in_definition_is_an_error() {
+        let circuit =
+            build("qreg q[1];\ngate g(a) qq { U(a / (a - a), 0.0, 0.0) qq; }\ng(1.0) q[0];\n");
+        let OperationRef::CustomOperation(custom) = circuit.data()[0].op.view() else {
+            panic!("expected a custom operation");
+        };
+        let Err(err) = custom.definition(circuit.data()[0].params_view()) else {
+            panic!("expected the definition to fail");
+        };
+        assert!(err.to_string().contains("cannot divide by zero"), "{err}");
     }
 
     /// Custom instructions aren't supported yet, so must be refused, not mis-resolved.
