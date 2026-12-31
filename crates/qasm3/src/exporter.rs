@@ -257,6 +257,8 @@ struct SymbolTable {
     bitinfo: Vec<HashMap<BitType, IdentifierOrSubscripted>>,
     reginfo: Vec<HashMap<RegisterType, IdentifierOrSubscripted>>,
     gates: IndexMap<String, QuantumGateDefinition>,
+    /// The emitted (escaped) identifiers of every gate in `gates`, for O(1) collision checks.
+    gate_identifiers: HashSet<String>,
     stdgates: HashSet<String>,
     _counter: Counter,
 }
@@ -271,6 +273,7 @@ impl SymbolTable {
             bitinfo,
             reginfo,
             gates: IndexMap::default(),
+            gate_identifiers: HashSet::new(),
             stdgates: HashSet::new(),
             _counter: Counter::new(),
         }
@@ -306,10 +309,14 @@ impl SymbolTable {
         }
     }
 
+    fn gate_identifier_defined(&self, name: &str) -> bool {
+        self.gates.contains_key(name) || self.gate_identifiers.contains(name)
+    }
+
     fn symbol_defined(&self, name: &str) -> bool {
         RESERVED_KEYWORDS.contains(name)
             || BUILTIN_CONSTANTS.contains(name)
-            || self.gates.contains_key(name)
+            || self.gate_identifier_defined(name)
             || self
                 .symbols
                 .iter()
@@ -319,7 +326,7 @@ impl SymbolTable {
 
     fn can_shadow_symbol(&self, name: &str) -> bool {
         !self.symbols.last().unwrap().contains_key(name)
-            && !self.gates.contains_key(name)
+            && !self.gate_identifier_defined(name)
             && !RESERVED_KEYWORDS.contains(name)
             && !BUILTIN_CONSTANTS.contains(name)
     }
@@ -364,7 +371,7 @@ impl SymbolTable {
         }
 
         if !name_allowed(&name, self) {
-            if self.gates.contains_key(name.as_str()) {
+            if self.gate_identifier_defined(name.as_str()) {
                 return Err(QASM3ExporterError::Error(format!(
                     "cannot shadow variable '{name}', as it is already defined as a gate"
                 )));
@@ -425,15 +432,18 @@ impl SymbolTable {
         params_def: Vec<Identifier>,
         qubits: Vec<Identifier>,
         body: QuantumBlock,
-    ) -> ExporterResult<()> {
-        // Changing the name is not allowed when defining new gates.
-        let name = self.escaped_declarable_name(op_name.clone(), false, false)?;
-        let _ = self.bind(&name);
+    ) -> ExporterResult<Identifier> {
+        // Qiskit gate names are arbitrary strings, so they must be escaped into valid identifiers
+        // before being written out; the gate is still keyed by its Qiskit name for lookups.
+        let name = self.escaped_declarable_name(op_name.clone(), true, false)?;
+        self.bind(&name)?;
+        self.gate_identifiers.insert(name.clone());
+        let ident = Identifier { string: name };
         self.gates.insert(
             op_name,
             QuantumGateDefinition {
                 quantum_gate_signature: QuantumGateSignature {
-                    name: Identifier { string: name },
+                    name: ident.clone(),
                     qarg_list: qubits,
                     params: Some(
                         params_def
@@ -449,7 +459,7 @@ impl SymbolTable {
                 quantum_block: body,
             },
         );
-        Ok(())
+        Ok(ident)
     }
 
     fn register_bits(
@@ -511,6 +521,9 @@ impl SymbolTable {
     fn new_context(&mut self) -> Self {
         let mut new_table = SymbolTable::new();
         new_table.gates.clone_from(&self.gates);
+        new_table
+            .gate_identifiers
+            .clone_from(&self.gate_identifiers);
         new_table.stdgates.clone_from(&self.stdgates);
         new_table
     }
@@ -708,7 +721,7 @@ impl<'a> QASM3Builder {
 
     fn new_context<F>(&mut self, body: &'a CircuitData, f: F) -> ExporterResult<QuantumBlock>
     where
-        F: FnOnce(&mut QASM3Builder) -> QuantumBlock,
+        F: FnOnce(&mut QASM3Builder) -> ExporterResult<QuantumBlock>,
     {
         let mut bit_map = HashMap::new();
 
@@ -735,8 +748,9 @@ impl<'a> QASM3Builder {
         std::mem::swap(&mut self.circuit_scope, &mut old_scope);
         std::mem::swap(&mut self.symbol_table, &mut old_symbol_table);
         self.symbol_table.gates = old_symbol_table.gates;
+        self.symbol_table.gate_identifiers = old_symbol_table.gate_identifiers;
 
-        Ok(result)
+        result
     }
 
     fn lookup_bit(&self, bit: &BitType) -> ExporterResult<&IdentifierOrSubscripted> {
@@ -751,10 +765,10 @@ impl<'a> QASM3Builder {
     }
 
     pub fn build_program(&mut self) -> ExporterResult<Program> {
-        self.register_basis_gates();
+        self.register_basis_gates()?;
         let header = self.build_header();
 
-        self.hoist_global_params();
+        self.hoist_global_params()?;
         let classical_decls = self.hoist_classical_bits()?;
         let qubit_decls = self.build_qubit_decls()?;
         let main_stmts = self.build_top_level_stmts()?;
@@ -780,10 +794,17 @@ impl<'a> QASM3Builder {
         })
     }
 
-    fn register_basis_gates(&mut self) {
+    fn register_basis_gates(&mut self) -> ExporterResult<()> {
         for gate in &self.basis_gates {
-            let _ = self.symbol_table.bind(gate);
+            if self.symbol_table.contains_name(gate) {
+                continue;
+            }
+            let name = self
+                .symbol_table
+                .escaped_declarable_name(gate.clone(), false, false)?;
+            self.symbol_table.bind(&name)?;
         }
+        Ok(())
     }
 
     fn build_header(&mut self) -> Header {
@@ -807,18 +828,24 @@ impl<'a> QASM3Builder {
         }
     }
 
-    fn hoist_global_params(&mut self) {
+    fn hoist_global_params(&mut self) -> ExporterResult<()> {
         for param in self.circuit_scope.circuit_data.parameters() {
-            let identifier = Identifier {
-                string: param.name().to_string(),
-            };
-            let _ = self.symbol_table.bind(param.name());
+            // Parameters are referenced by name inside expressions, which are written out verbatim,
+            // so the name must already be a valid identifier; we cannot rename it.
+            let name = self.symbol_table.escaped_declarable_name(
+                param.name().to_string(),
+                false,
+                false,
+            )?;
+            self.symbol_table.bind(&name)?;
+            let identifier = Identifier { string: name };
             self.global_io_decls.push(IODeclaration {
                 modifier: IOModifier::Input,
                 type_: ClassicalType::Float(Float::Double),
                 identifier,
             });
         }
+        Ok(())
     }
 
     fn hoist_classical_bits(&mut self) -> ExporterResult<Vec<Statement>> {
@@ -1239,11 +1266,19 @@ impl<'a> QASM3Builder {
         if op_name == "u" {
             op_name = "U";
         }
-        if !self.symbol_table.contains_name(op_name)
-            && !self.symbol_table.stdgates.contains(op_name)
+        // User-defined gates may have been renamed on definition so the call
+        // must use the identifier the definition was registered with.
+        let gate_name = if let Some(defn) = self.symbol_table.gates.get(op_name) {
+            defn.quantum_gate_signature.name.clone()
+        } else if self.symbol_table.contains_name(op_name)
+            || self.symbol_table.stdgates.contains(op_name)
         {
-            self.define_gate(instr)?;
-        }
+            Identifier {
+                string: op_name.to_string(),
+            }
+        } else {
+            self.define_gate(instr)?
+        };
         let params = if self.disable_constants {
             instr
                 .params_view()
@@ -1283,17 +1318,14 @@ impl<'a> QASM3Builder {
             qubit_ids.push(id.to_owned());
         }
         Ok(GateCall {
-            quantum_gate_name: Identifier {
-                string: op_name.to_string(),
-            },
+            quantum_gate_name: gate_name,
             index_identifier_list: qubit_ids,
             parameters: params,
             modifiers: None,
         })
     }
 
-    #[allow(dead_code)]
-    fn define_gate(&mut self, instr: &PackedInstruction) -> ExporterResult<()> {
+    fn define_gate(&mut self, instr: &PackedInstruction) -> ExporterResult<Identifier> {
         let operation = &instr.op;
         let params: Vec<Param> = (0..instr.op.num_params())
             .map(|i| {
@@ -1348,20 +1380,15 @@ impl<'a> QASM3Builder {
 
                 let mut stmts_tmp = Vec::new();
                 for instr in instruction.data() {
-                    let _ = builder.build_instruction(instr, &mut stmts_tmp);
+                    builder.build_instruction(instr, &mut stmts_tmp)?;
                 }
-                QuantumBlock {
+                Ok(QuantumBlock {
                     statements: stmts_tmp,
-                }
+                })
             })?;
 
-            let _ = self.symbol_table.register_gate(
-                operation.name().to_string(),
-                params_def,
-                qubits,
-                body,
-            );
-            Ok(())
+            self.symbol_table
+                .register_gate(operation.name().to_string(), params_def, qubits, body)
         } else {
             Err(QASM3ExporterError::Error(format!(
                 "Failed to get definition for this gate: {}",
