@@ -1013,6 +1013,47 @@ class TestCircuitOperations(QiskitTestCase):
         self.assertEqual(expected, new_circuit)
         self.assertTrue("measure" in circuit.count_ops().keys())
 
+    @data(True, False)
+    def test_remove_final_measurements_with_local_variable(self, inplace):
+        """Preserve a local variable, its initializer, and its use in control flow."""
+        expected = QuantumCircuit(1)
+        ready = expected.add_var("ready", True)
+        expected.h(0)
+        with expected.if_test(ready):
+            expected.x(0)
+
+        circuit = expected.copy()
+        circuit.add_register(ClassicalRegister(1, "meas"))
+        circuit.measure(0, 0)
+        original = circuit.copy()
+
+        result = circuit.remove_final_measurements(inplace=inplace)
+        if inplace:
+            self.assertIsNone(result)
+            result = circuit
+        else:
+            self.assertEqual(circuit, original)
+        self.assertEqual(result, expected)
+        self.assertEqual(list(result.iter_declared_vars()), [ready])
+
+    @data("inputs", "captures")
+    def test_remove_final_measurements_with_external_variable(self, binding):
+        """Preserve an external variable and a stretch used by surviving operations."""
+        ready = expr.Var.new("ready", types.Bool())
+        expected = QuantumCircuit(1, **{binding: [ready]})
+        stretch = expected.add_stretch("wait")
+        with expected.if_test(ready):
+            expected.delay(stretch, 0)
+
+        circuit = expected.copy()
+        circuit.add_register(ClassicalRegister(1, "meas"))
+        circuit.measure(0, 0)
+
+        circuit.remove_final_measurements()
+
+        self.assertEqual(circuit, expected)
+        self.assertEqual(list(circuit.iter_declared_stretches()), [stretch])
+
     def test_remove_final_measurements_copy_with_parameters(self):
         """Test remove_final_measurements doesn't corrupt ParameterTable
 

@@ -4819,6 +4819,8 @@ class QuantumCircuit(IR):
         Measurements and barriers are considered final if they are
         followed by no other operations (aside from other measurements or barriers.)
 
+        The method preserves classical variables and stretches.
+
         .. note::
             This method has rather complex behavior, particularly around the removal of newly idle
             classical bits and registers.  It is much more efficient to avoid adding unnecessary
@@ -4850,6 +4852,7 @@ class QuantumCircuit(IR):
 
         from qiskit.transpiler.passes import RemoveFinalMeasurements
         from qiskit.converters import circuit_to_dag
+        from qiskit._accelerate.converters import dag_to_circuit as dag_to_circuit_data
 
         if inplace:
             circ = self
@@ -4859,39 +4862,8 @@ class QuantumCircuit(IR):
         dag = circuit_to_dag(circ)
         remove_final_meas = RemoveFinalMeasurements()
         new_dag = remove_final_meas.run(dag)
-        kept_cregs = set(new_dag.cregs.values())
-        kept_clbits = set(new_dag.clbits)
-
-        # Filter only cregs/clbits still in new DAG, preserving original circuit order
-        cregs_to_add = [creg for creg in circ.cregs if creg in kept_cregs]
-        clbits_to_add = [clbit for clbit in circ._data.clbits if clbit in kept_clbits]
-
-        # Save the old qregs
-        old_qregs = circ.qregs
-
-        # Clear instruction info
-        circ._data = CircuitData(
-            qubits=circ._data.qubits, reserve=len(circ._data), global_phase=circ.global_phase
-        )
-
-        # Re-add old registers.  We avoid `add_register` since we already know the registers are
-        # valid, the bits exist, and we don't want to trigger the "modified the quantum registers
-        # with a set layout" warning.
-        for qreg in old_qregs:
-            circ._data.add_qreg(qreg)
-
-        # We must add the clbits first to preserve the original circuit
-        # order. This way, add_register never adds clbits and just
-        # creates registers that point to them.
-        circ.add_bits(clbits_to_add)
-        for creg in cregs_to_add:
-            circ._data.add_creg(creg)
-
-        # Set circ instructions to match the new DAG
-        for node in new_dag.topological_op_nodes():
-            # Get arguments for classical condition (if any)
-            inst = node.op.copy()
-            circ.append(inst, node.qargs, node.cargs)
+        # The DAG already owns copies of the operations from circuit_to_dag.
+        circ._data = dag_to_circuit_data(new_dag, copy_operations=False)
 
         if not inplace:
             return circ

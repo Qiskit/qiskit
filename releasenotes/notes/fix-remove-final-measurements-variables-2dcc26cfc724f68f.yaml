@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.QuantumCircuit.remove_final_measurements` dropping classical variables and
+    stretches when rebuilding a circuit. The method preserves their declarations and the
+    remaining instructions that use them.
+
+    See `#17728 <https://github.com/Qiskit/qiskit/issues/17728>`__.
