@@ -57,6 +57,35 @@ impl PauliTensor {
         &self.z
     }
 
+    /// Return each element as the two-bit code `(x << 1) | z`, in row-major order.
+    ///
+    /// The codes are `0` for I, `1` for Z, `2` for X and `3` for Y.
+    pub fn to_codes(&self) -> Vec<u8> {
+        self.x
+            .to_bool_vec()
+            .into_iter()
+            .zip(self.z.to_bool_vec())
+            .map(|(x, z)| ((x as u8) << 1) | z as u8)
+            .collect()
+    }
+
+    /// Return a tensor of logical shape `shape` over two-bit codes `(x << 1) | z`, taken in
+    /// row-major order.
+    ///
+    /// Returns [`TensorError::BitCount`] if `codes` does not yield one code per element of `shape`.
+    pub fn from_codes<I>(codes: I, shape: &[usize]) -> Result<Self, TensorError>
+    where
+        I: IntoIterator<Item = u8>,
+        I::IntoIter: ExactSizeIterator + Clone,
+    {
+        let codes = codes.into_iter();
+        Self::from_bools(
+            codes.clone().map(|code| code & 2 != 0),
+            codes.map(|code| code & 1 != 0),
+            shape,
+        )
+    }
+
     /// Broadcast this tensor to `shape`, right aligning the shapes.
     ///
     /// Returns [`TensorError::ShapeMismatch`] if `shape` cannot be reached.
@@ -116,6 +145,34 @@ mod test {
         assert!(matches!(
             tensor.broadcast_to(&[3]).unwrap_err(),
             TensorError::ShapeMismatch { lhs, rhs } if lhs == [2] && rhs == [3]
+        ));
+    }
+
+    #[test]
+    fn test_the_codes_number_the_paulis_i_z_x_y() {
+        let tensor =
+            PauliTensor::from_bools([false, false, true, true], [false, true, false, true], &[4])
+                .unwrap();
+        assert_eq!(tensor.to_codes(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn test_the_codes_round_trip_through_a_tensor() {
+        let codes = [0, 3, 1, 2, 2, 0];
+        let tensor = PauliTensor::from_codes(codes, &[2, 3]).unwrap();
+        assert_eq!(tensor.shape(), [2, 3]);
+        assert_eq!(tensor.to_codes(), codes);
+    }
+
+    #[test]
+    fn test_from_codes_rejects_wrong_count() {
+        assert!(matches!(
+            PauliTensor::from_codes([0, 1, 2], &[2, 2]).unwrap_err(),
+            TensorError::BitCount {
+                expected: 4,
+                actual: 3,
+                ..
+            }
         ));
     }
 }
