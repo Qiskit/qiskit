@@ -1,0 +1,8 @@
+---
+performance:
+  - |
+    :class:`.VF2Layout` and :class:`.VF2PostLayout` now perform additional checks to detect
+    cases where no valid layout exists, allowing them to skip the search entirely.
+    For example, a 3-repetition :func:`.efficient_su2` circuit with circular entanglement
+    on 89 qubits is now rejected immediately when transpiled for a 133-qubit heavy-hex
+    backend.
