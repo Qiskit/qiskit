@@ -44,6 +44,7 @@ mod inverse_cancellation;
 mod litinski_transformation;
 mod optimize_1q_gates_decomposition;
 mod optimize_clifford_t;
+mod optimize_swap_before_measure;
 mod remove_diagonal_gates_before_measure;
 mod remove_identity_equiv;
 pub mod sabre;
@@ -93,6 +94,9 @@ pub use optimize_1q_gates_decomposition::{
     run_optimize_1q_gates_decomposition,
 };
 pub use optimize_clifford_t::{optimize_clifford_t_mod, run_optimize_clifford_t};
+pub use optimize_swap_before_measure::{
+    optimize_swap_before_measure_mod, run_optimize_swap_before_measure,
+};
 pub use remove_diagonal_gates_before_measure::{
     remove_diagonal_gates_before_measure_mod, run_remove_diagonal_before_measure,
 };

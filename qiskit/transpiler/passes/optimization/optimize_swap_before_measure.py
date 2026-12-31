@@ -11,20 +11,28 @@
 # that they have been altered from the originals.
 
 
-"""Remove the swaps followed by measurement (and adapt the measurement)."""
+"""Remove trailing swaps and remap measurements to preserve circuit semantics."""
 
-from qiskit.circuit import Measure
-from qiskit.circuit.library.standard_gates import SwapGate
 from qiskit.transpiler.basepasses import TransformationPass
 from qiskit.transpiler.layout import Layout
-from qiskit.dagcircuit import DAGOpNode, DAGOutNode
+from qiskit._accelerate import optimize_swap_before_measure as optimize_swap_before_measure_rs
 
 
 class OptimizeSwapBeforeMeasure(TransformationPass):
-    """Remove the swaps followed by measurement (and adapt the measurement).
+    """Remove trailing swaps and remap measurements to preserve circuit semantics.
 
-    Transpiler pass to remove swaps in front of measurements by re-targeting
-    the classical bit of the measure instruction.
+    The pass removes all swaps at the end of the circuit and remaps the measurements
+    to the corresponding qubits.
+
+    Removing the swaps permutes the final quantum state. If the resulting permutation is
+    nontrivial, the pass records it in the property set:
+
+    * If ``layout`` is not set, the pass sets ``virtual_permutation_layout``,
+      ``original_layout``, and ``original_qubit_indices``, in the same way as
+      :class:`.ElidePermutations`.
+    * If ``layout`` is set, the pass composes the permutation into ``final_layout``, in the same
+      way as a routing pass.
+
     """
 
     def run(self, dag):
@@ -36,37 +44,18 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
         Returns:
             DAGCircuit: the optimized DAG.
         """
-        tail = self._collect_tail(dag)
-        if not any(isinstance(node.op, SwapGate) for node in tail):
-            return dag
-
-        for node in tail:
-            dag.remove_op_node(node)
-
-        # ``tail`` is topologically ordered, so a single forward pass suffices. ``wire_of[q]``
-        # is the qubit whose original contents currently sit at position ``q``, given the swaps
-        # seen so far. Measurements are re-created on that qubit, in their original order.
-        wire_of = {qubit: qubit for qubit in dag.qubits}
-        for node in tail:
-            if isinstance(node.op, SwapGate):
-                a, b = node.qargs
-                wire_of[a], wire_of[b] = wire_of[b], wire_of[a]
-            else:
-                dag.apply_operation_back(
-                    Measure(), (wire_of[node.qargs[0]],), node.cargs, check=False
-                )
-        self._record_permutation(dag, wire_of)
+        qubit_mapping = optimize_swap_before_measure_rs.run(dag)
+        self._record_permutation(dag, qubit_mapping)
         return dag
 
-    def _record_permutation(self, dag, wire_of):
-        """Record the qubit permutation of the removed swaps in the property set.
-
-        Removing the swaps permutes the final state of the circuit: the contents that the
-        original circuit left on qubit ``q`` now sit on ``wire_of[q]``.
-        """
+    def _record_permutation(self, dag, qubit_mapping):
+        """Record the qubit permutation induced by the removed swaps in the property set."""
+        if qubit_mapping is None:
+            return
         # This is the same kind of permutation as the one produced by ``ElidePermutations``
         # (before a layout is set) or by routing (after a layout is set), and it is tracked in
         # the same way.
+        wire_of = {qubit: dag.qubits[j] for qubit, j in zip(dag.qubits, qubit_mapping)}
         qubit_index = {qubit: index for index, qubit in enumerate(dag.qubits)}
         if all(qubit == wire_of[qubit] for qubit in dag.qubits):
             return
@@ -84,28 +73,3 @@ class OptimizeSwapBeforeMeasure(TransformationPass):
             if current := self.property_set["final_layout"]:
                 permutation = current.compose(permutation, dag.qubits)
             self.property_set["final_layout"] = permutation
-
-    @staticmethod
-    def _collect_tail(dag):
-        """Return the topologically ordered "tail" of ``dag``: the unconditional swaps and
-        measurements all of whose successors are output nodes or themselves part of the tail."""
-        tail = set()
-        reverse_order = []
-        worklist = [
-            pred for out_node in dag.output_map.values() for pred in dag.predecessors(out_node)
-        ]
-        while worklist:
-            node = worklist.pop()
-            if not isinstance(node, DAGOpNode) or node._node_id in tail:
-                continue
-            if not isinstance(node.op, (Measure, SwapGate)):
-                continue
-            if all(
-                isinstance(succ, DAGOutNode) or succ._node_id in tail
-                for succ in dag.successors(node)
-            ):
-                tail.add(node._node_id)
-                reverse_order.append(node)
-                worklist.extend(dag.predecessors(node))
-        reverse_order.reverse()
-        return reverse_order
