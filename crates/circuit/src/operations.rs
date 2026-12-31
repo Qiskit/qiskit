@@ -12,6 +12,8 @@
 
 use approx::relative_eq;
 use qiskit_quantum_info::matrix_compressed_pauli::MatrixCompressedPaulis;
+#[cfg(feature = "py")]
+use qiskit_quantum_info::sparse_observable::cast_array_type;
 use std::any::Any;
 #[cfg(not(feature = "py"))]
 use std::convert::Infallible;
@@ -38,12 +40,20 @@ use crate::converters::QuantumCircuitData;
 use crate::duration::Duration;
 #[cfg(feature = "py")]
 use crate::imports;
+#[cfg(feature = "py")]
+use crate::imports::{GATE_FROM_RUST, INSTRUCTION_FROM_RUST};
+#[cfg(feature = "py")]
+use crate::instruction::{Parameters, create_py_op};
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::ParameterExpression;
 #[cfg(feature = "py")]
 use crate::parameter::parameter_expression::{PyParameter, PyParameterExpression};
 use crate::parameter::symbol_expr::{Symbol, Value};
 use dyn_clone::DynClone;
+#[cfg(feature = "py")]
+use numpy::IntoPyArray;
+#[cfg(feature = "py")]
+use qiskit_quantum_info::QiskitError;
 use qiskit_util::dyn_types::DynEq;
 
 use nalgebra::{Matrix2, Matrix4};
@@ -2244,17 +2254,33 @@ impl Operation for Store {
 /// To classify an operation, you must implement the [`CustomOperation::is_unitary`] method,
 /// which returns a [`bool`] object with two variants:
 /// - [`true`]: For unitary instructions.
-///     - In addition to this, the implementor should define required methods for
-///       the `Gate` to function properly:
-///       - [`CustomOperation::matrix`]
-///       - [`CustomOperation::num_ctrl_qubits`]
-///       - [`CustomOperation::is_controlled_gate`]
+///     - The implementor must also implement [`CustomOperation::matrix`]. Code that handles
+///       gates, such as the Python `Operator` class, expects every gate to provide a matrix.
+///     - A controlled gate must also implement [`CustomOperation::num_ctrl_qubits`] and
+///       [`CustomOperation::is_controlled_gate`].
 /// - [`false`]: For non-unitary instruction.
 ///
 /// Implementors must implement [`PartialEq`] and [`Clone`].  These are exposed on trait objects
 /// through the [`DynEq`] and [`DynClone`] supertraits, which allow for comparison between opaque
 /// gates and dynamic cloning.
-pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynClone {
+///
+/// # Python conversion
+///
+/// With this crate's `py` feature enabled, the trait has two additional methods,
+/// `create_py_op` and `py_type`, which control how the operation is exposed to Python. Both
+/// have default implementations, so most implementors don't need to do anything.
+///
+/// If you override them:
+/// - Override both or neither. `py_type` must return the class of the objects that
+///   `create_py_op` builds, or Rust-side `isinstance` checks disagree with the objects
+///   Python sees.
+/// - Gate the overrides on a feature of your own crate that enables `qiskit-circuit/py`
+///   (for example, `py = ["dep:pyo3", "qiskit-circuit/py"]`). Because Cargo unifies features,
+///   `qiskit-circuit/py` might still be enabled by another crate while your feature is off. In
+///   that case, your operation uses the default implementations.
+pub trait CustomOperation:
+    Operation + Any + Debug + Send + Sync + DynEq + DynClone + CloneBox
+{
     /// Return the custom label assigned to this instruction.
     fn label(&self) -> Option<&str> {
         None
@@ -2283,6 +2309,10 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     /// Returns the dense unitary matrix for the operation or `None` by default
     /// if not applicable or unimplemented.
     ///
+    /// Unitary operations (see [`CustomOperation::is_unitary`]) must implement this method. For
+    /// them, return `None` only if the matrix can't be computed from `params`, for example
+    /// because a parameter is unbound.
+    ///
     /// # Errors
     ///
     /// Returns an error if there was a problem creating the matrix.
@@ -2301,7 +2331,37 @@ pub trait CustomOperation: Operation + Any + Debug + Send + Sync + DynEq + DynCl
     }
 
     /// Returns whether the operation is based on a unitary matrix.
+    ///
+    /// If this returns `true`, the operation must implement [`CustomOperation::matrix`].
     fn is_unitary(&self) -> bool;
+
+    /// Build the Python representation of this operation.
+    ///
+    /// By default, the operation is wrapped in a `GateFromRust` (if
+    /// [`CustomOperation::is_unitary`]) or an `InstructionFromRust`. If you override this,
+    /// override [`CustomOperation::py_type`] too.
+    #[cfg(feature = "py")]
+    fn create_py_op<'py>(
+        &self,
+        py: Python<'py>,
+        params: Option<SmallVec<[Param; 3]>>,
+        label: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        PyCustomOperation::new(self.clone_box()).into_py_op(py, params.as_deref(), label)
+    }
+
+    /// Return the Python class of the objects built by [`CustomOperation::create_py_op`].
+    ///
+    /// By default, this is `GateFromRust` (if [`CustomOperation::is_unitary`]) or
+    /// `InstructionFromRust`.
+    #[cfg(feature = "py")]
+    fn py_type<'py>(&self, py: Python<'py>) -> PyResult<Py<PyAny>> {
+        if self.is_unitary() {
+            Ok(GATE_FROM_RUST.get_bound(py).clone().unbind())
+        } else {
+            Ok(INSTRUCTION_FROM_RUST.get_bound(py).clone().unbind())
+        }
+    }
 }
 
 pub type DynError = dyn error::Error + Send + Sync + 'static;
@@ -2331,6 +2391,23 @@ impl ToOwned for dyn CustomOperation {
 
     fn to_owned(&self) -> Self::Owned {
         dyn_clone::clone_box(self)
+    }
+}
+
+/// Shorthand implementation to directly clone into a box from a trait object
+/// without knowing its size.
+pub trait CloneBox {
+    fn clone_box(&self) -> Box<dyn CustomOperation>;
+    fn into_box(self) -> Box<dyn CustomOperation>;
+}
+
+impl<T: CustomOperation + Clone> CloneBox for T {
+    fn clone_box(&self) -> Box<dyn CustomOperation> {
+        self.clone().into_box()
+    }
+
+    fn into_box(self) -> Box<dyn CustomOperation> {
+        Box::new(self)
     }
 }
 
@@ -2382,6 +2459,162 @@ impl<T: CustomOperation> From<T> for BoxedCustomOperation {
 impl From<Box<dyn CustomOperation>> for BoxedCustomOperation {
     fn from(value: Box<dyn CustomOperation>) -> Self {
         Self(value)
+    }
+}
+
+/// The Rust operation inside a `GateFromRust` or `InstructionFromRust`.
+///
+/// This holds only the operation. The parameters and label belong to the Python object
+/// that contains it, and are passed to the methods that need them.
+#[cfg(feature = "py")]
+#[pyclass(
+    name = "GenericRustOperation",
+    module = "qiskit._accelerate.circuit",
+    frozen,
+    weakref,
+    from_py_object
+)]
+#[derive(Debug, Clone)]
+pub struct PyCustomOperation {
+    inner: Box<dyn CustomOperation>,
+}
+
+#[cfg(feature = "py")]
+impl PyCustomOperation {
+    pub fn new(op: Box<dyn CustomOperation>) -> Self {
+        Self { inner: op }
+    }
+
+    pub fn op(&self) -> &dyn CustomOperation {
+        self.inner.as_ref()
+    }
+
+    /// Wrap this carrier in the matching Python class (`GateFromRust` if the operation is
+    /// unitary, `InstructionFromRust` otherwise).
+    ///
+    /// If `label` is `None`, the label from [`CustomOperation::label`] is used.
+    pub fn into_py_op<'py>(
+        self,
+        py: Python<'py>,
+        params: Option<&[Param]>,
+        label: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        let class = if self.inner.is_unitary() {
+            imports::GATE_FROM_RUST.get_bound(py)
+        } else {
+            imports::INSTRUCTION_FROM_RUST.get_bound(py)
+        };
+        let label = label.or(self.inner.label()).map(str::to_owned);
+        let params = pyo3::types::PyList::new(py, params.unwrap_or_default())?;
+        Ok(class.call1((self, params, label))?.unbind())
+    }
+}
+
+/// Convert an error from a [CustomOperation] method into a Python exception.
+///
+/// An implementor can box a [PyErr] to choose the Python exception class, and that error is
+/// raised unchanged.  Any other error is raised as a `QiskitError` that names the operation.
+#[inline]
+#[cfg(feature = "py")]
+pub(crate) fn dyn_err_to_pyerr(name: &str, method: &str, err: Box<dyn error::Error>) -> PyErr {
+    match err.downcast::<PyErr>() {
+        Ok(py_err) => *py_err,
+        Err(err) => QiskitError::new_err(format!("Error getting {method} of gate {name}: {err}")),
+    }
+}
+
+#[cfg(feature = "py")]
+#[pymethods]
+impl PyCustomOperation {
+    #[getter]
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    #[getter]
+    fn num_qubits(&self) -> u32 {
+        self.inner.num_qubits()
+    }
+
+    #[getter]
+    fn num_clbits(&self) -> u32 {
+        self.inner.num_clbits()
+    }
+
+    #[getter]
+    fn num_params(&self) -> u32 {
+        self.inner.num_params()
+    }
+
+    #[getter]
+    fn directive(&self) -> bool {
+        self.inner.directive()
+    }
+
+    #[getter]
+    fn label(&self) -> Option<&str> {
+        self.inner.label()
+    }
+
+    /// Build the definition circuit of the operation for the given parameters.
+    fn definition<'py>(
+        &self,
+        py: Python<'py>,
+        params: SmallVec<[Param; 3]>,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        match self.inner.definition(&params) {
+            Ok(circ) => circ
+                .map(|circ| circ.into_py_quantum_circuit(py))
+                .transpose(),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "definition", e)),
+        }
+    }
+
+    /// Build the matrix of the operation for the given parameters.
+    ///
+    /// Raises a `CircuitError` if no matrix is available, for example if the operation doesn't
+    /// implement one or its parameters are symbolic. Like any `QiskitError`, this lets callers
+    /// such as `Operator` fall back to the operation's definition.
+    #[pyo3(signature = (params, dtype=None))]
+    fn to_matrix<'py>(
+        &self,
+        py: Python<'py>,
+        params: Option<SmallVec<[Param; 3]>>,
+        dtype: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match self.inner.matrix(params.as_deref().unwrap_or_default()) {
+            Ok(Some(mat)) => cast_array_type(py, mat.into_pyarray(py), dtype),
+            Ok(None) => Err(crate::circuit_data::CircuitError::new_err(format!(
+                "No matrix is available for '{}' with the given parameters",
+                self.inner.name()
+            ))),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "matrix", e)),
+        }
+    }
+
+    /// Compare the wrapped operations. Parameters live on the Python wrapper and are
+    /// compared there.
+    fn __eq__<'py>(&'py self, other: Bound<'py, PyAny>) -> bool {
+        let Ok(as_own) = other.cast::<Self>() else {
+            return false;
+        };
+        self.inner.as_ref() == as_own.get().inner.as_ref()
+    }
+
+    /// Return the native inverse of the operation for the given parameters, or `None` if the
+    /// operation doesn't implement one.
+    fn inverse(&self, py: Python, params: SmallVec<[Param; 3]>) -> PyResult<Option<Py<PyAny>>> {
+        match self.inner.inverse(&params) {
+            Ok(Some(PartialInstruction { op, params })) => Some(create_py_op(
+                py,
+                op.view(),
+                Some(Parameters::Params(params)),
+                None,
+            ))
+            .transpose(),
+            Ok(None) => Ok(None),
+            Err(e) => Err(dyn_err_to_pyerr(self.inner.name(), "inverse", e)),
+        }
     }
 }
 
@@ -2493,6 +2726,7 @@ mod test_custom_operations {
         label: Option<String>,
     }
     impl_static_operation!(ParametrizedAndLabeled; "custom_rz", 1, 0, 1, false);
+
     impl ParametrizedAndLabeled {
         pub fn new<T: Into<String>>(label: Option<T>) -> Self {
             Self {
@@ -2579,6 +2813,7 @@ mod test_custom_operations {
     #[derive(Debug, Clone, PartialEq)]
     struct OpaqueGate;
     impl_static_operation!(OpaqueGate; "foo", 1, 0, 0, false);
+
     impl CustomOperation for OpaqueGate {
         fn is_unitary(&self) -> bool {
             true

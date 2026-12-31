@@ -442,6 +442,8 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F403"]  # allow star imports in init files for re-export
 "*.ipynb" = ["F821"]
+# The generated stubs list submodules after the other names in `__all__`, so it isn't always sorted.
+"qiskit/_accelerate/**/*.pyi" = ["RUF022"]
 "build_backend/*" = [
     "INP001",  # implicit-namespace-package: the build backend is a regular package in a subdir.
     "T201",    # flake8-print: the build backend is supposed to print messages to the user.

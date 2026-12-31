@@ -16,7 +16,7 @@ use nalgebra::DMatrix;
 use ndarray::Array2;
 use num_complex::Complex64;
 use qiskit_circuit::{
-    operations::{CustomOperation, Operation, Param, PartialInstruction},
+    operations::{CustomOperation, DynError, Operation, Param, PartialInstruction},
     packed_instruction::PackedOperation,
 };
 use qiskit_quantum_info::sparse_observable::{MatrixError, SparseObservable};
@@ -128,11 +128,7 @@ impl CustomOperation for PauliEvolution {
         true
     }
 
-    fn inverse(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<PartialInstruction>, std::boxed::Box<qiskit_circuit::operations::DynError>>
-    {
+    fn inverse(&self, _params: &[Param]) -> Result<Option<PartialInstruction>, Box<DynError>> {
         let mut inverse = self.clone();
 
         match &mut inverse.time.0 {
@@ -151,10 +147,7 @@ impl CustomOperation for PauliEvolution {
         Ok(Some(PartialInstruction::new(inverse, SmallVec::new())))
     }
 
-    fn matrix(
-        &self,
-        _params: &[Param],
-    ) -> Result<Option<Array2<Complex64>>, Box<qiskit_circuit::operations::DynError>> {
+    fn matrix(&self, _params: &[Param]) -> Result<Option<Array2<Complex64>>, Box<DynError>> {
         self.to_matrix().map(Some).map_err(Box::from)
     }
 }

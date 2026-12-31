@@ -23,25 +23,46 @@ import inspect
 import unittest
 from unittest import mock
 
-import qiskit.qasm2
-import qiskit.qpy.exceptions
-
 from . import ffi
 
-# Exception type + message substring for each known, pre-existing gap between the two importers.
-# A pattern that stops matching anything just means those tests now pass for real; remove it then.
-_KNOWN_GAPS = (
-    (NotImplementedError, "Custom operations from Rust cannot be exposed to Python"),
-    (NotImplementedError, "Custom operations from Rust cannot be checked by instance"),
-    (qiskit.qpy.exceptions.QpyError, "compiled custom operations are not yet supported in QPY"),
+# The C API importer builds `gate` and `opaque` declarations as `GateFromRust`, not
+# `_DefinedGate`.  `Instruction.__eq__` compares `base_class`, so these gates never equal the
+# `Gate` or `_DefinedGate` instances that the tests build in Python.
+_RUST_GATE_NOT_EQUAL = "declared gates are `GateFromRust`, which never equals a Python-built gate"
+_RUST_GATE_EQUALITY_TESTS = (
+    "TestGateApplication.test_call_defined_gate",
+    "TestGateDefinition.test_access_includes_in_definition",
+    "TestGateDefinition.test_access_previous_defined_gate",
+    "TestGateDefinition.test_bare_barrier_in_definition",
+    "TestGateDefinition.test_conditioned",
+    "TestGateDefinition.test_constant_folding_in_definition",
+    "TestGateDefinition.test_duplicate_barrier_in_definition",
+    "TestGateDefinition.test_parameterised_gate",
+    "TestGateDefinition.test_parameterless_gate_with_parentheses",
+    "TestGateDefinition.test_parameters_lookup_differently_to_gates",
+    "TestGateDefinition.test_pickleable",
+    "TestGateDefinition.test_qubit_barrier_in_definition",
+    "TestGateDefinition.test_qubits_lookup_differently_to_gates",
+    "TestGateDefinition.test_simple_definition",
+    "TestInclude.test_can_define_gates",
+    "TestInclude.test_qelib1_after_gate_definition",
+    "TestOpaque.test_parameterised",
+    "TestOpaque.test_simple",
+    "TestStrict.test_trailing_semicolon_after_gate",
 )
-_KNOWN_GAP_EXCEPTION_TYPES = tuple({exc_type for exc_type, _ in _KNOWN_GAPS})
 
 # Doesn't raise, so can't be caught like _KNOWN_GAPS exceptions.
 _KNOWN_DIVERGENT_TESTS = {
     "test.python.qasm2.test_structure.TestInclude.test_qelib1_include": (
         "the `id` gate maps to UGate(0, 0, 0) in Python but IGate via the C API"
     ),
+    "test.python.qasm2.test_structure.TestStrict.test_unitary_qasm": (
+        "declared gates are `GateFromRust`, not `_DefinedGate`"
+    ),
+    **{
+        f"test.python.qasm2.test_structure.{name}": _RUST_GATE_NOT_EQUAL
+        for name in _RUST_GATE_EQUALITY_TESTS
+    },
 }
 
 # test_arxiv_examples uses @ddt.data binding at import time (can't monkeypatch after).
@@ -86,15 +107,7 @@ def _skip_known_gaps(test_method, qualified_name):
                 f"known behavioural divergence: {_KNOWN_DIVERGENT_TESTS[qualified_name]}"
             )
         with mock.patch("qiskit.qasm2.loads", _loads_via_c):
-            try:
-                return test_method(self, *args, **kwargs)
-            except _KNOWN_GAP_EXCEPTION_TYPES as exc:
-                if any(
-                    isinstance(exc, exc_type) and message in str(exc)
-                    for exc_type, message in _KNOWN_GAPS
-                ):
-                    raise unittest.SkipTest(f"known C-API gap: {exc}") from None
-                raise
+            return test_method(self, *args, **kwargs)
 
     return wrapper
 
