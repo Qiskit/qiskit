@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed non-deterministic output from :class:`.VF2Layout` and :class:`.VF2PostLayout` when several
+    unused physical qubits were equally good choices for a virtual qubit with no two-qubit
+    interactions. Repeated calls to :func:`.transpile` with the same input and ``seed_transpiler``
+    could return different layouts.
+    Fixed `#17859 <https://github.com/Qiskit/qiskit/issues/17859>`__.

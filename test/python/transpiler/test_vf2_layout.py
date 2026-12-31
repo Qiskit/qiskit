@@ -311,6 +311,26 @@ class TestVF2LayoutSimple(LayoutTestCase):
                 layouts[0], layout, f"Layout for execution {i} differs from the expected"
             )
 
+    def test_determinism_uncoupled_qubit_without_errors(self):
+        """Test that the choice between equally good free physical qubits is deterministic.
+
+        Regression test of https://github.com/Qiskit/qiskit/issues/17859."""
+        qc = QuantumCircuit(3)
+        qc.cx(0, 1)
+        qc.x(2)
+
+        def layout():
+            pass_ = VF2Layout(CouplingMap.from_ring(5), seed=-1)
+            property_set = {}
+            pass_(qc, property_set=property_set)
+            return property_set["layout"]
+
+        expected = layout()
+        self.assertIsNotNone(expected)
+        # Each call uses a new hash seed, so repeat enough times to see an order dependence.
+        for _ in range(20):
+            self.assertEqual(layout(), expected)
+
     @combine(
         seed=(-1, 12),  # This hits both the "seeded" and "unseeded" paths.
         strict_direction=(True, False),
