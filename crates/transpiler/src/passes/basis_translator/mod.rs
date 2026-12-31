@@ -42,7 +42,7 @@ use qiskit_circuit::{
 use qiskit_circuit::{Clbit, PhysicalQubit, Qubit};
 use smallvec::SmallVec;
 
-use crate::equivalence::EquivalenceLibrary;
+use crate::equivalence::{EquivalenceLibrary, PyEquivalenceLibrary};
 use crate::target::Qargs;
 use crate::target::QargsRef;
 use crate::target::Target;
@@ -56,7 +56,7 @@ type PhysicalQargs = SmallVec<[PhysicalQubit; 2]>;
 #[pyfunction(name = "base_run", signature = (dag, equiv_lib, min_qubits, target=None, target_basis=None))]
 fn py_run_basis_translator(
     dag: &PyDAGCircuit,
-    equiv_lib: &mut EquivalenceLibrary,
+    equiv_lib: &mut PyEquivalenceLibrary,
     min_qubits: usize,
     target: Option<&Target>,
     target_basis: Option<HashSet<String>>,
@@ -66,7 +66,7 @@ fn py_run_basis_translator(
         .map(|set| set.iter().map(|obj| obj.as_str()).collect());
     Ok(run_basis_translator(
         dag.try_read()?,
-        equiv_lib,
+        equiv_lib.inner_mut(),
         min_qubits,
         target,
         target_basis_ref,
