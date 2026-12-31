@@ -37,8 +37,8 @@ use crate::object_registry::{self, ObjectRegistry};
 #[cfg(feature = "py")]
 use crate::operations::{BoxedCustomOperation, PyOpKind, PythonOperation};
 use crate::operations::{
-    ControlFlow, ControlFlowView, LoopParam, Operation, OperationRef, Param, ParamError,
-    PauliBased, PauliProductRotation, StandardGate,
+    ControlFlow, ControlFlowView, DelayUnit, LoopParam, Operation, OperationRef, Param, ParamError,
+    PauliBased, PauliProductRotation, StandardGate, StandardInstruction,
 };
 use crate::packed_instruction::{PackedInstruction, PackedOperation};
 use crate::parameter::parameter_expression::{ParameterError, ParameterExpression};
@@ -1305,7 +1305,7 @@ impl CircuitData {
         let bind_expr = |expr: &ParameterExpression,
                          symbol: &Symbol,
                          value: &Param,
-                         coerce: bool|
+                         coerce_to_float: bool|
          -> Result<Param, CircuitDataError> {
             let new_expr = match value {
                 Param::Float(f) => {
@@ -1342,7 +1342,7 @@ impl CircuitData {
                 }
             };
             // Param::from_expr() only errors in the python path when calling Python
-            Ok(Param::from_expr(new_expr, coerce)?)
+            Ok(Param::from_expr(new_expr, coerce_to_float)?)
         };
 
         #[cfg(feature = "py")]
@@ -1398,11 +1398,17 @@ impl CircuitData {
                         // `OperationRefMut` in order to modify that without cloning the whole
                         // object.
 
+                        let coerce_to_float = !matches!(
+                            previous.op.view(),
+                            OperationRef::StandardInstruction(StandardInstruction::Delay(
+                                DelayUnit::DT
+                            ))
+                        );
                         let params = previous.params_mut();
                         let Param::ParameterExpression(expr) = &params[parameter] else {
                             panic!("internal error: parameter table contains non-parameters");
                         };
-                        let new_param = bind_expr(expr, &symbol, value.as_ref(), true)?;
+                        let new_param = bind_expr(expr, &symbol, value.as_ref(), coerce_to_float)?;
 
                         // standard gates don't allow for complex parameters
                         #[cfg(feature = "py")]
