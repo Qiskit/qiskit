@@ -19,7 +19,14 @@ use crate::ops::{BoxedOpError, BoxedProgramOp, ErasedProgramOp, ProgramOp, QISKI
 use crate::tensor::{Tensor, TensorType};
 
 /// A position within one instruction's ordered operands or results.
-type Slot = u16;
+///
+/// An instruction has at most [`Slot::MAX`] operands and at most [`Slot::MAX`] results.
+pub type Slot = u32;
+
+/// The underlying type index of an [`InstructionId`].
+///
+/// A function has at most [`InstructionIdType::MAX`] instructions.
+pub type InstructionIdType = u32;
 
 /// The maximum number of axes of a parameter or a result of an instruction. This is the
 /// same limit as NumPy to make interop more convenient.
@@ -31,12 +38,18 @@ pub const MAX_NDIM: usize = 64;
 /// They are also an evaluation order: every operand of an instruction is produced by a strictly
 /// lower id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct InstructionId(u32);
+pub struct InstructionId(InstructionIdType);
 
 impl InstructionId {
     /// Return the underlying index, for use as a dense array subscript.
     pub fn index(self) -> usize {
         self.0 as usize
+    }
+}
+
+impl From<InstructionId> for InstructionIdType {
+    fn from(id: InstructionId) -> Self {
+        id.0
     }
 }
 
@@ -276,8 +289,9 @@ impl<'a> InstructionRef<'a> {
     /// Return the values this instruction produces, in result order.
     pub fn outputs(&self) -> impl Iterator<Item = Value> + 'a {
         let instruction = self.id;
-        (0..self.instruction().output_types.len() as Slot)
-            .map(move |slot| Value { instruction, slot })
+        let count = Slot::try_from(self.instruction().output_types.len())
+            .expect("an instruction has at most Slot::MAX results");
+        (0..count).map(move |slot| Value { instruction, slot })
     }
 
     /// Return the type of each value this instruction produces, in result order.
@@ -545,7 +559,15 @@ impl ProgramFunction {
                 .is_none_or(|arity| operands.len() == arity),
             "an instruction stores exactly as many operands as its arity"
         );
-        let id = InstructionId(self.instructions.len() as u32);
+        debug_assert!(
+            operands.len() <= Slot::MAX as usize && output_types.len() <= Slot::MAX as usize,
+            "an instruction has at most Slot::MAX operands and results"
+        );
+        // Check the count after the push, not only the new index, so that the number of
+        // instructions also fits in an `InstructionIdType`.
+        InstructionIdType::try_from(self.instructions.len() + 1)
+            .expect("a function has at most InstructionIdType::MAX instructions");
+        let id = InstructionId(self.instructions.len() as InstructionIdType);
         self.instructions.push(ProgramInstruction {
             body,
             operands,
@@ -609,7 +631,8 @@ impl ProgramFunction {
     ///
     /// By construction, this is in topological order.
     pub fn iter_instructions(&self) -> impl Iterator<Item = InstructionRef<'_>> {
-        (0..self.instructions.len() as u32).map(|id| InstructionRef {
+        // `push` ensures every position fits in an `InstructionIdType`.
+        (0..self.instructions.len() as InstructionIdType).map(|id| InstructionRef {
             function: self,
             id: InstructionId(id),
         })
@@ -659,7 +682,7 @@ impl ProgramFunction {
     ) -> Result<Vec<Tensor>, FunctionEvalError> {
         let offsets = self.value_offsets();
         let last_use = self.last_use(&offsets);
-        let flat = |value: Value| offsets[value.instruction.index()] as usize + value.slot();
+        let flat = |value: Value| offsets[value.instruction.index()] + value.slot();
 
         // Every operand is present: it was produced by an earlier instruction, and it cannot have
         // been released, because this instruction's use of it is at or before its last.
@@ -675,12 +698,13 @@ impl ProgramFunction {
         };
 
         let total = *offsets.last().expect("offsets always end with the total");
-        let mut env: Vec<Option<Tensor>> = vec![None; total as usize];
+        let mut env: Vec<Option<Tensor>> = vec![None; total];
         let mut outputs: Vec<Option<Tensor>> = vec![None; self.results.len()];
         let mut next_result = 0;
 
         for (position, instruction) in self.instructions.iter().enumerate() {
-            let id = InstructionId(position as u32);
+            // `push` ensures every position fits in an `InstructionIdType`.
+            let id = InstructionId(position as InstructionIdType);
             match &instruction.body {
                 InstructionBody::Parameter => {
                     // Parameters are the sources of the dataflow: their values come from the caller,
@@ -690,7 +714,7 @@ impl ProgramFunction {
                         .iter()
                         .position(|&declared| declared == id)
                         .expect("a parameter instruction is always in `parameters`");
-                    env[offsets[position] as usize] = Some(args[parameter].clone());
+                    env[offsets[position]] = Some(args[parameter].clone());
                 }
                 InstructionBody::Op(op) => {
                     let operands = gather(&instruction.operands, &env);
@@ -709,7 +733,7 @@ impl ProgramFunction {
                         });
                     }
                     for (slot, tensor) in results.into_iter().enumerate() {
-                        env[offsets[position] as usize + slot] = Some(tensor);
+                        env[offsets[position] + slot] = Some(tensor);
                     }
                 }
                 InstructionBody::Call(callee) => {
@@ -727,7 +751,7 @@ impl ProgramFunction {
                         }
                     })?;
                     for (slot, tensor) in results.into_iter().enumerate() {
-                        env[offsets[position] as usize + slot] = Some(tensor);
+                        env[offsets[position] + slot] = Some(tensor);
                     }
                 }
                 InstructionBody::Result => {
@@ -744,7 +768,7 @@ impl ProgramFunction {
                 }
             }
             for slot in 0..instruction.output_types.len() {
-                let index = offsets[position] as usize + slot;
+                let index = offsets[position] + slot;
                 if last_use[index] == Some(position) {
                     env[index] = None;
                 }
@@ -799,28 +823,28 @@ impl ProgramFunction {
     }
 
     /// Return where each instruction's block of values starts in a dense environment.
-    fn value_offsets(&self) -> Vec<u32> {
+    fn value_offsets(&self) -> Vec<usize> {
         let mut offsets = Vec::with_capacity(self.instructions.len() + 1);
         let mut total = 0;
         for instruction in &self.instructions {
             offsets.push(total);
-            total += instruction.output_types.len() as u32;
+            total += instruction.output_types.len();
         }
         offsets.push(total);
         offsets
     }
 
     /// Return, for each value, the instruction position after which it is not used again.
-    fn last_use(&self, offsets: &[u32]) -> Vec<Option<usize>> {
+    fn last_use(&self, offsets: &[usize]) -> Vec<Option<usize>> {
         let total = *offsets.last().expect("offsets always end with the total");
-        let mut last = vec![None; total as usize];
+        let mut last = vec![None; total];
         for (position, instruction) in self.instructions.iter().enumerate() {
             for slot in 0..instruction.output_types.len() {
-                last[offsets[position] as usize + slot] = Some(position);
+                last[offsets[position] + slot] = Some(position);
             }
             // A consumer overwrites the producer's own position, which is strictly later.
             for &value in &instruction.operands {
-                last[offsets[value.instruction.index()] as usize + value.slot()] = Some(position);
+                last[offsets[value.instruction.index()] + value.slot()] = Some(position);
             }
         }
         last

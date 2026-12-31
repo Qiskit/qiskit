@@ -18,8 +18,10 @@ mod quantum_program;
 mod resolve;
 
 pub use program_function::{
-    FunctionError, FunctionEvalError, InstructionId, InstructionRef, InstructionRole,
-    InstructionView, MAX_NDIM, ProgramFunction, Signature, Value,
+    FunctionError, FunctionEvalError, InstructionId, InstructionIdType, InstructionRef,
+    InstructionRole, InstructionView, MAX_NDIM, ProgramFunction, Signature, Slot, Value,
 };
-pub use quantum_program::{FunctionId, ProgramError, ProgramEvalError, QuantumProgram};
+pub use quantum_program::{
+    FunctionId, FunctionIdType, ProgramError, ProgramEvalError, QuantumProgram,
+};
 pub use resolve::{ResolveError, resolve};
