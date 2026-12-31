@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed LaTeX circuit drawing for custom gate labels containing explicitly delimited
+    math mode, such as ``$U^a$``. See `#9208 <https://github.com/Qiskit/qiskit/issues/9208>`__.

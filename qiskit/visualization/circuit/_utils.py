@@ -45,6 +45,8 @@ from qiskit.utils import optionals as _optionals
 
 from ..exceptions import VisualizationError
 
+_LATEX_MATH_MODE_REGEX = re.compile(r"(?<!\\)\$.*(?<!\\)\$")
+
 
 def _is_boolean_expression(gate_text, op):
     return isinstance(op, (PhaseOracleGate, BitFlipOracleGate)) and gate_text == op.label
@@ -117,7 +119,8 @@ def get_gate_ctrl_text(op, drawer, style=None):
             or (gate_text == base_name and base_type not in (Gate, Instruction))
         ) and (op_type not in [PauliEvolutionGate, PauliProductMeasurement]):
             gate_text = f"$\\mathrm{{{gate_text.capitalize()}}}$"
-        else:
+        # Preserve explicit math delimiters for the later LaTeX label conversion.
+        elif not _LATEX_MATH_MODE_REGEX.search(gate_text):
             gate_text = f"$\\mathrm{{{gate_text}}}$"
             # Remove mathmode _, ^, and - formatting from user names and labels
             gate_text = gate_text.replace("_", "\\_")
@@ -368,8 +371,7 @@ def generate_latex_label(label):
     """Convert a label to a valid latex string."""
     from pylatexenc.latexencode import utf8tolatex
 
-    regex = re.compile(r"(?<!\\)\$(.*)(?<!\\)\$")
-    match = regex.search(label)
+    match = _LATEX_MATH_MODE_REGEX.search(label)
     if not match:
         label = label.replace(r"\$", "$")
         final_str = utf8tolatex(label, non_ascii_only=True)

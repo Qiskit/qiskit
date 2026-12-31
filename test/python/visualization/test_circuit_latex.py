@@ -22,6 +22,7 @@ from qiskit.visualization import circuit_drawer
 from qiskit import QuantumCircuit, QuantumRegister, ClassicalRegister, transpile
 from qiskit.providers.fake_provider import GenericBackendV2
 from qiskit.circuit.library import (
+    HGate,
     XGate,
     MCXGate,
     RZZGate,
@@ -65,6 +66,15 @@ class TestLatexSourceGenerator(QiskitVisualizationTestCase):
         circuit_drawer(circuit, filename=filename, output="latex_source")
 
         self.assertEqualToReference(filename)
+
+    def test_custom_gate_label_with_math_mode(self):
+        """Test custom gate labels can contain LaTeX math mode."""
+        circuit = QuantumCircuit(1)
+        circuit.append(HGate(label="$U^a$"), [0])
+
+        source = circuit.draw(output="latex_source")
+
+        self.assertIn(r"\gate{U^a}", source)
 
     def test_multi_underscore_reg_names(self):
         """Test multi-underscores in register names display properly"""
