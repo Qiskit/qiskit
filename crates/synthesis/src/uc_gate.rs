@@ -35,7 +35,6 @@ use qiskit_circuit::operations::Param;
 use qiskit_circuit::operations::{ArrayType, StandardGate, UnitaryGate};
 use qiskit_circuit::packed_instruction::PackedOperation;
 use qiskit_util::complex::{C_ZERO, IM, c64};
-const EPS: f64 = 1e-10;
 const GATE_EQ_TOL: f64 = 1e-8;
 
 /// Compute the eigenvectors and eigenvalues for a 2x2 matrix
@@ -62,27 +61,32 @@ fn compute_2x2_eig(mat: Matrix2<Complex64>) -> ([Complex64; 2], Matrix2<Complex6
         return (eigvals, eigenvectors);
     }
 
-    let trace = a + d;
-    let det = (a * d) - (b * c);
-    let disc_sqrt = (0.25 * trace.powi(2) - det).sqrt();
-    let half_trace = 0.5 * trace;
-    let l1 = half_trace + disc_sqrt;
-    let l2 = half_trace - disc_sqrt;
-    let eigvals: [Complex64; 2] = [l1, l2];
+    // Calculate `l1 - d` and `l2 - d` for the eigenvalues `l1` and `l2`. The smaller one suffers from
+    // cancellation if the matrix is almost diagonal, so get it from their product, which is `-b * c`.
+    let half_diff = 0.5 * (a - d);
+    let disc_sqrt = (half_diff * half_diff + b * c).sqrt();
+    let mut l1_d = half_diff + disc_sqrt;
+    let mut l2_d = half_diff - disc_sqrt;
+    if l1_d.abs() > l2_d.abs() {
+        l2_d = -b * c / l1_d;
+    } else if l2_d != C_ZERO {
+        l1_d = -b * c / l2_d;
+    }
+    let eigvals: [Complex64; 2] = [d + l1_d, d + l2_d];
     let eigenvectors: Matrix2<Complex64> = if c.abs() >= 1e-8 {
-        let mut v_1: Vector2<Complex64> = [l1 - d, c].into();
+        let mut v_1: Vector2<Complex64> = [l1_d, c].into();
         let v_1_norm = v_1.norm();
         v_1.iter_mut().for_each(|x| *x /= v_1_norm);
-        let mut v_2: Vector2<Complex64> = [l2 - d, c].into();
+        let mut v_2: Vector2<Complex64> = [l2_d, c].into();
         let v_2_norm = v_2.norm();
         v_2.iter_mut().for_each(|x| *x /= v_2_norm);
         Matrix2::from_columns(&[v_1, v_2])
     } else {
-        // we know b is not close to 0 due to previous check
-        let mut v_1: Vector2<Complex64> = [b, l1 - a].into();
+        // we know b is not close to 0 due to previous check, and `l1 - a = -(l2 - d)`
+        let mut v_1: Vector2<Complex64> = [b, -l2_d].into();
         let v_1_norm = v_1.norm();
         v_1.iter_mut().for_each(|x| *x /= v_1_norm);
-        let mut v_2: Vector2<Complex64> = [b, l2 - a].into();
+        let mut v_2: Vector2<Complex64> = [b, -l1_d].into();
         let v_2_norm = v_2.norm();
         v_2.iter_mut().for_each(|x| *x /= v_2_norm);
         Matrix2::from_columns(&[v_1, v_2])
@@ -130,8 +134,8 @@ fn demultiplex_single_uc(
 
     // If d is not equal to diag(i,-i), then we put it into this "standard" form
     // (see eq. (13) in https://arxiv.org/pdf/quant-ph/0410066.pdf) by interchanging
-    // the eigenvalues and eigenvectors
-    if (diag[0] + IM).abs() < EPS {
+    // the eigenvalues and eigenvectors. The eigenvalues are always i and -i, up to rounding errors.
+    if diag[0].im < 0. {
         u = Matrix2::new(u[(0, 1)], u[(0, 0)], u[(1, 1)], u[(1, 0)]);
     }
 
@@ -592,6 +596,34 @@ mod test {
             ]
             .into();
             check_eig(mat);
+        }
+    }
+
+    /// The eigenvectors of a unitary are orthogonal, also if it is almost diagonal.
+    #[test]
+    fn test_almost_diagonal_unitary_eig() {
+        let mut rng = Pcg64Mcg::seed_from_u64(45);
+
+        for exponent in 1..=12 {
+            let sin = 10_f64.powi(-exponent);
+            let cos = (1. - sin * sin).sqrt();
+            for _ in 0..16 {
+                let phase = Complex64::cis(rng.random_range(0.0..6.0));
+                let mat = Matrix2::new(
+                    Complex64::new(0., cos),
+                    sin * phase,
+                    -sin * phase.conj(),
+                    Complex64::new(0., -cos),
+                );
+                for mat in [mat, -mat] {
+                    let (_, eigenvectors) = compute_2x2_eig(mat);
+                    assert!(abs_diff_eq!(
+                        eigenvectors.adjoint() * eigenvectors,
+                        Matrix2::identity(),
+                        epsilon = 1e-13
+                    ));
+                }
+            }
         }
     }
 

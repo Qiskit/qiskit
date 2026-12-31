@@ -54,6 +54,18 @@ class TestStatePreparation(QiskitTestCase):
         actual_sv = Statevector(qc)
         self.assertTrue(desired_sv == actual_sv)
 
+    def test_prepare_with_tiny_amplitudes(self):
+        """Prepare states with some amplitudes close to the tolerances of the synthesis."""
+        rng = np.random.default_rng(17867)
+        for num_qubits in [2, 3, 4, 5]:
+            for _ in range(20):
+                scale = rng.choice([1, 1e-7, 1e-8, 1e-9], size=2**num_qubits)
+                state = rng.normal(size=2**num_qubits) * scale
+                desired_sv = Statevector(state / np.linalg.norm(state))
+                with self.subTest(state=desired_sv.data):
+                    actual_sv = Statevector(StatePreparation(desired_sv.data).definition)
+                    np.testing.assert_allclose(actual_sv.data, desired_sv.data, atol=1e-7)
+
     def test_prepare_single_qubit(self):
         """Prepare state in single qubit."""
         qreg = QuantumRegister(2)
