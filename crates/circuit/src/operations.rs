@@ -204,13 +204,9 @@ impl Param {
     /// Compares two parameters based on their value types and what they evaluate to.
     pub fn eval_eq(&self, other: &Param) -> ParamResult<bool> {
         match [self, other] {
-            [Self::Float(float), param] => {
-                float_eq_param(*float, param)
-            }
+            [Self::Float(float), param] => float_eq_param(*float, param),
             [Self::Int(int), param] => int_eq_param(*int, param),
-            [Self::ParameterExpression(expr), param] => {
-                expr_eq_param(expr.as_ref(), param)
-            }
+            [Self::ParameterExpression(expr), param] => expr_eq_param(expr.as_ref(), param),
             #[cfg(feature = "py")]
             [Self::Obj(obj), param] => Python::attach(|py| try_obj_eq_param(py, obj, param)),
         }
