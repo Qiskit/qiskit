@@ -179,6 +179,24 @@ class TestCliffordTPassManager(QiskitTestCase):
         self.assertEqual(transpiled_ops, {"h": 2, "t": 1})
 
     @data(0, 1, 2, 3)
+    def test_keep_clifford_t_blocks(self, optimization_level):
+        """Clifford+T transpilation of a circuit that is already Clifford+T
+        should not blow up the number of T gates.
+        """
+        qc = QuantumCircuit(1)
+        qc.h(0)
+        qc.s(0)
+        qc.t(0)
+        qc.h(0)
+        qc.t(0)
+        qc.h(0)
+
+        pm = generate_preset_clifford_t_pass_manager(optimization_level=optimization_level)
+        transpiled = pm.run(qc)
+        t_count = _get_t_count(transpiled)
+        self.assertLessEqual(t_count, 2)
+
+    @data(0, 1, 2, 3)
     def test_qft(self, optimization_level):
         """Clifford+T transpilation of a more complex circuit, requiring approximate
         synthesis of RZ rotations.

@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed a bug when compiling circuits into Clifford+T basis sets
+    (for example, using :func:`~.generate_preset_clifford_t_pass_manager`),
+    where circuits initially consisting only of Clifford and T gates
+    could be resynthesized with a significantly larger number of T gates.

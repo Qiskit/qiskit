@@ -1198,6 +1198,13 @@ class OptimizeCliffordRZPassManager(PassManagerCliffordTStagePlugin):
                     return contains_non_clifford and contains_non_diag
 
                 pre_loop = [
+                    SubstitutePi4Rotations(
+                        approximation_degree=(
+                            pass_manager_config.approximation_degree
+                            if pass_manager_config.approximation_degree is not None
+                            else 1.0
+                        )
+                    ),
                     Collect1qRuns(consolidate_run_fn),
                     Collect2qBlocks(consolidate_run_fn),
                     ConsolidateBlocks(
