@@ -839,7 +839,8 @@ Before the loop, runs of both one- and two-qubit gates undergo a single matrix-b
 At optimization level 3, the two-qubit matrix-based resynthesis runs inside the optimization loop.
 The optimization loop condition also tries multiple runs and chooses the minimum point in the case
 of fluctuating output; this is necessary because matrix-based resynthesis is relatively unstable in
-terms of concrete gates.
+terms of concrete gates.  As the last step, blocks of CX gates on many qubits are resynthesized if
+this reduces their number without increasing the depth.
 
 Optimization level 3 is typically very expensive for large circuits.
 

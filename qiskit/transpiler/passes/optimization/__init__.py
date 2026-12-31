@@ -33,6 +33,7 @@ from .collect_1q_runs import Collect1qRuns
 from .collect_linear_functions import CollectLinearFunctions
 from .reset_after_measure_simplification import ResetAfterMeasureSimplification
 from .optimize_cliffords import OptimizeCliffords
+from .optimize_linear_blocks import OptimizeLinearBlocks
 from .collect_cliffords import CollectCliffords
 from .elide_permutations import ElidePermutations
 from .optimize_annotated import OptimizeAnnotated
@@ -72,6 +73,7 @@ __all__ = [
     "OptimizeAnnotated",
     "OptimizeCliffordT",
     "OptimizeCliffords",
+    "OptimizeLinearBlocks",
     "OptimizeSwapBeforeMeasure",
     "RemoveDiagonalGatesBeforeMeasure",
     "RemoveFinalReset",

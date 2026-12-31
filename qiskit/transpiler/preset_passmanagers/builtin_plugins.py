@@ -34,6 +34,7 @@ from qiskit.transpiler.passes import BarrierBeforeFinalMeasurements
 from qiskit.transpiler.passes import ElidePermutations
 from qiskit.transpiler.passes import RemoveDiagonalGatesBeforeMeasure
 from qiskit.transpiler.passes import CommutativeOptimization
+from qiskit.transpiler.passes import OptimizeLinearBlocks
 from qiskit.transpiler.passes import TwoQubitPeepholeOptimization
 from qiskit.transpiler.passes import BasisTranslator
 from qiskit.transpiler.passes import SynthesizeRZRotations
@@ -624,6 +625,9 @@ class OptimizationPassManager(PassManagerStagePlugin):
                                 ApplyLayout(), condition=common._apply_post_layout_condition
                             ),
                         ]
+                # This runs last because `VF2PostLayout` can find a worse layout, or none, for a
+                # circuit with fewer gates.
+                post_loop.append(OptimizeLinearBlocks())
                 loop_check, continue_loop = _optimization_check_minimum_point("optimization_loop")
             case bad:
                 raise TranspilerError(f"Invalid optimization_level: {bad}")
