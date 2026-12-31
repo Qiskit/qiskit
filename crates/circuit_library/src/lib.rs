@@ -20,6 +20,7 @@ pub mod entanglement;
 pub mod iqp;
 pub mod multi_local;
 pub mod parameter_ledger;
+pub mod qaoa_ansatz;
 pub mod quantum_volume;
 pub mod suzuki_trotter;
 // TODO: Rewrite as Rust native After PauliEvolution Gate ported to Rust

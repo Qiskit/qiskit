@@ -1,0 +1,41 @@
+---
+features_c:
+  - |
+    Added the :c:func:`qk_circuit_library_qaoa_ansatz` function to the
+    C API for constructing parameterized Quantum Approximate Optimization
+    Algorithm (QAOA) ansatz circuits from sparse observables.
+
+    The function supports a default Pauli-X mixer or a custom mixer
+    Hamiltonian, configurable repetitions, independent symbolic cost
+    and mixer parameters, and optional barrier insertion. The initial
+    state is prepared using Hadamard gates on all qubits.
+
+    Cost and mixer evolution blocks are constructed using individual
+    term evolutions in observable iteration order. This is exact for
+    commuting terms and corresponds to a first-order product formula
+    for noncommuting terms.
+
+    For example, a two-qubit QAOA ansatz with a ZZ cost Hamiltonian
+    and two repetitions can be constructed as follows:
+
+    .. code-block:: C
+
+      #include <qiskit.h>
+
+      // Create the cost Hamiltonian.
+      QkObs *cost = qk_obs_zero(2);
+
+      QkBitTerm bits[2] = {QkBitTerm_Z, QkBitTerm_Z};
+      uint32_t indices[2] = {0, 1};
+      QkObsTerm term = {
+          (QkComplex64){1.0, 0.0}, 2, bits, indices, 2
+      };
+      qk_obs_add_term(cost, &term);
+
+      // Construct the QAOA ansatz with the default mixer.
+      QkCircuit *qc =
+          qk_circuit_library_qaoa_ansatz(cost, 2, false, NULL);
+
+      // Free the objects.
+      qk_circuit_free(qc);
+      qk_obs_free(cost);
