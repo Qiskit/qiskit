@@ -200,9 +200,9 @@ class CouplingMap:
         Raises:
             CouplingError: if the qubits do not exist in the CouplingMap
         """
-        if physical_qubit1 >= self.size():
+        if not 0 <= physical_qubit1 < self.size():
             raise CouplingError(f"{physical_qubit1} not in coupling graph")
-        if physical_qubit2 >= self.size():
+        if not 0 <= physical_qubit2 < self.size():
             raise CouplingError(f"{physical_qubit2} not in coupling graph")
         self.compute_distance_matrix()
         res = self._dist_matrix[physical_qubit1, physical_qubit2]
@@ -221,6 +221,10 @@ class CouplingMap:
         Raises:
             CouplingError: When there is no path between physical_qubit1, physical_qubit2.
         """
+        if physical_qubit1 == physical_qubit2:
+            if not 0 <= physical_qubit1 < self.size():
+                raise CouplingError(f"{physical_qubit1} not in coupling graph")
+            return [physical_qubit1]
         paths = rx.digraph_dijkstra_shortest_paths(
             self.graph, source=physical_qubit1, target=physical_qubit2, as_undirected=True
         )
@@ -485,8 +489,6 @@ class CouplingMap:
         """Check if the graph in ``other`` has the same node labels and edges as the graph in
         ``self``.
 
-        This function assumes that the graphs in :class:`.CouplingMap` instances are connected.
-
         Args:
             other (CouplingMap): The other coupling map.
 
@@ -495,7 +497,9 @@ class CouplingMap:
         """
         if not isinstance(other, CouplingMap):
             return False
-        return set(self.graph.edge_list()) == set(other.graph.edge_list())
+        return set(self.graph.node_indices()) == set(other.graph.node_indices()) and set(
+            self.graph.edge_list()
+        ) == set(other.graph.edge_list())
 
     def draw(self, method="neato"):
         """Draws the coupling map.
