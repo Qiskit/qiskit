@@ -317,6 +317,28 @@ pub extern "C" fn qk_value_new_float(val: f64) -> *mut Value {
 }
 
 /// @ingroup QkClassicalExpressions
+/// Construct a new boolean value.
+///
+/// @param val The ``bool`` to store.
+///
+/// @return The new value. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkValue *value = qk_value_new_bool(true);
+/// // Use the value...
+/// qk_value_free(value);
+/// ```
+#[unsafe(no_mangle)]
+pub extern "C" fn qk_value_new_bool(val: bool) -> *mut Value {
+    let value = Value::Uint {
+        raw: BigUint::from(val),
+        ty: Type::Bool,
+    };
+    Box::into_raw(Box::new(value))
+}
+
+/// @ingroup QkClassicalExpressions
 /// Construct a new unsigned integer value from a ``uint64_t``.
 ///
 /// To construct a value that does not fit in ``uint64_t``, use `qk_value_new_biguint`.
@@ -1485,6 +1507,91 @@ pub unsafe extern "C" fn qk_stretch_name(stretch: *const Stretch) -> *mut c_char
     // SAFETY: Per documentation, the pointer is non-null and aligned.
     let stretch = unsafe { &*stretch };
     util::cstring_from_utf8_lossy(&stretch.name).into_raw()
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a variable expression node.
+///
+/// The expression stores its own copy of ``var``.
+///
+/// @param var A pointer to the variable.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Example
+/// ```c
+/// QkExprTypeInfo uint8 = {QkExprType_Uint, 8};
+/// QkVar *var = qk_var_new("a", uint8);
+/// QkExprNode *expr = qk_expr_from_var(var);
+/// // Use the expression...
+/// qk_expr_free(expr);
+/// qk_var_free(var);
+/// ```
+///
+/// # Safety
+///
+/// Behavior is undefined if ``var`` is not a valid, non-null pointer to a `QkVar`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_var(var: *const Var) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let var = unsafe { &*var };
+    Box::into_raw(Box::new(Expr::Var(var.clone())))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a stretch expression node.
+///
+/// The expression stores its own copy of ``stretch``.
+///
+/// @param stretch A pointer to the stretch.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``stretch`` is not a valid, non-null pointer to a `QkStretch`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_stretch(stretch: *const Stretch) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let stretch = unsafe { &*stretch };
+    Box::into_raw(Box::new(Expr::Stretch(stretch.clone())))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Construct a value expression node.
+///
+/// The expression stores its own copy of ``value``.
+///
+/// @param value A pointer to the value.
+///
+/// @return The new expression node. Caller owns the return value.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``value`` is not a valid, non-null pointer to a `QkValue`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_from_value(value: *const Value) -> *mut Expr {
+    // SAFETY: Per documentation, the pointer is non-null and aligned.
+    let value = unsafe { &*value };
+    Box::into_raw(Box::new(Expr::Value(value.clone())))
+}
+
+/// @ingroup QkClassicalExpressions
+/// Free an expression tree, including all of its sub-expressions.
+///
+/// @param expr A pointer to the expression to free. If ``NULL``, this function does nothing.
+///
+/// # Safety
+///
+/// Behavior is undefined if ``expr`` is not either null or a valid pointer to a `QkExprNode`
+/// owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qk_expr_free(expr: *mut Expr) {
+    if expr.is_null() {
+        return;
+    }
+    // SAFETY: Per documentation, `expr` is a valid owned expression.
+    drop(unsafe { Box::from_raw(expr) });
 }
 
 //////////////////////////////////////////////////////////////////
