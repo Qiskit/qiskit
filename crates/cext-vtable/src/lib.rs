@@ -636,6 +636,11 @@ mod classical_expr {
             export_fn!(qk_expr_free),
             export_fn!(qk_expr_from_classical_bit),
             export_fn!(qk_expr_from_classical_register),
+            export_fn!(qk_expr_new_unary),
+            export_fn!(qk_expr_new_binary),
+            export_fn!(qk_expr_new_cast),
+            export_fn!(qk_expr_new_index),
+            export_fn!(qk_expr_copy),
         ]
     });
 }
