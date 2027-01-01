@@ -634,6 +634,8 @@ mod classical_expr {
             export_fn!(qk_expr_from_stretch),
             export_fn!(qk_expr_from_value),
             export_fn!(qk_expr_free),
+            export_fn!(qk_expr_from_classical_bit),
+            export_fn!(qk_expr_from_classical_register),
         ]
     });
 }
