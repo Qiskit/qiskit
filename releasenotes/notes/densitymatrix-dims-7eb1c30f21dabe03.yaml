@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fixed :meth:`~qiskit.quantum_info.DensityMatrix.to_statevector` so that
+    the returned statevector retains the original subsystem dimensions.

@@ -850,7 +850,7 @@ class DensityMatrix(QuantumState, TolerancesMixin):
             raise QiskitError("Density matrix is not a pure state")
 
         psi = evecs[:, np.argmax(evals)]  # eigenvectors returned in columns.
-        return Statevector(psi)
+        return Statevector(psi, dims=self.dims())
 
     def partial_transpose(self, qargs: list[int]) -> DensityMatrix:
         """Return partially transposed density matrix.
