@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.Clifford.from_matrix` and :meth:`.Clifford.from_operator` incorrectly
+    accepting some non-Clifford matrices, such as that of ``RYGate(1e-3)``. This also fixes
+    the construction of a :class:`.Clifford` from such gates, and the
+    :class:`.CollectCliffords` pass with ``matrix_based=True``, which could replace
+    small rotations with an incorrect Clifford.
+    See `#17976 <https://github.com/Qiskit/qiskit/issues/17976>`__.

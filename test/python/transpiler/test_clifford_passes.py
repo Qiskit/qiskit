@@ -831,6 +831,19 @@ class TestCliffordPasses(QiskitTestCase):
         qct = PassManager(CollectCliffords(matrix_based=True)).run(qc)
         self.assertEqual(qct.count_ops()["clifford"], 1)
 
+    def test_collect_cliffords_matrix_based_skips_small_non_clifford_rotations(self):
+        """Test CollectCliffords(matrix_based=True) does not collapse small non-Clifford rotations.
+        See https://github.com/Qiskit/qiskit/issues/17976"""
+        for gate in (RYGate(1e-3), RXGate(1e-3)):
+            qc = QuantumCircuit(1)
+            for _ in range(10):
+                qc.append(gate, [0])
+
+            qct = PassManager([CollectCliffords(matrix_based=True)]).run(qc)
+            self.assertNotIn("clifford", qct.count_ops())
+            self.assertEqual(qct.count_ops().get(gate.name), 10)
+            self.assertEqual(qct, qc)
+
     def test_plugin_unfortunate_name(self):
         """Test the synthesis is not triggered for a custom gate with the same name."""
         intruder = QuantumCircuit(2, name="clifford")

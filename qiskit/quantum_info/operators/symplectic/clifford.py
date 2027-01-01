@@ -950,8 +950,10 @@ class Clifford(BaseOperator, AdjointMixin, Operation):
         decimals = 6
 
         def find_one_index(x):
-            indices = np.where(np.round(np.abs(x), decimals=decimals) == 1)
-            return indices[0][0] if len(indices[0]) == 1 else None
+            # Exactly one entry of magnitude 1, and all others 0
+            rounded = np.round(np.abs(x), decimals=decimals)
+            indices = np.flatnonzero(rounded)
+            return indices[0] if len(indices) == 1 and rounded[indices[0]] == 1 else None
 
         def bitvector(n, num_bits):
             return np.array([int(digit) for digit in format(n, f"0{num_bits}b")], dtype=bool)[::-1]
