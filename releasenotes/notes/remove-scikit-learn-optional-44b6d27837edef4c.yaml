@@ -1,0 +1,5 @@
+---
+upgrade_misc:
+  - |
+    The ``optionals-functional`` and ``optionals-all`` dependency groups no longer install
+    `scikit-learn <https://pypi.org/project/scikit-learn/>`__, because no part of Qiskit uses it.
