@@ -13,7 +13,7 @@
 use std::convert::Infallible;
 use std::time::Instant;
 
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use qiskit_util::{IndexMap, IndexSet};
 use rand::prelude::*;
 use rand::rngs::SysRng;
@@ -638,12 +638,12 @@ fn map_free_qubits(
         if err.is_nan() { 0.0 } else { err }
     };
 
+    let used_physical = partial_layout.values().copied().collect::<HashSet<_>>();
+    // Keep the free qubits in index order, so the stable sort breaks ties deterministically.
     let mut free_physical = (0..num_physical_qubits)
         .map(|qubit| PhysicalQubit::new(qubit as u32))
-        .collect::<IndexSet<_>>();
-    partial_layout.values().for_each(|phys| {
-        free_physical.swap_remove(phys);
-    });
+        .filter(|qubit| !used_physical.contains(qubit))
+        .collect::<Vec<_>>();
     free_physical.par_sort_by(|a, b| {
         let score_a = normalize(avg_error_map.error_map.get(&[*a, *a]));
         let score_b = normalize(avg_error_map.error_map.get(&[*b, *b]));
