@@ -1085,6 +1085,49 @@ class TestCliffordOperators(QiskitTestCase):
             matrix_equal(Clifford(gate).to_matrix(), gate.to_matrix(), ignore_phase=True)
         )
 
+    @combine(
+        gate=[
+            RXGate(1e-3),
+            RYGate(1e-3),
+            RZGate(1e-3),
+            RXGate(np.pi / 2 + 1e-3),
+            RYGate(np.pi / 2 + 1e-3),
+            RXXGate(1e-3),
+            RYYGate(1e-3),
+            RZXGate(1e-3),
+            CRYGate(1e-3),
+        ]
+    )
+    def test_from_small_non_clifford_rotations(self, gate):
+        """Test that small non-Clifford rotations are rejected.
+        See https://github.com/Qiskit/qiskit/issues/17976"""
+        with self.assertRaises(QiskitError):
+            Clifford.from_matrix(gate.to_matrix())
+        with self.assertRaises(QiskitError):
+            Clifford.from_operator(Operator(gate))
+        with self.assertRaises(QiskitError):
+            Clifford(gate)
+
+    @combine(gate_cls=[RXGate, RYGate, RZGate])
+    def test_from_matrix_tolerance_boundary(self, gate_cls):
+        """Test the 6-decimal tolerance boundary across single-qubit rotations."""
+        with self.assertRaises(QiskitError):
+            Clifford.from_matrix(gate_cls(1e-6).to_matrix())
+
+        actual = Clifford.from_matrix(gate_cls(1e-7).to_matrix())
+        self.assertEqual(actual, Clifford(np.eye(2)))
+
+    def test_from_matrix_perturbed_clifford(self):
+        """Test perturbed Clifford matrices within tolerance still convert."""
+        rng = np.random.default_rng(17976)
+        for num_qubits in (1, 2, 3):
+            expected = random_clifford(num_qubits, seed=100 + num_qubits)
+            mat = expected.to_matrix()
+            noise = rng.normal(scale=1e-8, size=mat.shape) + 1j * rng.normal(
+                scale=1e-8, size=mat.shape
+            )
+            self.assertEqual(Clifford.from_matrix(mat + noise), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
