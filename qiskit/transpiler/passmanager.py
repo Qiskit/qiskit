@@ -415,7 +415,13 @@ class StagedPassManager(PassManager):
         property_set: dict[str, object] | None = None,
     ) -> _CircuitsT:
         self._update_passmanager()
-        return super().run(circuits, output_name, callback, num_processes=num_processes)
+        return super().run(
+            circuits,
+            output_name,
+            callback,
+            num_processes=num_processes,
+            property_set=property_set,
+        )
 
     def to_flow_controller(self) -> FlowControllerLinear:
         self._update_passmanager()

@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.StagedPassManager.run` dropping its ``property_set`` argument.
+    Passes in the stages now see the initial property set, matching
+    :meth:`.PassManager.run`.
+    See `#17848 <https://github.com/Qiskit/qiskit/issues/17848>`__.
