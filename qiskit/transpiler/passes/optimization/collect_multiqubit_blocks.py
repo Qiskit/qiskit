@@ -143,9 +143,9 @@ class CollectMultiQBlocks(AnalysisPass):
 
             # check if the node is a gate and if it is parameterized
             if (
-                getattr(nd.op, "_condition", None) is not None
+                not isinstance(nd.op, Gate)
+                or getattr(nd.op, "_condition", None) is not None
                 or nd.op.is_parameterized()
-                or not isinstance(nd.op, Gate)
             ):
                 can_process = False
 

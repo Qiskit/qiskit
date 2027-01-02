@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed an error in :class:`~.CollectMultiQBlocks` when a circuit contains a
+    :class:`~.Clifford` operation, including one created by :class:`~.CollectCliffords`.
+    Clifford operations are now treated as block boundaries.
