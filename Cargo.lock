@@ -1099,9 +1099,9 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "indexmap"
-version = "2.14.2"
+version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
+checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
@@ -1145,9 +1145,9 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -2031,9 +2031,7 @@ dependencies = [
 name = "qiskit-accelerate"
 version = "2.7.0-dev"
 dependencies = [
- "approx",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
  "nalgebra 0.35.0",
  "ndarray",
  "num-bigint",
@@ -2071,7 +2069,7 @@ dependencies = [
  "anyhow",
  "cbindgen",
  "clap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "qiskit-bindgen",
  "qiskit-cext-vtable",
  "qiskit-util",
@@ -2126,7 +2124,7 @@ dependencies = [
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
  "indexmap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "lexical-core",
  "lexical-write-float",
  "nalgebra 0.35.0",
@@ -2158,7 +2156,7 @@ version = "2.7.0-dev"
 dependencies = [
  "approx",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nalgebra 0.35.0",
  "ndarray",
  "num-complex",
@@ -2186,7 +2184,7 @@ dependencies = [
  "dyn-clone",
  "fixedbitset 0.5.9",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "mem_dbg",
  "petgraph 0.8.3",
  "pyo3",
@@ -2340,7 +2338,7 @@ dependencies = [
  "fixedbitset 0.5.9",
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nalgebra 0.35.0",
  "ndarray",
  "ndarray-einsum",
@@ -2367,7 +2365,7 @@ dependencies = [
  "faer",
  "fixedbitset 0.5.9",
  "hashbrown 0.17.1",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nalgebra 0.35.0",
  "ndarray",
  "num-complex",
@@ -2401,7 +2399,7 @@ dependencies = [
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
  "indexmap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "nalgebra 0.35.0",
  "ndarray",
  "num-complex",
@@ -2552,9 +2550,9 @@ dependencies = [
 
 [[package]]
 name = "rand_philox"
-version = "0.2.2"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c320ebe803f035edeb8355eaf8972981a18d7e3e78e33e06f96dca314be53f6e"
+checksum = "40f0284a5fd75d32a9d90a99e07b99551b62232bb5e9f0743fe07cae9ba8ff14"
 dependencies = [
  "rand_core 0.10.1",
 ]
@@ -2913,9 +2911,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "stable_deref_trait"

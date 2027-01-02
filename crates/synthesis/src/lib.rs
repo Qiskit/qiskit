@@ -17,12 +17,12 @@ mod diagonal;
 pub mod discrete_basis;
 pub mod euler_one_qubit_decomposer;
 pub mod evolution;
+pub mod isometry;
 pub mod linalg;
 pub mod linear;
 #[cfg(feature = "py")]
 pub mod linear_phase;
 pub mod matrix;
-#[cfg(feature = "py")]
 mod mcg_up_to_diagonal;
 mod multi_controlled;
 pub mod pauli_evolution;
@@ -34,7 +34,6 @@ mod qft;
 pub mod qsd;
 pub mod ross_selinger;
 pub mod two_qubit_decompose;
-#[cfg(feature = "py")]
 mod uc_gate;
 mod ucrz;
 mod utils;

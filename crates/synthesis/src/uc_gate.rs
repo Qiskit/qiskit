@@ -12,7 +12,9 @@
 
 use approx::abs_diff_eq;
 use num_complex::{Complex64, ComplexFloat};
+#[cfg(feature = "py")]
 use pyo3::Python;
+#[cfg(feature = "py")]
 use pyo3::prelude::*;
 
 use std::collections::BTreeSet;
@@ -20,8 +22,12 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use crate::diagonal::diagonal_gate_circuit;
 use crate::utils::append_with_qubit_map;
-use nalgebra::{Matrix2, MatrixView2, Vector2};
+#[cfg(feature = "py")]
+use nalgebra::MatrixView2;
+use nalgebra::{Matrix2, Vector2};
+#[cfg(feature = "py")]
 use numpy::PyReadonlyArray2;
+#[cfg(feature = "py")]
 use pyo3::exceptions::PyValueError;
 use qiskit_circuit::Qubit;
 use qiskit_circuit::circuit_data::{CircuitData, CircuitDataError};
@@ -302,6 +308,7 @@ pub(crate) fn dec_ucg_inner(
 /// Python-exposed entry point for decomposing a uniformly controlled one-qubit gate
 /// (`UCGate`). See [`dec_ucg_inner`] for the algorithm; this wrapper only converts the
 /// input matrices from NumPy and the output circuit to a `QuantumCircuit`.
+#[cfg(feature = "py")]
 #[pyfunction]
 pub fn dec_ucg(
     py: Python,
@@ -512,6 +519,7 @@ fn dec_ucg_help(single_qubit_gates: &mut [Matrix2<Complex64>], num_qubits: u32) 
     diag
 }
 
+#[cfg(feature = "py")]
 #[pymodule(submodule, module = "qiskit._accelerate.synthesis")]
 pub mod uc_gate {
     #[pymodule_export]
@@ -524,17 +532,12 @@ mod test {
     use super::dec_ucg_inner;
     use super::expand_diagonal;
     use super::simplify;
+    use crate::utils::random_complex;
     use approx::abs_diff_eq;
     use nalgebra::Matrix2;
     use num_complex::Complex64;
     use rand::prelude::*;
-    use rand_distr::StandardNormal;
     use rand_pcg::Pcg64Mcg;
-
-    #[inline(always)]
-    fn random_complex(rng: &mut Pcg64Mcg) -> Complex64 {
-        Complex64::new(rng.sample(StandardNormal), rng.sample(StandardNormal))
-    }
 
     fn check_eig(mat: Matrix2<Complex64>) {
         let (eigvals, eigenvectors) = compute_2x2_eig(mat);
