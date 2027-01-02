@@ -210,7 +210,8 @@ def concurrence(state: Statevector | DensityMatrix) -> float:
             raise QiskitError("Input is not a bipartite quantum state.")
         qargs = [0] if dims[0] > dims[1] else [1]
         rho = partial_trace(state, qargs)
-        return float(np.sqrt(2 * (1 - np.real(purity(rho)))))
+        # Rounding can put the purity of a product state's reduced state just above 1
+        return float(np.sqrt(np.maximum(2 * (1 - np.real(purity(rho))), 0.0)))
     # If input is a density matrix it must be a 2-qubit state
     if state.dim != 4:
         raise QiskitError("Input density matrix must be a 2-qubit state.")
