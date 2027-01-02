@@ -74,9 +74,10 @@ visualization = [
     "seaborn >= 0.9.0",
     "sympy>=1.3",
 ]
-crosstalk-pass = [
-    "z3-solver >= 4.7",
-]
+# Remove `crosstalk-pass` in Qiskit 3.0.  It is a leftover from the `CrosstalkAdaptiveSchedule` pass,
+# which was removed in Qiskit 1.0, and is kept empty so that `pip install qiskit[crosstalk-pass]` still
+# resolves.
+crosstalk-pass = []
 csp-layout-pass = [
     "python-constraint >= 1.4",
 ]
@@ -86,7 +87,7 @@ qpy-compat = [
 # This will make the resolution work for installers from PyPI, but `pip install .[all]` will be
 # unreliable because `qiskit` will resolve to the PyPI version, so local changes in the
 # optionals won't be reflected.
-all = ["qiskit[qasm3-import,visualization,crosstalk-pass,csp-layout-pass,qpy-compat]"]
+all = ["qiskit[qasm3-import,visualization,csp-layout-pass,qpy-compat]"]
 
 [project.urls]
 Homepage = "https://www.ibm.com/quantum/qiskit"
