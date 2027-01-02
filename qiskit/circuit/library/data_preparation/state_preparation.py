@@ -81,6 +81,7 @@ class StatePreparation(Gate):
 
         """
         self._params_arg = params
+        self._normalize = normalize
         self._inverse = inverse
         self._name = "state_preparation_dg" if self._inverse else "state_preparation"
 
@@ -209,7 +210,11 @@ class StatePreparation(Gate):
 
         num_qubits = self.num_qubits if self._from_int else None
         return StatePreparation(
-            self._params_arg, num_qubits=num_qubits, inverse=not self._inverse, label=label
+            self._params_arg,
+            num_qubits=num_qubits,
+            inverse=not self._inverse,
+            label=label,
+            normalize=self._normalize,
         )
 
     def broadcast_arguments(self, qargs, cargs):

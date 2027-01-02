@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed :meth:`.StatePreparation.inverse` raising a ``QiskitError`` for a
+    gate created with ``normalize=True`` from an unnormalized input vector.
+    The ``normalize`` flag is now stored and passed on when the inverse gate
+    is constructed. See
+    `#17844 <https://github.com/Qiskit/qiskit/issues/17844>`__.
