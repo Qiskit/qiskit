@@ -165,6 +165,79 @@ class TestUnrollForLoops(QiskitTestCase):
 
         self.assertEqual(result, qc)
 
+    def test_skip_break_in_switch(self):
+        """Unrolling should not rebind a break nested inside a switch."""
+        qc = QuantumCircuit(1, 1)
+        once = range(1)
+
+        with qc.for_loop(once):
+            with qc.for_loop(once):
+                with qc.switch(qc.clbits[0]) as case:
+                    with case(0):
+                        qc.id(0)
+                        qc.break_loop()
+            qc.x(0)
+
+        passmanager = PassManager()
+        passmanager.append(UnrollForLoops(max_target_depth=1))
+        result = passmanager.run(qc)
+
+        self.assertEqual(result, qc)
+
+    def test_skip_continue_in_switch(self):
+        """Unrolling should not rebind a continue nested inside a switch."""
+        qc = QuantumCircuit(1, 1)
+        once = range(1)
+
+        with qc.for_loop(once):
+            with qc.for_loop(once):
+                with qc.switch(qc.clbits[0]) as case:
+                    with case(0):
+                        qc.id(0)
+                        qc.continue_loop()
+            qc.x(0)
+
+        passmanager = PassManager()
+        passmanager.append(UnrollForLoops(max_target_depth=1))
+        result = passmanager.run(qc)
+
+        self.assertEqual(result, qc)
+
+    def test_skip_jump_in_nested_block(self):
+        """Unrolling should not be done when a nested block jumps out of the loop."""
+        for jump in ("break_loop", "continue_loop"):
+            jump_body = QuantumCircuit(1, 1)
+            getattr(jump_body, jump)()
+
+            switch_body = QuantumCircuit(1, 1)
+            switch_body.switch(switch_body.clbits[0], [(0, jump_body)], [0], [0])
+            box_body = QuantumCircuit(1, 1)
+            box_body.box(jump_body, [0], [0])
+            if_body = QuantumCircuit(1, 1)
+            if_body.if_test((if_body.clbits[0], True), box_body, [0], [0])
+
+            for name, body in (("switch", switch_body), ("box", box_body), ("if", if_body)):
+                with self.subTest(jump=jump, block=name):
+                    circuit = QuantumCircuit(1, 1)
+                    circuit.for_loop(range(2), None, body, [0], [0])
+                    self.assertEqual(UnrollForLoops()(circuit), circuit)
+
+    def test_unroll_with_jump_in_inner_loop(self):
+        """Unrolling should be done when the jump only acts on an inner loop."""
+        jump_body = QuantumCircuit(1, 1)
+        jump_body.x(0)
+        jump_body.break_loop()
+        body = QuantumCircuit(1, 1)
+        body.while_loop((body.clbits[0], True), jump_body, [0], [0])
+        circuit = QuantumCircuit(1, 1)
+        circuit.for_loop(range(2), None, body, [0], [0])
+
+        expected = QuantumCircuit(1, 1)
+        for _ in range(2):
+            expected.compose(body, inplace=True)
+
+        self.assertEqual(UnrollForLoops()(circuit), expected)
+
     def test_max_target_depth(self):
         """Unrolling should not be done when results over `max_target_depth`"""
 
