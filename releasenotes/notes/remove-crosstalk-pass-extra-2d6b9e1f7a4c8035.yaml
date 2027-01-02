@@ -1,0 +1,6 @@
+---
+upgrade_misc:
+  - |
+    The ``crosstalk-pass`` extra has been removed, and the ``all`` extra no longer installs
+    `z3-solver <https://pypi.org/project/z3-solver/>`__. The extra was named after a pass that was
+    removed in Qiskit 1.0.
