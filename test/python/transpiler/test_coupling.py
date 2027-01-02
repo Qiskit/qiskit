@@ -93,6 +93,23 @@ class CouplingTest(QiskitTestCase):
         graph.add_physical_qubit(1)
         self.assertEqual(0.0, graph.distance(0, 0))
 
+    def test_distance_out_of_bounds(self):
+        """Test distance rejects negative and out-of-range physical qubits."""
+        coupling = CouplingMap.from_line(3)
+        for q1, q2 in [(-1, 0), (0, -1), (3, 0), (0, 3)]:
+            with self.assertRaises(CouplingError):
+                coupling.distance(q1, q2)
+
+    def test_shortest_undirected_path_same_qubit(self):
+        """Test shortest undirected path from a qubit to itself."""
+        coupling = CouplingMap.from_line(3)
+        self.assertEqual([1], coupling.shortest_undirected_path(1, 1))
+        self.assertEqual([0, 1, 2], coupling.shortest_undirected_path(0, 2))
+        with self.assertRaises(CouplingError):
+            coupling.shortest_undirected_path(3, 3)
+        with self.assertRaises(CouplingError):
+            coupling.shortest_undirected_path(-1, -1)
+
     def test_init_with_couplinglist(self):
         coupling_list = [[0, 1], [1, 2]]
         coupling = CouplingMap(coupling_list)
@@ -521,6 +538,17 @@ class CouplingTest(QiskitTestCase):
 
         # additional test for comparison to a non-CouplingMap object
         self.assertNotEqual(coupling0, 1)
+
+        # coupling map with an extra isolated qubit is not equal
+        coupling_with_isolated = CouplingMap([(0, 1), (0, 2), (2, 3)])
+        coupling_with_isolated.add_physical_qubit(4)
+        self.assertNotEqual(coupling0, coupling_with_isolated)
+
+        # empty coupling map is not equal to one with an isolated qubit
+        empty = CouplingMap()
+        single_qubit = CouplingMap()
+        single_qubit.add_physical_qubit(0)
+        self.assertNotEqual(empty, single_qubit)
 
     def test_ignores_self_coupling(self):
         edges = [(0, 1), (1, 1), (1, 2), (2, 3)]
