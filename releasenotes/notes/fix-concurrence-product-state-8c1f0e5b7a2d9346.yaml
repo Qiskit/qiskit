@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Fixed :func:`.concurrence` returning NaN for some product states given as a
+    :class:`.Statevector`. Rounding could make the purity of the reduced state slightly larger
+    than 1, which led to the square root of a negative number. The function now returns 0 for
+    these states. See `#17982 <https://github.com/Qiskit/qiskit/issues/17982>`__.
