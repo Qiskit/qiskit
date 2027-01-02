@@ -13,6 +13,7 @@
 """Test synthesis algorithms for multi-controlled gates."""
 
 import unittest
+
 from test import QiskitTestCase, combine
 
 import numpy as np
@@ -62,6 +63,8 @@ from qiskit.synthesis.multi_controlled import (
     synth_mcx_1_dirty_kg24,
     synth_mcx_2_clean_kg24,
     synth_mcx_2_dirty_kg24,
+    synth_mcx_1_clean_nzs24,
+    synth_mcx_1_dirty_nzs24,
     synth_mcx_gray_code,
     synth_mcx_n_clean_m15,
     synth_mcx_n_dirty_i15,
@@ -318,6 +321,26 @@ class TestMCSynthesisCorrectness(QiskitTestCase):
     def test_mcx_2_dirty_kg24(self, num_ctrl_qubits: int):
         """Test synth_mcx_2_dirty_kg24 by comparing synthesized and expected matrices."""
         synthesized_circuit = synth_mcx_2_dirty_kg24(num_ctrl_qubits)
+        self.assertSynthesisCorrect(
+            XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=False
+        )
+
+    @data(0, 1, 2, 3, 4, 5, 6, 7, 8)
+    def test_mcx_1_clean_nzs24(self, num_ctrl_qubits: int):
+        """
+        Test synth_mcx_1_clean_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8.
+        """
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        self.assertSynthesisCorrect(
+            XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=True
+        )
+
+    @data(0, 1, 2, 3, 4, 5, 6, 7, 8)
+    def test_mcx_1_dirty_nzs24(self, num_ctrl_qubits: int):
+        """
+        Test synth_mcx_1_dirty_nzs24 by comparing synthesized and expected matrices for num_ctrl_qubits <= 8.
+        """
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
         self.assertSynthesisCorrect(
             XGate(), num_ctrl_qubits, synthesized_circuit, clean_ancillas=False
         )
@@ -666,6 +689,42 @@ class TestMCSynthesisCounts(QiskitTestCase):
         # decomposition
         self.assertEqual(cx_count, 12 * num_ctrl_qubits - 18)
         self.assertEqual(t_count, 16 * num_ctrl_qubits - 26)
+
+    @data(3, 5, 10, 15)
+    def test_mcx_1_clean_nzs24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_clean_nzs24 bound on CX count and T count."""
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        # Based on empirically found upper bounds
+        if num_ctrl_qubits > 3:
+            expected_t_count = 13 * num_ctrl_qubits - 4
+        else:
+            default_ops = self.pm_cliff_t.run(synth_mcx_n_clean_m15(num_ctrl_qubits)).count_ops()
+            expected_t_count = default_ops["t"] + default_ops["tdg"]
+        self.assertLessEqual(cx_count, 11 * num_ctrl_qubits - 2)
+        self.assertLessEqual(t_count, expected_t_count)
+
+    @data(3, 5, 10, 15)
+    def test_mcx_1_dirty_nzs24_counts(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_dirty_nzs24 bound on CX count and T count."""
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm_cliff_t.run(synthesized_circuit)
+        count_ops = transpiled_circuit.count_ops()
+
+        cx_count = count_ops["cx"]
+        t_count = count_ops["t"] + count_ops["tdg"]
+        # Based on empirically found upper bounds
+        if num_ctrl_qubits > 3:
+            expected_t_count = 26 * num_ctrl_qubits - 48
+        else:
+            default_ops = self.pm_cliff_t.run(synth_mcx_n_dirty_m15(num_ctrl_qubits)).count_ops()
+            expected_t_count = default_ops["t"] + default_ops["tdg"]
+        self.assertLessEqual(cx_count, 22 * num_ctrl_qubits - 40)
+        self.assertLessEqual(t_count, expected_t_count)
 
     def test_c3x_cx_count(self):
         """Test synth_c3x bound on CX count."""
@@ -1016,6 +1075,36 @@ class TestMCSynthesisDepth(QiskitTestCase):
         expected = {5: 118, 10: 186, 25: 334}
         if num_ctrl_qubits in expected:
             self.assertLessEqual(depth, expected[num_ctrl_qubits])
+
+    @data(5, 10, 25)
+    def test_synth_mcx_1_clean_nzs24_depth(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_clean_nzs24 circuit depth bound.
+
+        This is a regression guard against depth blowup, not a check of the algorithm's asymptotic complexity.
+
+        Based on empirical upper bound (Rust, after transpilation with optimization_level=0)
+        """
+        synthesized_circuit = synth_mcx_1_clean_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm.run(synthesized_circuit)
+        depth = transpiled_circuit.depth()  # General depth (all gates)
+
+        # Based on empirically found upper bound
+        self.assertLessEqual(depth, 93 * np.log2(num_ctrl_qubits) - 98)
+
+    @data(5, 10, 25)
+    def test_synth_mcx_1_dirty_nzs24_depth(self, num_ctrl_qubits: int):
+        """Test synth_mcx_1_dirty_nzs24 circuit depth bound.
+
+        This is a regression guard against depth blowup, not a check of the algorithm's asymptotic complexity.
+
+        Based on empirical upper bound (Rust, after transpilation with optimization_level=0)
+        """
+        synthesized_circuit = synth_mcx_1_dirty_nzs24(num_ctrl_qubits)
+        transpiled_circuit = self.pm.run(synthesized_circuit)
+        depth = transpiled_circuit.depth()  # General depth (all gates)
+
+        # Based on empirically found upper bound
+        self.assertLessEqual(depth, 186 * np.log2(num_ctrl_qubits) - 286)
 
 
 if __name__ == "__main__":

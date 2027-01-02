@@ -928,6 +928,368 @@ pub fn synth_mcx_2_kg24(num_controls: usize, clean: bool) -> Result<CircuitData,
         Ok(circuit)
     }
 }
+/// Synthesize a multi-controlled X-Gate with `k > 4` controls in `O(\log k)` depth, `O(k)` size, and with a single clean or dirty ancilla.
+/// The depth roughly doubles when the ancilla is dirty.
+///
+/// For `k = 3,4` the function calls `synth_mcx_n_clean_m15` if `clean=true` and `synth_mcx_n_dirty_m15` else.
+/// For `k = 1,2` the function falls back to explicit mcx synthesis `synth_mcx_explicit`.
+///
+/// The construction is described in theorem 1 and corollary 3 in [1].
+///
+/// # Arguments
+/// - num_controls: the number of control qubits.
+/// - clean: if `true`, the ancilla is clean; if `false`, the ancilla is dirty.
+///
+/// # References
+/// 1. Nie, Zi, and Sun, *Quantum circuit for multi-qubit Toffoli gate with optimal resource*, [arXiv:2402.05053](https://arxiv.org/abs/2402.05053)
+#[cfg(feature = "py")]
+pub fn synth_mcx_1_nzs24(
+    num_controls: usize,
+    clean: bool,
+) -> Result<CircuitData, CircuitDataError> {
+    /// helper struct to build base case gates once and reuse them throughout the recursion
+    /// relative phase gates are used where phases cancel (this deviates from the original paper)
+    struct BaseCaseSynths {
+        rc4x_2d: CircuitData, // C4X up to a relative phase with 2 dirty helpers, qubits `[c0, c1, c2, c3, target, h1, h2]`
+        c3x_1d: CircuitData,  // Exact C3X with 1 dirty helper, qubits `[c0, c1, c2, target, h]`
+        c4x_1d: CircuitData,  // Exact C4X with 1 dirty helper, qubits `[c0, c1, c2, c3, target, h]`
+        rc3x: CircuitData,
+        rc3x_inv: CircuitData,
+        rccx: CircuitData,
+        rccx_inv: CircuitData,
+    }
+
+    impl BaseCaseSynths {
+        fn new() -> Result<Self, CircuitDataError> {
+            Ok(Self {
+                rc4x_2d: synth_mcx_n_dirty_i15(4, true, false)?,
+                c3x_1d: synth_mcx_n_dirty_m15(3)?,
+                c4x_1d: synth_mcx_n_dirty_m15(4)?,
+                rc3x: rc3x(),
+                rc3x_inv: rc3x().inverse()?,
+                rccx: rccx(),
+                rccx_inv: rccx(), // rccx is self-inverse
+            })
+        }
+
+        fn steps_len(&self, n: usize) -> usize {
+            match n {
+                0 | 1 => 1,
+                2 => self.rccx.data().len(),
+                3 => self.rc3x.data().len(),
+                4 => self.c4x_1d.data().len(),
+                _ => {
+                    let limit = n / 2 + 2;
+                    self.rc4x_2d.data().len()
+                        + 4
+                        + self.rc3x.data().len()
+                        + self.steps_len(limit - 4)
+                        + self.steps_len(n - limit)
+                }
+            }
+        }
+    }
+
+    /// Number of instructions emitted by `synth_mcx_1_nzs24` for `k > 4` controls.
+    fn synth_mcx_1_nzs24_capacity(
+        base_case_synths: &BaseCaseSynths,
+        k: usize,
+        clean: bool,
+    ) -> usize {
+        let limit = k / 2 + 2;
+        let inner = 8
+            + base_case_synths.c3x_1d.data().len()
+            + 2 * (base_case_synths.steps_len(limit - 4) + base_case_synths.steps_len(k - limit));
+        (if clean { 1 } else { 2 }) * inner + 2 * base_case_synths.rc4x_2d.data().len()
+    }
+
+    /// The base case of the recursion - covering `k <= 4`
+    /// Relative phase gates can be used here because the circuit is symmetrical. All relative phases
+    /// introduced by this function with inverse=false are canceled by calls to it with inverse=true
+    fn base_case(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        inverse: bool,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        match controls.len() {
+            0 => circuit.x(target.0),
+            1 => circuit.cx(controls[0].0, target.0),
+            2 => {
+                let gate = if inverse {
+                    &base_case_synths.rccx_inv
+                } else {
+                    &base_case_synths.rccx
+                };
+                circuit.compose(gate, &[controls[0], controls[1], target], &[])
+            }
+            3 => {
+                let gate = if inverse {
+                    &base_case_synths.rc3x_inv
+                } else {
+                    &base_case_synths.rc3x
+                };
+                circuit.compose(gate, &[controls[0], controls[1], controls[2], target], &[])
+            }
+            4 => circuit.compose(
+                &base_case_synths.c4x_1d,
+                &[
+                    controls[0],
+                    controls[1],
+                    controls[2],
+                    controls[3],
+                    target,
+                    ancilla,
+                ],
+                &[],
+            ),
+            _ => unreachable!("base case called with more than 4 controls"),
+        }
+    }
+
+    /// step 1 and 5 of figure 3 in arXiv:2402.05053
+    ///
+    /// `c4x_2d` is only exact up to a relative phase. Callers must apply this function in pairs,
+    /// so that the second call cancels the phases of the first.
+    fn c4x_on_ancilla(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        circuit.compose(
+            &base_case_synths.rc4x_2d,
+            &[
+                controls[0],
+                controls[1],
+                controls[2],
+                controls[3],
+                ancilla,
+                controls[4], // at least 5 controls are guaranteed, as every call to this function is preceded by a base case branch when there are <= 4 controls
+                target,
+            ],
+            &[],
+        )?;
+        Ok(())
+    }
+
+    /// step 2 of figure 3 in arXiv:2402.05053
+    fn mcx_recursive_forward(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        limit: usize,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
+        }
+        c4x_mcx_rec_c3x(
+            circuit,
+            &controls[4..limit],
+            controls[1],
+            controls[0],
+            base_case_synths,
+        )?;
+        c4x_mcx_rec_c3x(
+            circuit,
+            &controls[limit..],
+            controls[3],
+            controls[2],
+            base_case_synths,
+        )?;
+        Ok(())
+    }
+
+    /// step 3 of figure 3 in arXiv:2402.05053
+    fn c3x_on_target(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        relative: bool,
+        inverse: bool,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        if relative {
+            if inverse {
+                circuit.compose(
+                    &base_case_synths.rc3x_inv,
+                    &[controls[0], controls[2], ancilla, target],
+                    &[],
+                )?
+            } else {
+                circuit.compose(
+                    &base_case_synths.rc3x,
+                    &[controls[0], controls[2], ancilla, target],
+                    &[],
+                )?
+            }
+        } else {
+            circuit.compose(
+                &base_case_synths.c3x_1d,
+                &[controls[0], controls[2], ancilla, target, controls[1]],
+                &[],
+            )?
+        };
+        Ok(())
+    }
+
+    /// step 4 of figure 3 in arXiv:2402.05053
+    fn mcx_recursive_backward(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        limit: usize,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        c3x_mcx_rec_c4x(
+            circuit,
+            &controls[limit..],
+            controls[3],
+            controls[2],
+            base_case_synths,
+        )?;
+        c3x_mcx_rec_c4x(
+            circuit,
+            &controls[4..limit],
+            controls[1],
+            controls[0],
+            base_case_synths,
+        )?;
+
+        for q in &controls[..4] {
+            circuit.x(q.0)?;
+        }
+        Ok(())
+    }
+
+    /// steps 1-3 of figure 3 in arXiv:2402.05053
+    fn c4x_mcx_rec_c3x(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        if controls.len() <= 4 {
+            return base_case(circuit, controls, ancilla, target, false, base_case_synths);
+        }
+
+        let limit = controls.len() / 2 + 2;
+        c4x_on_ancilla(circuit, controls, ancilla, target, base_case_synths)?;
+        mcx_recursive_forward(circuit, controls, limit, base_case_synths)?;
+        c3x_on_target(
+            circuit,
+            controls,
+            ancilla,
+            target,
+            true,
+            false,
+            base_case_synths,
+        )?;
+        Ok(())
+    }
+
+    /// steps 3-5 of figure 3 in arXiv:2402.05053
+    fn c3x_mcx_rec_c4x(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        target: Qubit,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        if controls.len() <= 4 {
+            return base_case(circuit, controls, ancilla, target, true, base_case_synths);
+        }
+
+        let limit = controls.len() / 2 + 2;
+        c3x_on_target(
+            circuit,
+            controls,
+            ancilla,
+            target,
+            true,
+            true,
+            base_case_synths,
+        )?;
+        mcx_recursive_backward(circuit, controls, limit, base_case_synths)?;
+        c4x_on_ancilla(circuit, controls, ancilla, target, base_case_synths)?;
+        Ok(())
+    }
+    /// steps 2-3 of figure 3 in arXiv:2402.05053 - when the ancilla is dirty, these are applied twice
+    fn mcx_rec_c3x_mcx_rec(
+        circuit: &mut CircuitData,
+        controls: &[Qubit],
+        ancilla: Qubit,
+        limit: usize,
+        target: Qubit,
+        base_case_synths: &BaseCaseSynths,
+    ) -> Result<(), CircuitDataError> {
+        mcx_recursive_forward(circuit, controls, limit, base_case_synths)?;
+        c3x_on_target(
+            circuit,
+            controls,
+            ancilla,
+            target,
+            false,
+            false,
+            base_case_synths,
+        )?;
+        mcx_recursive_backward(circuit, controls, limit, base_case_synths)?;
+        Ok(())
+    }
+
+    let k = num_controls as u32;
+
+    if k <= 4 {
+        return match k {
+            3 | 4 => {
+                if clean {
+                    synth_mcx_n_clean_m15(num_controls)
+                } else {
+                    synth_mcx_n_dirty_m15(num_controls)
+                }
+            }
+            _ => synth_mcx_explicit(num_controls),
+        };
+    }
+
+    let target = Qubit(k);
+    let ancilla = Qubit(k + 1);
+    let controls: Vec<Qubit> = (0..k).map(Qubit).collect();
+
+    let base_case_synths = BaseCaseSynths::new()?;
+
+    let capacity = synth_mcx_1_nzs24_capacity(&base_case_synths, num_controls, clean);
+    let mut circuit = CircuitData::with_capacity(k + 2, 0, capacity, Param::Float(0.0))?;
+
+    let limit = controls.len() / 2 + 2;
+    if !clean {
+        mcx_rec_c3x_mcx_rec(
+            &mut circuit,
+            &controls,
+            ancilla,
+            limit,
+            target,
+            &base_case_synths,
+        )?;
+    }
+    c4x_on_ancilla(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
+    mcx_rec_c3x_mcx_rec(
+        &mut circuit,
+        &controls,
+        ancilla,
+        limit,
+        target,
+        &base_case_synths,
+    )?;
+    c4x_on_ancilla(&mut circuit, &controls, ancilla, target, &base_case_synths)?;
+
+    debug_assert_eq!(circuit.data().len(), capacity);
+    Ok(circuit)
+}
 
 /// Synthesize a multi-controlled X gate with :math:`k` controls using no auxiliary qubits via the relation
 /// MCX = H · MCP(π) · H.
