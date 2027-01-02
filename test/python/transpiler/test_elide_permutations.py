@@ -20,6 +20,7 @@ from qiskit.circuit.library.generalized_gates import PermutationGate
 from qiskit.transpiler.passes.optimization.elide_permutations import ElidePermutations
 from qiskit.transpiler.passes.routing import StarPreRouting
 from qiskit.circuit.controlflow import IfElseOp
+from qiskit.converters import circuit_to_dag
 from qiskit.quantum_info import Operator
 from qiskit.transpiler.passmanager import PassManager
 from qiskit.transpiler.coupling import CouplingMap
@@ -147,6 +148,18 @@ class TestElidePermutations(QiskitTestCase):
 
         res = self.swap_pass(qc)
         self.assertEqual(res, expected)
+
+    def test_remove_box_after_swap(self):
+        """Check that the DAG releases the block when the box is removed."""
+        qc = QuantumCircuit(2)
+        qc.swap(0, 1)
+        with qc.box():
+            qc.x(0)
+
+        dag = self.swap_pass.run(circuit_to_dag(qc))
+        (box,) = dag.op_nodes()
+        dag.remove_op_node(box)
+        self.assertEqual(dag.num_blocks(), 0)
 
     def test_swap_if_else_block(self):
         """Test swap elision only happens outside control flow."""

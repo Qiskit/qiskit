@@ -4682,7 +4682,7 @@ impl DAGCircuit {
             .add_var_wires(target_dag.vars_stretches.vars().len())
             .expect("Duplicate vars not possible in a valid DAG");
         if blocks_mode == BlocksMode::Keep {
-            target_dag.blocks = self.blocks.clone();
+            target_dag.blocks = self.blocks.clone_without_references();
         }
         target_dag
     }

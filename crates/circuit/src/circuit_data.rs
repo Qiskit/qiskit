@@ -1685,7 +1685,7 @@ impl CircuitData {
             qubits: other.qubits.clone(),
             clbits: other.clbits.clone(),
             blocks: if blocks_mode == BlocksMode::Keep {
-                other.blocks.clone()
+                other.blocks.clone_without_references()
             } else {
                 Default::default()
             },
@@ -3550,8 +3550,34 @@ impl PyCircuitData {
 mod test {
     use super::*;
     use crate::dag_circuit::DAGCircuit;
-    use crate::operations::{ArrayType, PauliProductMeasurement, UnitaryGate};
+    use crate::operations::{
+        ArrayType, ControlFlowInstruction, PauliProductMeasurement, UnitaryGate,
+    };
     use nalgebra::{Matrix2, Matrix4};
+
+    #[test]
+    fn reverse_counts_block_reference_once() -> Result<(), CircuitDataError> {
+        let mut circuit = CircuitData::with_capacity(1, 0, 1, Param::Float(0.0))?;
+        let block = circuit.add_block(circuit.clone());
+        circuit.push_packed_operation(
+            ControlFlowInstruction {
+                control_flow: ControlFlow::Box {
+                    duration: None,
+                    annotations: vec![],
+                },
+                num_qubits: 1,
+                num_clbits: 0,
+            }
+            .into(),
+            Some(Parameters::Blocks(vec![block])),
+            &[Qubit(0)],
+            &[],
+        )?;
+
+        let mut reversed = circuit.reverse()?;
+        assert!(reversed.blocks.decrement(block).is_some());
+        Ok(())
+    }
 
     #[test]
     fn packed_pointer_types_behave() -> Result<(), CircuitDataError> {
