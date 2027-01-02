@@ -23,6 +23,7 @@ from qiskit.quantum_info import entropy
 from qiskit.quantum_info import concurrence
 from qiskit.quantum_info import entanglement_of_formation
 from qiskit.quantum_info import mutual_information
+from qiskit.quantum_info import random_statevector
 from qiskit.quantum_info.states import shannon_entropy
 from qiskit.quantum_info import negativity
 from test import QiskitTestCase
@@ -208,6 +209,21 @@ class TestStateMeasures(QiskitTestCase):
         self.assertAlmostEqual(concurrence(psi), 1)
         psi = Statevector(psi_ls, dims=(8, 2))
         self.assertAlmostEqual(concurrence(psi), 1)
+
+    def test_concurrence_product_statevector(self):
+        """Test concurrence is zero, not NaN, for product states"""
+        # The reduced purity of this state rounds to 1.0000000000000002
+        psi = Statevector([np.cos(np.pi / 6), np.sin(np.pi / 6), 0, 0])
+        self.assertAlmostEqual(concurrence(psi), 0)
+        self.assertAlmostEqual(concurrence(psi), concurrence(DensityMatrix(psi)))
+
+        for dims in [(2, 2), (2, 3), (4, 2)]:
+            for seed in range(20):
+                with self.subTest(dims=dims, seed=seed):
+                    psi0 = random_statevector(dims[0], seed=seed)
+                    psi1 = random_statevector(dims[1], seed=seed + 100)
+                    psi = Statevector(np.kron(psi1, psi0), dims=dims)
+                    self.assertAlmostEqual(concurrence(psi), 0, places=6)
 
     def test_concurrence_density_matrix(self):
         """Test concurrence function on density matrix inputs"""
