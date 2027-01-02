@@ -12,6 +12,7 @@
 
 """Optimize chains of single-qubit gates using Euler 1q decomposer"""
 
+import functools
 import logging
 import math
 
@@ -210,7 +211,6 @@ class Optimize1qGatesDecomposition(TransformationPass):
             or (math.isclose(new_error[0], 0) and not math.isclose(old_error[0], 0))
         )
 
-    @control_flow.trivial_recurse
     def run(self, dag):
         """Run the Optimize1qGatesDecomposition pass on `dag`.
 
@@ -220,12 +220,24 @@ class Optimize1qGatesDecomposition(TransformationPass):
         Returns:
             DAGCircuit: the optimized DAG.
         """
+        return self._run(dag, list(range(dag.num_qubits())))
+
+    def _run(self, dag, qubit_map):
+        # `qubit_map` gives the physical qubit of each qubit in `dag`, which can be a block.
+        for node in dag.control_flow_op_nodes():
+            inner_map = [qubit_map[dag.find_bit(q).index] for q in node.qargs]
+            new_op = control_flow.map_blocks(
+                functools.partial(self._run, qubit_map=inner_map), node.op
+            )
+            dag.substitute_node(node, new_op)
+
         optimize_1q_gates_decomposition.optimize_1q_gates_decomposition(
             dag,
             self._state,
             target=self._target,
             basis_gates=self._basis_gates,
             global_decomposers=self._global_decomposers,
+            qubit_map=qubit_map,
         )
         return dag
 

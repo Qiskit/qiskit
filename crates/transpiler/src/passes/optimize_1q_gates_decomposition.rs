@@ -402,13 +402,15 @@ fn process_run(
     target: Option<&Target>,
     basis_gates: Option<&HashSet<String>>,
     global_decomposers: Option<&Vec<String>>,
+    qubit_map: Option<&[PhysicalQubit]>,
 ) -> PyResult<Option<OneQubitGateSequence>> {
     let mut error = match target {
         Some(_) => 1.,
         None => raw_run.len() as f64,
     };
     let qubit: PhysicalQubit = if let NodeType::Operation(inst) = &dag[raw_run[0]] {
-        PhysicalQubit::new(dag.get_qargs(inst.qubits)[0].0)
+        let qubit = dag.get_qargs(inst.qubits)[0];
+        qubit_map.map_or(PhysicalQubit(qubit.0), |map| map[qubit.index()])
     } else {
         unreachable!("nodes in runs will always be op nodes")
     };
@@ -489,7 +491,7 @@ fn process_run(
 }
 
 #[pyfunction]
-#[pyo3(name = "optimize_1q_gates_decomposition", signature = (dag, state, *, target=None, basis_gates=None, global_decomposers=None))]
+#[pyo3(name = "optimize_1q_gates_decomposition", signature = (dag, state, *, target=None, basis_gates=None, global_decomposers=None, qubit_map=None))]
 pub fn py_run_optimize_1q_gates_decomposition(
     py: Python,
     dag: &mut PyDAGCircuit,
@@ -497,11 +499,19 @@ pub fn py_run_optimize_1q_gates_decomposition(
     target: Option<&Target>,
     basis_gates: Option<HashSet<String>>,
     global_decomposers: Option<Vec<String>>,
+    qubit_map: Option<Vec<PhysicalQubit>>,
 ) -> PyResult<()> {
     if getenv_use_multiple_threads() {
         let results = py.detach(|| {
             let dag_mut = dag.try_write()?;
-            parallel_analyze_runs(dag_mut, state, target, basis_gates, global_decomposers)
+            parallel_analyze_runs(
+                dag_mut,
+                state,
+                target,
+                basis_gates,
+                global_decomposers,
+                qubit_map.as_deref(),
+            )
         })?;
         let dag_mut = dag.try_write()?;
         apply_sequences(dag_mut, results.runs, results.sequences)?;
@@ -516,6 +526,7 @@ pub fn py_run_optimize_1q_gates_decomposition(
                 target,
                 basis_gates.as_ref(),
                 global_decomposers.as_ref(),
+                qubit_map.as_deref(),
             )?;
             if let Some(sequence) = sequence {
                 for gate in sequence.gates {
@@ -535,6 +546,7 @@ fn parallel_analyze_runs(
     target: Option<&Target>,
     basis_gates: Option<HashSet<String>>,
     global_decomposers: Option<Vec<String>>,
+    qubit_map: Option<&[PhysicalQubit]>,
 ) -> PyResult<AnalysisResults> {
     let runs: Vec<Vec<NodeIndex>> = dag.collect_1q_runs().unwrap().collect();
     let sequences = runs
@@ -547,6 +559,7 @@ fn parallel_analyze_runs(
                 target,
                 basis_gates.as_ref(),
                 global_decomposers.as_ref(),
+                qubit_map,
             )
         })
         .collect::<PyResult<Vec<_>>>()?;
@@ -579,7 +592,8 @@ pub fn run_optimize_1q_gates_decomposition(
     global_decomposers: Option<Vec<String>>,
 ) -> PyResult<()> {
     if getenv_use_multiple_threads() {
-        let results = parallel_analyze_runs(dag, state, target, basis_gates, global_decomposers)?;
+        let results =
+            parallel_analyze_runs(dag, state, target, basis_gates, global_decomposers, None)?;
         apply_sequences(dag, results.runs, results.sequences)?;
     } else {
         let runs: Vec<Vec<NodeIndex>> = dag.collect_1q_runs().unwrap().collect();
@@ -591,6 +605,7 @@ pub fn run_optimize_1q_gates_decomposition(
                 target,
                 basis_gates.as_ref(),
                 global_decomposers.as_ref(),
+                None,
             )?;
             if let Some(sequence) = sequence {
                 for gate in sequence.gates {
