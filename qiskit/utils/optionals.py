@@ -200,7 +200,7 @@ External Python Libraries
 .. py:data:: HAS_Z3
 
     `Z3 <https://github.com/Z3Prover/z3>`__ is a theorem prover, used in the
-    :class:`.CrosstalkAdaptiveSchedule` and :class:`.HoareOptimizer` transpiler passes.
+    :class:`.HoareOptimizer` transpiler pass.
 
 External Command-Line Tools
 ---------------------------
